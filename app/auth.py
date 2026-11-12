@@ -86,6 +86,10 @@ def ensure_admin():
     password = config.ADMIN_PASSWORD or secrets.token_urlsafe(9)
     db.execute("INSERT INTO users (username, password_hash, role, created_at) VALUES (?,?,?,?)",
                (config.ADMIN_USER, hash_password(password), "admin", time.time()))
-    msg = f"Usuário administrador criado: {config.ADMIN_USER} / senha: {password}"
+    if config.ADMIN_PASSWORD:
+        log.warning("Usuário administrador criado: %s (senha definida na instalação)", config.ADMIN_USER)
+        return
+    # Senha gerada automaticamente: precisa ser mostrada uma vez para o primeiro acesso
+    msg = f"Usuário administrador criado: {config.ADMIN_USER} / senha gerada: {password}"
     log.warning(msg)
     print("\n" + "=" * 70 + f"\n{msg}\nTroque a senha após o primeiro acesso.\n" + "=" * 70 + "\n", flush=True)

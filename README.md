@@ -1,10 +1,8 @@
-# VMS: monitoramento de câmeras com analíticos embarcados
+# Vision IA: monitoramento de câmeras com analíticos embarcados
 
 Software de monitoramento (VMS) próprio, escrito do zero. Os analíticos rodam **no servidor**, então
 funcionam com **qualquer câmera** que entregue vídeo por RTSP/HTTP (Intelbras, Hikvision, Dahua, Axis,
 genéricas ONVIF…), mesmo câmeras simples sem inteligência embarcada.
-
-> Nome provisório: o nome exibido é configurável com `VMS_APP_NAME`.
 
 ## Funcionalidades
 
@@ -20,7 +18,32 @@ genéricas ONVIF…), mesmo câmeras simples sem inteligência embarcada.
 | Eventos | Tudo com foto, em tempo real na tela, com filtros e busca (placa, nome…) |
 | Usuários | Login, perfis administrador e operador |
 
-## Como rodar
+## Instalação no Windows
+
+Baixe `VisionIA-Setup-<versão>.exe` e execute (Windows 10 ou 11, 64 bits). O instalador:
+
+- traz tudo embutido (Python, bibliotecas, FFmpeg e modelos de IA): não precisa instalar mais nada;
+- pede a porta de acesso (padrão 8080) e a senha do usuário `admin`;
+- registra o Vision IA como serviço: inicia junto com o Windows, sem janela, e reinicia sozinho em caso de falha;
+- libera a porta no firewall só para redes privadas e de domínio;
+- cria atalhos no menu Iniciar e na área de trabalho.
+
+Acesse pelo navegador em `http://localhost:8080` ou, de outro computador da rede, `http://IP-DO-SERVIDOR:8080`.
+
+| Onde | O quê |
+|---|---|
+| `C:\Program Files\Vision IA` | Programa |
+| `C:\ProgramData\Vision IA` | Configuração (`vision-ia.env`), banco, gravações, fotos e logs (acesso só para administradores) |
+
+Instalação silenciosa (vários computadores): `VisionIA-Setup-<versão>.exe /S /PASSWORD=SenhaForte123 /PORT=8080`.
+Sem `/PASSWORD`, uma senha é gerada e registrada em `C:\ProgramData\Vision IA\logs\vision-ia.log`.
+
+No Windows a IA usa **DirectML**, que acelera com placas de vídeo NVIDIA, AMD ou Intel sem instalar drivers extras.
+
+Para gerar o instalador (a partir do Linux): `./installer/build_windows.sh` (requer `nsis`). O workflow
+`.github/workflows/windows-installer.yml` gera o instalador e o testa num Windows de verdade a cada envio.
+
+## Como rodar no Linux (desenvolvimento)
 
 Requisitos: Python 3.10+ e FFmpeg instalados.
 
@@ -43,7 +66,7 @@ menor, e a gravação usa o principal. Isso economiza muito processamento.
 
 | Variável | Padrão | Para que serve |
 |---|---|---|
-| `VMS_APP_NAME` | Meu VMS | Nome exibido |
+| `VMS_APP_NAME` | Vision IA | Nome exibido |
 | `VMS_DATA_DIR` | `./data` | Banco, gravações e fotos |
 | `VMS_RETENTION_DAYS` | 15 | Dias de gravação guardados |
 | `VMS_MAX_STORAGE_GB` | 0 (sem limite) | Apaga as gravações mais antigas ao passar do limite |

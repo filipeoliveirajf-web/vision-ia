@@ -1,0 +1,31 @@
+VISION IA {VERSION}
+====================
+
+Ao instalar, você concorda com os termos de uso do Vision IA e com as licenças dos
+componentes de terceiros listados abaixo.
+
+USO DE RECONHECIMENTO FACIAL E LGPD
+A imagem do rosto é dado biométrico, considerado dado pessoal sensível pela Lei Geral de
+Proteção de Dados (Lei 13.709/2018). Quem usa o reconhecimento facial é responsável por ter
+base legal para o tratamento, sinalizar o monitoramento, restringir o acesso às imagens e
+definir o tempo de guarda. Placas de veículos associadas a pessoas também são dados pessoais.
+
+COMPONENTES DE TERCEIROS
+Os textos completos estão na pasta "licencas" da instalação.
+
+- Python (Python Software Foundation License)
+- FFmpeg, build LGPL de github.com/BtbN/FFmpeg-Builds (GNU LGPL 2.1 ou posterior).
+  O código-fonte do FFmpeg está disponível em https://ffmpeg.org e no repositório do build.
+- ONNX Runtime e DirectML (Microsoft; licença MIT e licença do DirectML)
+- Runtime do Microsoft Visual C++ (licença de redistribuição da Microsoft)
+- OpenCV (Apache 2.0), NumPy (BSD), FastAPI (MIT), Starlette (BSD), Uvicorn (BSD),
+  Pydantic (MIT), fast-plate-ocr (MIT), open-image-models (MIT) e suas dependências.
+
+MODELOS DE INTELIGÊNCIA ARTIFICIAL
+- YOLOX (Megvii): Apache 2.0.
+- YuNet (libfacedetection): detecção de rostos.
+- EdgeFace (Idiap Research Institute): reconhecimento facial.
+- Detector de placas e OCR (projetos open-image-models e fast-plate-ocr).
+Consulte a licença de cada modelo antes de uso comercial.
+
+O SOFTWARE É FORNECIDO "NO ESTADO EM QUE SE ENCONTRA", SEM GARANTIAS DE QUALQUER TIPO.

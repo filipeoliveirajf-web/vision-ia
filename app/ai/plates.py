@@ -16,6 +16,10 @@ _TO_LETTER = {"0": "O", "1": "I", "2": "Z", "4": "A", "5": "S", "6": "G", "7": "
 _TO_DIGIT = {v: k for k, v in _TO_LETTER.items()} | {"Q": "0", "D": "0", "U": "0", "L": "1"}
 
 
+# Modelos de placa são pequenos: rodam no processador (evita conflito com a placa de vídeo)
+_CPU = ["CPUExecutionProvider"]
+
+
 @dataclass
 class PlateRead:
     text: str
@@ -47,16 +51,17 @@ class PlateReader:
         local_ocr = m / "cct_xs_v2_global.onnx"
         if local_det.exists():
             self.detector = create_detector(
-                local_det, backend="yolo_v9", class_labels=["placa"], conf_thresh=0.4
+                local_det, backend="yolo_v9", class_labels=["placa"], conf_thresh=0.4, providers=_CPU
             )
         else:
-            self.detector = create_detector("yolo-v9-t-384-license-plate-end2end", conf_thresh=0.4)
+            self.detector = create_detector("yolo-v9-t-384-license-plate-end2end", conf_thresh=0.4, providers=_CPU)
         if local_ocr.exists():
             self.ocr = LicensePlateRecognizer(
-                onnx_model_path=str(local_ocr), plate_config_path=str(m / "cct_xs_v2_global_plate_config.yaml")
+                onnx_model_path=str(local_ocr), plate_config_path=str(m / "cct_xs_v2_global_plate_config.yaml"),
+                providers=_CPU,
             )
         else:
-            self.ocr = LicensePlateRecognizer("cct-xs-v2-global-model")
+            self.ocr = LicensePlateRecognizer("cct-xs-v2-global-model", providers=_CPU)
         self.lock = threading.Lock()
 
     def read(self, image: np.ndarray) -> list[PlateRead]:

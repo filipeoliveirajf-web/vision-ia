@@ -1,12 +1,34 @@
-"""Configurações gerais. Todas podem ser alteradas por variáveis de ambiente."""
+"""Configurações gerais.
+
+Podem vir de variáveis de ambiente ou de um arquivo de configuração (uma linha CHAVE=valor),
+indicado em VMS_CONFIG. No Windows o instalador cria C:\\ProgramData\\Vision IA\\vision-ia.env.
+Variáveis de ambiente já definidas têm prioridade sobre o arquivo.
+"""
 from __future__ import annotations
 
 import os
+import shutil
 from pathlib import Path
 
+VERSION = "0.2.0"
 ROOT = Path(__file__).resolve().parent.parent
+CONFIG_FILE = Path(os.environ["VMS_CONFIG"]) if os.environ.get("VMS_CONFIG") else None
 
-APP_NAME = os.environ.get("VMS_APP_NAME", "Meu VMS")
+
+def _load_config_file():
+    if not CONFIG_FILE or not CONFIG_FILE.exists():
+        return
+    for line in CONFIG_FILE.read_text(encoding="utf-8-sig").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip())
+
+
+_load_config_file()
+
+APP_NAME = os.environ.get("VMS_APP_NAME", "Vision IA")
 DATA_DIR = Path(os.environ.get("VMS_DATA_DIR", ROOT / "data"))
 MODELS_DIR = Path(os.environ.get("VMS_MODELS_DIR", ROOT / "models"))
 WEB_DIR = ROOT / "web"
@@ -15,23 +37,54 @@ DB_PATH = DATA_DIR / "vms.db"
 RECORDINGS_DIR = DATA_DIR / "recordings"
 SNAPSHOTS_DIR = DATA_DIR / "snapshots"
 FACES_DIR = DATA_DIR / "faces"
+LOGS_DIR = DATA_DIR / "logs"
+
+# Servidor web
+HOST = os.environ.get("VMS_HOST", "0.0.0.0")
+PORT = int(os.environ.get("VMS_PORT", "8080"))
 
 # Gravação
 SEGMENT_SECONDS = int(os.environ.get("VMS_SEGMENT_SECONDS", "300"))
 RETENTION_DAYS = int(os.environ.get("VMS_RETENTION_DAYS", "15"))
 MAX_STORAGE_GB = float(os.environ.get("VMS_MAX_STORAGE_GB", "0"))  # 0 = sem limite
 
+
+def _tool(name: str) -> str:
+    """FFmpeg embutido (instalação Windows) ou o do sistema."""
+    env = os.environ.get(f"VMS_{name.upper()}")
+    if env:
+        return env
+    exe = name + (".exe" if os.name == "nt" else "")
+    bundled = ROOT / "ffmpeg" / exe
+    if bundled.exists():
+        return str(bundled)
+    return shutil.which(name) or name
+
+
+FFMPEG = _tool("ffmpeg")
+FFPROBE = _tool("ffprobe")
+
 # IA
 DETECTOR_MODEL = os.environ.get("VMS_DETECTOR_MODEL", "yolox_s.onnx")
 FACE_REC_MODEL = os.environ.get("VMS_FACE_REC_MODEL", "edgeface_xs_gamma_06.onnx")
 AI_THREADS = int(os.environ.get("VMS_AI_THREADS", "0"))  # 0 = automático
 
+# Leitura de placas: "BR" aplica as correções de placas brasileiras (antiga e Mercosul)
+PLATE_COUNTRY = os.environ.get("VMS_PLATE_COUNTRY", "BR")
+
 # Usuário administrador criado na primeira execução
 ADMIN_USER = os.environ.get("VMS_ADMIN_USER", "admin")
 ADMIN_PASSWORD = os.environ.get("VMS_ADMIN_PASSWORD", "")
 
-for d in (DATA_DIR, RECORDINGS_DIR, SNAPSHOTS_DIR, FACES_DIR):
+for d in (DATA_DIR, RECORDINGS_DIR, SNAPSHOTS_DIR, FACES_DIR, LOGS_DIR):
     d.mkdir(parents=True, exist_ok=True)
 
-# Leitura de placas: "BR" aplica as correções de placas brasileiras (antiga e Mercosul)
-PLATE_COUNTRY = os.environ.get("VMS_PLATE_COUNTRY", "BR")
+
+def forget_admin_password():
+    """Depois que o administrador existe, apaga a senha inicial do arquivo de configuração."""
+    if not CONFIG_FILE or not CONFIG_FILE.exists():
+        return
+    lines = CONFIG_FILE.read_text(encoding="utf-8-sig").splitlines()
+    kept = [ln for ln in lines if not ln.strip().startswith("VMS_ADMIN_PASSWORD")]
+    if len(kept) != len(lines):
+        CONFIG_FILE.write_text("\n".join(kept) + "\n", encoding="utf-8")

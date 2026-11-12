@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Monta o instalador do Vision IA para Windows (x64) a partir do Linux.
+# Requisitos: python3 + pip, curl, unzip, makensis (pacote "nsis").
+# Resultado: dist/VisionIA-Setup-<versão>.exe
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ROOT=$PWD
+
+PY_VERSION=${PY_VERSION:-3.12.10}
+FFMPEG_URL=${FFMPEG_URL:-https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl-shared.zip}
+VERSION=$(python3 -c "import re;print(re.search(r'VERSION = \"(.+?)\"', open('app/config.py').read()).group(1))")
+BUILD=$ROOT/build/windows
+STAGE=$BUILD/VisionIA
+CACHE=$BUILD/cache
+PIP=${PIP:-$ROOT/.venv/bin/pip}
+
+echo ">> Vision IA $VERSION — montando em $STAGE"
+rm -rf "$STAGE"
+mkdir -p "$STAGE" "$CACHE" "$ROOT/dist"
+
+# 1) Python oficial para Windows (pacote NuGet da Python Software Foundation)
+NUPKG=$CACHE/python.$PY_VERSION.nupkg
+[ -s "$NUPKG" ] || curl -sSfL -o "$NUPKG" "https://api.nuget.org/v3-flatcontainer/python/$PY_VERSION/python.$PY_VERSION.nupkg"
+rm -rf "$CACHE/nupkg" && mkdir -p "$CACHE/nupkg"
+unzip -q "$NUPKG" 'tools/*' -d "$CACHE/nupkg"
+mv "$CACHE/nupkg/tools" "$STAGE/python"
+rm -rf "$STAGE/python/Lib/test" "$STAGE/python/Lib/idlelib" "$STAGE/python/Lib/tkinter" "$STAGE/python/include" \
+       "$STAGE/python/Lib/ensurepip" "$STAGE/python/Lib/turtledemo"
+SITE=$STAGE/python/Lib/site-packages
+mkdir -p "$SITE"
+
+# 2) Bibliotecas para Windows (rodas binárias do PyPI)
+PYV=${PY_VERSION%.*}; PYV=${PYV/./}
+"$PIP" install -q --upgrade --target "$SITE" --platform win_amd64 --python-version "${PY_VERSION%.*}" \
+    --implementation cp --abi "cp$PYV" --only-binary=:all: --no-compile \
+    -r installer/requirements-windows.txt
+# Runtime do Visual C++ (DLLs ao lado do python.exe, sem exigir instalação separada)
+"$PIP" download -q --no-deps -d "$CACHE/wheels" --platform win_amd64 --python-version "${PY_VERSION%.*}" \
+    --only-binary=:all: msvc-runtime
+MSVC=$(ls "$CACHE"/wheels/msvc_runtime-*.whl | tail -1)
+rm -rf "$CACHE/msvc" && mkdir -p "$CACHE/msvc" && unzip -q "$MSVC" -d "$CACHE/msvc"
+cp --update=none "$CACHE"/msvc/*.data/data/*.dll "$STAGE/python/"
+rm -rf "$SITE/bin" "$SITE"/*.data
+find "$SITE" -name "__pycache__" -type d -prune -exec rm -rf {} +
+find "$SITE" -name "*.pyi" -delete
+# sympy/mpmath vêm com o ONNX Runtime mas só servem para ferramentas de conversão (não são usados aqui)
+rm -rf "$SITE"/sympy "$SITE"/sympy-*.dist-info "$SITE"/mpmath "$SITE"/mpmath-*.dist-info "$SITE"/isympy.py "$SITE"/share
+
+# 3) FFmpeg para Windows (build LGPL)
+FFZIP=$CACHE/ffmpeg-win64-lgpl-shared.zip
+[ -s "$FFZIP" ] || curl -sSfL -o "$FFZIP" "$FFMPEG_URL"
+rm -rf "$CACHE/ffmpeg" && mkdir -p "$CACHE/ffmpeg" && unzip -q "$FFZIP" -d "$CACHE/ffmpeg"
+mkdir -p "$STAGE/ffmpeg"
+cp "$CACHE"/ffmpeg/*/bin/ffmpeg.exe "$CACHE"/ffmpeg/*/bin/ffprobe.exe "$CACHE"/ffmpeg/*/bin/*.dll "$STAGE/ffmpeg/"
+cp "$CACHE"/ffmpeg/*/LICENSE.txt "$STAGE/ffmpeg/LICENSE.txt" 2>/dev/null || true
+
+# 4) Programa, interface e modelos de IA
+./scripts/baixar_modelos.sh >/dev/null
+cp -r app web vision_ia.py "$STAGE/"
+find "$STAGE/app" -name "__pycache__" -type d -prune -exec rm -rf {} +
+mkdir -p "$STAGE/models" "$STAGE/scripts"
+cp models/yolox_s.onnx models/yolox_tiny.onnx models/face_detection_yunet.onnx models/edgeface_xs_gamma_06.onnx \
+   models/yolo-v9-t-384-license-plates-end2end.onnx models/cct_xs_v2_global.onnx \
+   models/cct_xs_v2_global_plate_config.yaml "$STAGE/models/"
+
+# Scripts PowerShell com BOM (o Windows PowerShell 5 lê arquivos sem BOM como ANSI)
+for f in instalar_servico.ps1 remover_servico.ps1; do
+    printf '\xEF\xBB\xBF' > "$STAGE/scripts/$f"; cat "installer/$f" >> "$STAGE/scripts/$f"
+done
+
+# 5) Ícone, licenças e avisos
+"$ROOT/.venv/bin/python" installer/make_icon.py "$STAGE/vision-ia.ico"
+"$ROOT/.venv/bin/python" installer/collect_licenses.py "$SITE" "$STAGE/licencas"
+{ printf '\xEF\xBB\xBF'; sed "s/{VERSION}/$VERSION/" installer/LICENCAS.txt; } > "$STAGE/LICENCAS.txt"
+cp README.md "$STAGE/LEIA-ME.md"
+
+# 6) Instalador
+{ printf '\xEF\xBB\xBF'; cat installer/vision-ia.nsi; } > "$BUILD/vision-ia.nsi"
+makensis -V2 -DVERSION="$VERSION" -DSTAGE="$STAGE" -DOUTFILE="$ROOT/dist/VisionIA-Setup-$VERSION.exe" "$BUILD/vision-ia.nsi"
+ls -la "$ROOT/dist/VisionIA-Setup-$VERSION.exe"
+sha256sum "$ROOT/dist/VisionIA-Setup-$VERSION.exe" | tee "$ROOT/dist/VisionIA-Setup-$VERSION.exe.sha256"

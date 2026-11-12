@@ -1,0 +1,270 @@
+; Instalador do Vision IA para Windows 10/11 (64 bits)
+; Gerado por installer/build_windows.sh. Defina VERSION e STAGE ao chamar o makensis.
+
+Unicode true
+ManifestDPIAware true
+SetCompressor /SOLID lzma
+SetCompressorDictSize 64
+
+!ifndef VERSION
+  !define VERSION "0.0.0"
+!endif
+!ifndef STAGE
+  !error "Defina STAGE (pasta com os arquivos montados)"
+!endif
+!ifndef OUTFILE
+  !define OUTFILE "VisionIA-Setup-${VERSION}.exe"
+!endif
+
+!define APP "Vision IA"
+!define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\VisionIA"
+
+!include "MUI2.nsh"
+!include "nsDialogs.nsh"
+!include "LogicLib.nsh"
+!include "x64.nsh"
+!include "WinVer.nsh"
+!include "FileFunc.nsh"
+
+Name "${APP}"
+OutFile "${OUTFILE}"
+InstallDir "$PROGRAMFILES64\${APP}"
+InstallDirRegKey HKLM "${UNINST_KEY}" "InstallLocation"
+RequestExecutionLevel admin
+BrandingText "${APP} ${VERSION}"
+
+VIProductVersion "${VERSION}.0"
+VIAddVersionKey "ProductName" "${APP}"
+VIAddVersionKey "ProductVersion" "${VERSION}"
+VIAddVersionKey "FileVersion" "${VERSION}"
+VIAddVersionKey "FileDescription" "Instalador do ${APP}"
+VIAddVersionKey "LegalCopyright" "${APP}"
+
+!define MUI_ICON "${STAGE}\vision-ia.ico"
+!define MUI_UNICON "${STAGE}\vision-ia.ico"
+!define MUI_ABORTWARNING
+!define MUI_WELCOMEPAGE_TITLE "Instalação do ${APP}"
+!define MUI_WELCOMEPAGE_TEXT "Este assistente vai instalar o ${APP} ${VERSION}: monitoramento de câmeras com gravação e analíticos de inteligência artificial (cerca virtual, contagem, placas e reconhecimento facial).$\r$\n$\r$\nO ${APP} roda como serviço: inicia junto com o Windows, mesmo sem ninguém conectado, e é acessado pelo navegador.$\r$\n$\r$\nClique em Avançar para continuar."
+!define MUI_FINISHPAGE_TITLE "${APP} instalado"
+!define MUI_FINISHPAGE_TEXT "O serviço já está em execução.$\r$\n$\r$\nAcesse pelo navegador neste computador ou de outro computador da rede: http://<IP deste computador>:$Port$\r$\n$\r$\nUsuário: admin"
+!define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_TEXT "Abrir o ${APP} no navegador"
+!define MUI_FINISHPAGE_RUN_FUNCTION OpenApp
+
+Var Port
+Var Password
+Var DataDir
+Var Upgrade
+Var hPort
+Var hPass
+Var hPass2
+
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_LICENSE "${STAGE}\LICENCAS.txt"
+!insertmacro MUI_PAGE_DIRECTORY
+Page custom ConfigPage ConfigPageLeave
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+
+!insertmacro MUI_LANGUAGE "PortugueseBR"
+
+; ------------------------------------------------------------------ verificações
+Function .onInit
+  ${IfNot} ${RunningX64}
+    MessageBox MB_ICONSTOP "O ${APP} requer Windows de 64 bits."
+    Abort
+  ${EndIf}
+  ${IfNot} ${AtLeastWin10}
+    MessageBox MB_ICONSTOP "O ${APP} requer Windows 10 ou 11."
+    Abort
+  ${EndIf}
+  SetRegView 64
+  SetShellVarContext all
+  StrCpy $DataDir "$APPDATA\${APP}"
+  StrCpy $Port "8080"
+  StrCpy $Upgrade "0"
+  ; Instalação silenciosa: VisionIA-Setup.exe /S /PASSWORD=senha /PORT=8080
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/PASSWORD=" $R1
+  ${IfNot} ${Errors}
+    StrCpy $Password $R1
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $R0 "/PORT=" $R2
+  ${IfNot} ${Errors}
+    StrCpy $Port $R2
+  ${EndIf}
+  ; Atualização: mantém a configuração existente
+  ${If} ${FileExists} "$DataDir\vision-ia.env"
+    StrCpy $Upgrade "1"
+    ClearErrors
+    FileOpen $0 "$DataDir\vision-ia.env" r
+    loop:
+      FileRead $0 $1
+      IfErrors done
+      StrCpy $2 $1 9
+      ${If} $2 == "VMS_PORT="
+        StrCpy $Port $1 5 9
+        Call TrimPort
+      ${EndIf}
+      Goto loop
+    done:
+    FileClose $0
+  ${EndIf}
+FunctionEnd
+
+Function TrimPort
+  ; remove quebras de linha do valor lido
+  StrCpy $3 0
+  StrCpy $4 ""
+  trim_loop:
+    StrCpy $5 $Port 1 $3
+    StrCmp $5 "" trim_done
+    StrCmp $5 "$\r" trim_done
+    StrCmp $5 "$\n" trim_done
+    StrCpy $4 "$4$5"
+    IntOp $3 $3 + 1
+    Goto trim_loop
+  trim_done:
+  StrCpy $Port $4
+FunctionEnd
+
+; ------------------------------------------------------------------ página de configuração
+Function ConfigPage
+  ${If} $Upgrade == "1"
+    Abort  ; atualização: pula a página
+  ${EndIf}
+  !insertmacro MUI_HEADER_TEXT "Configuração inicial" "Porta de acesso e senha do administrador"
+  nsDialogs::Create 1018
+  Pop $0
+  ${NSD_CreateLabel} 0 0 100% 24u "O ${APP} será acessado pelo navegador nesta porta. Mantenha 8080 se não souber qual usar."
+  Pop $0
+  ${NSD_CreateLabel} 0 28u 40% 12u "Porta:"
+  Pop $0
+  ${NSD_CreateNumber} 40% 26u 25% 12u "$Port"
+  Pop $hPort
+  ${NSD_CreateLabel} 0 50u 100% 12u "Senha do usuário admin (mínimo 8 caracteres):"
+  Pop $0
+  ${NSD_CreatePassword} 0 64u 60% 12u ""
+  Pop $hPass
+  ${NSD_CreateLabel} 0 82u 100% 12u "Repita a senha:"
+  Pop $0
+  ${NSD_CreatePassword} 0 96u 60% 12u ""
+  Pop $hPass2
+  ${NSD_SetFocus} $hPass
+  nsDialogs::Show
+FunctionEnd
+
+Function ConfigPageLeave
+  ${NSD_GetText} $hPort $Port
+  ${NSD_GetText} $hPass $Password
+  ${NSD_GetText} $hPass2 $0
+  ${If} $Port < 1
+  ${OrIf} $Port > 65535
+    MessageBox MB_ICONEXCLAMATION "Informe uma porta entre 1 e 65535."
+    Abort
+  ${EndIf}
+  StrLen $1 $Password
+  ${If} $1 < 8
+    MessageBox MB_ICONEXCLAMATION "A senha precisa ter pelo menos 8 caracteres."
+    Abort
+  ${EndIf}
+  ${If} $Password != $0
+    MessageBox MB_ICONEXCLAMATION "As senhas não conferem."
+    Abort
+  ${EndIf}
+FunctionEnd
+
+; ------------------------------------------------------------------ instalação
+Section "Vision IA" SecMain
+  SectionIn RO
+  SetRegView 64
+  SetShellVarContext all
+
+  ; Atualização: para o serviço antes de substituir os arquivos
+  ${If} ${FileExists} "$INSTDIR\scripts\remover_servico.ps1"
+    DetailPrint "Parando o serviço atual…"
+    nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\scripts\remover_servico.ps1" -InstallDir "$INSTDIR" -KeepFirewall'
+    Pop $0
+  ${EndIf}
+
+  SetOutPath "$INSTDIR"
+  ; Remove a versão anterior do programa (dados e gravações ficam em ProgramData)
+  RMDir /r "$INSTDIR\app"
+  RMDir /r "$INSTDIR\python"
+  RMDir /r "$INSTDIR\web"
+  File /r "${STAGE}\*.*"
+
+  ; Pasta de dados acessível só para o sistema e administradores (há gravações e biometria)
+  CreateDirectory "$DataDir"
+  nsExec::ExecToLog 'icacls "$DataDir" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"'
+  Pop $0
+
+  ${If} $Upgrade == "0"
+    FileOpen $0 "$DataDir\vision-ia.env" w
+    FileWrite $0 "# Configuração do Vision IA. Reinicie o serviço após alterar.$\r$\n"
+    FileWrite $0 "VMS_APP_NAME=${APP}$\r$\n"
+    FileWrite $0 "VMS_DATA_DIR=$DataDir$\r$\n"
+    FileWrite $0 "VMS_PORT=$Port$\r$\n"
+    FileWrite $0 "VMS_RETENTION_DAYS=15$\r$\n"
+    FileWrite $0 "VMS_MAX_STORAGE_GB=0$\r$\n"
+    FileWrite $0 "VMS_ADMIN_USER=admin$\r$\n"
+    FileWrite $0 "VMS_ADMIN_PASSWORD=$Password$\r$\n"
+    FileClose $0
+  ${EndIf}
+
+  DetailPrint "Registrando o serviço…"
+  nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\scripts\instalar_servico.ps1" -InstallDir "$INSTDIR" -DataDir "$DataDir" -Port $Port'
+  Pop $0
+  ${If} $0 != "0"
+    MessageBox MB_ICONEXCLAMATION "Não foi possível registrar o serviço (código $0). Veja os detalhes da instalação."
+  ${EndIf}
+
+  ; Atalhos
+  WriteINIStr "$INSTDIR\Abrir Vision IA.url" "InternetShortcut" "URL" "http://localhost:$Port/"
+  CreateDirectory "$SMPROGRAMS\${APP}"
+  CreateShortcut "$SMPROGRAMS\${APP}\${APP}.lnk" "$INSTDIR\Abrir Vision IA.url" "" "$INSTDIR\vision-ia.ico"
+  CreateShortcut "$SMPROGRAMS\${APP}\Pasta de dados e gravações.lnk" "$DataDir"
+  CreateShortcut "$SMPROGRAMS\${APP}\Desinstalar ${APP}.lnk" "$INSTDIR\Desinstalar.exe"
+  CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\Abrir Vision IA.url" "" "$INSTDIR\vision-ia.ico"
+
+  ; Registro em "Aplicativos instalados"
+  WriteUninstaller "$INSTDIR\Desinstalar.exe"
+  WriteRegStr HKLM "${UNINST_KEY}" "DisplayName" "${APP}"
+  WriteRegStr HKLM "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKLM "${UNINST_KEY}" "Publisher" "${APP}"
+  WriteRegStr HKLM "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\vision-ia.ico"
+  WriteRegStr HKLM "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKLM "${UNINST_KEY}" "UninstallString" '"$INSTDIR\Desinstalar.exe"'
+  WriteRegDWORD HKLM "${UNINST_KEY}" "NoModify" 1
+  WriteRegDWORD HKLM "${UNINST_KEY}" "NoRepair" 1
+SectionEnd
+
+Function OpenApp
+  ; Aguarda o servidor subir (carregamento dos modelos) e abre o navegador
+  Sleep 4000
+  ExecShell "open" "http://localhost:$Port/"
+FunctionEnd
+
+; ------------------------------------------------------------------ desinstalação
+Section "Uninstall"
+  SetRegView 64
+  SetShellVarContext all
+  StrCpy $DataDir "$APPDATA\${APP}"
+
+  nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\scripts\remover_servico.ps1" -InstallDir "$INSTDIR"'
+  Pop $0
+
+  RMDir /r "$SMPROGRAMS\${APP}"
+  Delete "$DESKTOP\${APP}.lnk"
+  RMDir /r "$INSTDIR"
+  DeleteRegKey HKLM "${UNINST_KEY}"
+
+  MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Apagar também as gravações, eventos, cadastros e configurações?$\r$\n($DataDir)$\r$\n$\r$\nEscolha Não para manter os dados e reaproveitá-los numa nova instalação." /SD IDNO IDNO keep
+    RMDir /r "$DataDir"
+  keep:
+SectionEnd

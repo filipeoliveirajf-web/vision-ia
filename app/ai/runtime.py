@@ -1,9 +1,13 @@
-"""Criação de sessões ONNX Runtime, usando GPU automaticamente quando houver."""
+"""Criação de sessões ONNX Runtime, usando placa de vídeo automaticamente quando houver."""
 from __future__ import annotations
+
+import logging
 
 import onnxruntime as ort
 
 from .. import config
+
+log = logging.getLogger("vms.ai")
 
 _PREFERRED = [
     "TensorrtExecutionProvider",
@@ -25,5 +29,14 @@ def session(model_file: str) -> ort.InferenceSession:
     opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
     if config.AI_THREADS:
         opts.intra_op_num_threads = config.AI_THREADS
-    path = config.MODELS_DIR / model_file
-    return ort.InferenceSession(str(path), sess_options=opts, providers=providers())
+    provs = providers()
+    if "DmlExecutionProvider" in provs:
+        # Exigências do DirectML
+        opts.enable_mem_pattern = False
+        opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    path = str(config.MODELS_DIR / model_file)
+    try:
+        return ort.InferenceSession(path, sess_options=opts, providers=provs)
+    except Exception:
+        log.exception("falha ao usar %s em %s; usando o processador", provs[0], model_file)
+        return ort.InferenceSession(path, sess_options=opts, providers=["CPUExecutionProvider"])

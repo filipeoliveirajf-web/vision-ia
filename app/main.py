@@ -31,6 +31,7 @@ _stop = threading.Event()
 async def lifespan(app: FastAPI):
     db.init()
     auth.ensure_admin()
+    config.forget_admin_password()
     events.bus.loop = asyncio.get_running_loop()
     manager.start_all()
     threading.Thread(target=recorder.maintenance_loop, args=(_stop,), daemon=True).start()
@@ -76,7 +77,7 @@ def me(user=User):
 
 @app.get("/api/info")
 def info():
-    return {"app_name": config.APP_NAME}
+    return {"app_name": config.APP_NAME, "version": config.VERSION}
 
 
 class PasswordIn(BaseModel):
@@ -193,12 +194,13 @@ class ProbeIn(BaseModel):
 @app.post("/api/cameras/probe")
 def probe_camera(body: ProbeIn, _=Admin):
     """Testa a conexão com a câmera e informa codec e resolução."""
-    args = ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height,avg_frame_rate",
+    args = [config.FFPROBE, "-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height,avg_frame_rate",
             "-of", "json"]
     if body.url.startswith("rtsp"):
         args += ["-rtsp_transport", "tcp", "-timeout", "8000000"]
     try:
-        out = subprocess.run(args + [body.url], capture_output=True, text=True, timeout=15)
+        out = subprocess.run(args + [body.url], capture_output=True, text=True, timeout=15,
+                             creationflags=recorder.NO_WINDOW)
     except subprocess.TimeoutExpired:
         return {"ok": False, "error": "Tempo esgotado: verifique endereço, porta e rede"}
     if out.returncode != 0:
@@ -523,14 +525,14 @@ def export_clip(body: ExportIn, _=User):
     out_dir = config.DATA_DIR / "exports"
     out_dir.mkdir(exist_ok=True)
     lst = out_dir / f"list_{int(time.time() * 1000)}.txt"
-    lst.write_text("".join(f"file '{config.RECORDINGS_DIR / s['path']}'\n" for s in segs))
+    lst.write_text("".join(f"file '{(config.RECORDINGS_DIR / s['path']).as_posix()}'\n" for s in segs))
     offset = max(0.0, body.start - segs[0]["start_ts"])
     name = f"camera{body.camera_id}_{datetime.fromtimestamp(body.start):%Y%m%d_%H%M%S}.mp4"
     out = out_dir / name
-    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lst),
+    cmd = [config.FFMPEG, "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lst),
            "-ss", f"{offset:.2f}", "-t", f"{body.end - body.start:.2f}", "-c", "copy",
            "-movflags", "+faststart", str(out)]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=600, creationflags=recorder.NO_WINDOW)
     lst.unlink(missing_ok=True)
     if r.returncode != 0 or not out.exists():
         raise HTTPException(500, f"Falha ao exportar: {r.stderr.strip()[-300:]}")
@@ -545,6 +547,7 @@ def system(_=User):
     load = os.getloadavg() if hasattr(os, "getloadavg") else (0, 0, 0)
     return {
         "app_name": config.APP_NAME,
+        "version": config.VERSION,
         "ai_providers": providers(),
         "detector_model": config.DETECTOR_MODEL,
         "face_model": config.FACE_REC_MODEL,

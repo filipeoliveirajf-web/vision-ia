@@ -5,3 +5,5 @@ data/
 models/*.onnx
 models/*.yaml
 testdata/
+build/
+dist/

@@ -1,0 +1,89 @@
+name: Instalador Windows
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependências
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q nsis unzip
+          python3 -m venv .venv
+          .venv/bin/pip install -q -r requirements.txt pillow
+      - name: Montar instalador
+        run: ./installer/build_windows.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instalador-windows
+          path: dist/
+          retention-days: 30
+
+  test:
+    needs: build
+    runs-on: windows-2022
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: instalador-windows
+          path: dist
+      - name: Instalar (silencioso)
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist\VisionIA-Setup-*.exe | Select-Object -First 1
+          Start-Process -Wait -FilePath $setup.FullName -ArgumentList '/S', '/PASSWORD=TesteCI12345'
+          Get-ScheduledTask -TaskName 'Vision IA' | Format-List TaskName, State
+      - name: Testar o serviço
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = 'http://localhost:8080'
+          $ok = $false
+          foreach ($i in 1..90) {
+            try { Invoke-RestMethod "$base/api/info" | Out-Host; $ok = $true; break } catch { Start-Sleep 2 }
+          }
+          if (-not $ok) {
+            Get-Content 'C:\ProgramData\Vision IA\logs\vision-ia.log' -ErrorAction SilentlyContinue
+            throw 'O servidor não respondeu'
+          }
+          $s = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+          Invoke-RestMethod "$base/api/login" -Method Post -WebSession $s -ContentType 'application/json' `
+            -Body '{"username":"admin","password":"TesteCI12345"}' | Out-Host
+
+          # Vídeo de teste gerado com o FFmpeg instalado
+          $ff = 'C:\Program Files\Vision IA\ffmpeg\ffmpeg.exe'
+          $video = 'C:\teste.mp4'
+          & $ff -hide_banner -loglevel error -f lavfi -i 'testsrc=size=640x360:rate=10' -t 60 -c:v mpeg4 -q:v 5 $video
+          $cam = Invoke-RestMethod "$base/api/cameras" -Method Post -WebSession $s -ContentType 'application/json' `
+            -Body (@{ name = 'Teste'; main_url = $video } | ConvertTo-Json)
+          Invoke-RestMethod "$base/api/cameras/$($cam.id)/analytics" -Method Put -WebSession $s `
+            -ContentType 'application/json' -Body '{"enabled":true,"fps":2}' | Out-Null
+          Start-Sleep 45
+
+          $snap = Invoke-WebRequest "$base/api/cameras/$($cam.id)/snapshot.jpg" -WebSession $s
+          if ($snap.StatusCode -ne 200) { throw 'Sem imagem ao vivo' }
+          $sys = Invoke-RestMethod "$base/api/system" -WebSession $s
+          $sys | ConvertTo-Json -Depth 5 | Out-Host
+          $st = $sys.cameras."$($cam.id)"
+          if (-not $st.online) { throw 'Câmera offline' }
+          if (-not $st.recording) { throw "Gravação parada: $($st.record_error)" }
+          if ($st.analytics_ms -le 0) { throw 'Analíticos não rodaram' }
+          $rec = Invoke-RestMethod "$base/api/recordings?camera_id=$($cam.id)" -WebSession $s
+          if ($rec.segments.Count -lt 1) { throw 'Nenhum trecho gravado' }
+          Write-Host "OK: ao vivo, gravação ($($rec.segments.Count) trecho) e analíticos ($($st.analytics_ms) ms)"
+      - name: Log do serviço
+        if: always()
+        shell: pwsh
+        run: Get-Content 'C:\ProgramData\Vision IA\logs\vision-ia.log' -ErrorAction SilentlyContinue
+      - name: Desinstalar
+        shell: pwsh
+        run: |
+          Start-Process -Wait -FilePath 'C:\Program Files\Vision IA\Desinstalar.exe' -ArgumentList '/S', '_?=C:\Program Files\Vision IA'
+          if (Get-ScheduledTask -TaskName 'Vision IA' -ErrorAction SilentlyContinue) { throw 'Serviço não foi removido' }
+          if (Get-Process ffmpeg -ErrorAction SilentlyContinue) { throw 'FFmpeg ficou rodando' }
+          Write-Host 'Desinstalação OK'
