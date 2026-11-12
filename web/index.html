@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VMS</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div id="login" class="login hidden">
+    <form id="login-form" class="card login-card">
+      <h1 class="app-name">VMS</h1>
+      <p class="muted">Entre para acessar o monitoramento</p>
+      <label>Usuário<input name="username" autocomplete="username" required></label>
+      <label>Senha<input name="password" type="password" autocomplete="current-password" required></label>
+      <button class="primary" type="submit">Entrar</button>
+      <p id="login-error" class="error"></p>
+    </form>
+  </div>
+
+  <div id="shell" class="shell hidden">
+    <aside class="sidebar">
+      <div class="brand"><span class="dot"></span><span class="app-name">VMS</span></div>
+      <nav id="nav">
+        <a href="#/ao-vivo" data-page="ao-vivo">Ao vivo</a>
+        <a href="#/eventos" data-page="eventos">Eventos</a>
+        <a href="#/gravacoes" data-page="gravacoes">Gravações</a>
+        <a href="#/contagem" data-page="contagem">Contagem</a>
+        <div class="nav-sep">Configuração</div>
+        <a href="#/cameras" data-page="cameras">Câmeras</a>
+        <a href="#/analiticos" data-page="analiticos">Analíticos</a>
+        <a href="#/pessoas" data-page="pessoas">Pessoas</a>
+        <a href="#/placas" data-page="placas">Placas</a>
+        <a href="#/sistema" data-page="sistema">Sistema</a>
+      </nav>
+      <div class="user-box"><span id="user-name"></span><button id="logout" class="link">Sair</button></div>
+    </aside>
+    <main id="page" class="page"></main>
+  </div>
+
+  <div id="toasts" class="toasts"></div>
+  <div id="modal" class="modal hidden"><div class="modal-body card"><button class="modal-close" aria-label="Fechar">×</button><div id="modal-content"></div></div></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

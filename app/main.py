@@ -1,0 +1,564 @@
+"""Servidor web e API."""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import subprocess
+import threading
+import time
+from contextlib import asynccontextmanager
+from datetime import datetime
+
+import cv2
+import numpy as np
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from . import auth, config, db, events, recorder
+from .analytics import AIService, merged_config
+from .ai.runtime import providers
+from .camera import manager
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("vms")
+_stop = threading.Event()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    db.init()
+    auth.ensure_admin()
+    events.bus.loop = asyncio.get_running_loop()
+    manager.start_all()
+    threading.Thread(target=recorder.maintenance_loop, args=(_stop,), daemon=True).start()
+    yield
+    _stop.set()
+    manager.stop_all()
+
+
+app = FastAPI(title=config.APP_NAME, lifespan=lifespan)
+User = Depends(auth.current_user)
+Admin = Depends(auth.require_admin)
+
+
+# ====================================================================== login
+class LoginIn(BaseModel):
+    username: str
+    password: str
+
+
+@app.post("/api/login")
+def login(body: LoginIn):
+    u = db.one("SELECT * FROM users WHERE username = ?", (body.username,))
+    if not u or not auth.verify_password(body.password, u["password_hash"]):
+        time.sleep(1)
+        raise HTTPException(401, "Usuário ou senha inválidos")
+    resp = JSONResponse({"username": u["username"], "role": u["role"]})
+    resp.set_cookie(auth.COOKIE, auth.make_token(u), httponly=True, samesite="strict",
+                    max_age=auth.SESSION_SECONDS)
+    return resp
+
+
+@app.post("/api/logout")
+def logout():
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(auth.COOKIE)
+    return resp
+
+
+@app.get("/api/me")
+def me(user=User):
+    return {**user, "app_name": config.APP_NAME}
+
+
+@app.get("/api/info")
+def info():
+    return {"app_name": config.APP_NAME}
+
+
+class PasswordIn(BaseModel):
+    current: str
+    new: str
+
+
+@app.post("/api/me/password")
+def change_password(body: PasswordIn, user=User):
+    u = db.one("SELECT * FROM users WHERE id = ?", (user["id"],))
+    if not auth.verify_password(body.current, u["password_hash"]):
+        raise HTTPException(400, "Senha atual incorreta")
+    if len(body.new) < 8:
+        raise HTTPException(400, "A nova senha precisa ter ao menos 8 caracteres")
+    db.execute("UPDATE users SET password_hash = ? WHERE id = ?", (auth.hash_password(body.new), user["id"]))
+    return {"ok": True}
+
+
+class UserIn(BaseModel):
+    username: str
+    password: str
+    role: str = "operador"
+
+
+@app.get("/api/users")
+def list_users(_=Admin):
+    return db.query("SELECT id, username, role, created_at FROM users ORDER BY id")
+
+
+@app.post("/api/users")
+def create_user(body: UserIn, _=Admin):
+    if body.role not in ("admin", "operador"):
+        raise HTTPException(400, "Perfil inválido")
+    if len(body.password) < 8:
+        raise HTTPException(400, "A senha precisa ter ao menos 8 caracteres")
+    try:
+        uid = db.execute("INSERT INTO users (username, password_hash, role, created_at) VALUES (?,?,?,?)",
+                         (body.username, auth.hash_password(body.password), body.role, time.time()))
+    except Exception:
+        raise HTTPException(400, "Usuário já existe")
+    return {"id": uid}
+
+
+@app.delete("/api/users/{uid}")
+def delete_user(uid: int, user=Admin):
+    if uid == user["id"]:
+        raise HTTPException(400, "Você não pode excluir o próprio usuário")
+    db.execute("DELETE FROM users WHERE id = ?", (uid,))
+    return {"ok": True}
+
+
+# ====================================================================== câmeras
+class CameraIn(BaseModel):
+    name: str
+    main_url: str
+    sub_url: str | None = None
+    enabled: bool = True
+    record: bool = True
+
+
+def _camera_out(c: dict) -> dict:
+    c = dict(c)
+    c["analytics"] = merged_config(json.loads(c["analytics"] or "{}"))
+    w = manager.get(c["id"])
+    c["status"] = w.status() if w else {"online": False}
+    return c
+
+
+@app.get("/api/cameras")
+def list_cameras(_=User):
+    return [_camera_out(c) for c in db.query("SELECT * FROM cameras ORDER BY id")]
+
+
+@app.post("/api/cameras")
+def create_camera(body: CameraIn, _=Admin):
+    cid = db.execute(
+        "INSERT INTO cameras (name, main_url, sub_url, enabled, record, analytics, created_at) VALUES (?,?,?,?,?,?,?)",
+        (body.name, body.main_url, body.sub_url or None, int(body.enabled), int(body.record), "{}", time.time()))
+    manager.restart(cid)
+    return _camera_out(db.one("SELECT * FROM cameras WHERE id = ?", (cid,)))
+
+
+@app.put("/api/cameras/{cid}")
+def update_camera(cid: int, body: CameraIn, _=Admin):
+    db.execute("UPDATE cameras SET name=?, main_url=?, sub_url=?, enabled=?, record=? WHERE id=?",
+               (body.name, body.main_url, body.sub_url or None, int(body.enabled), int(body.record), cid))
+    manager.restart(cid)
+    return _camera_out(db.one("SELECT * FROM cameras WHERE id = ?", (cid,)))
+
+
+@app.delete("/api/cameras/{cid}")
+def delete_camera(cid: int, _=Admin):
+    manager.remove(cid)
+    db.execute("DELETE FROM cameras WHERE id = ?", (cid,))
+    return {"ok": True}
+
+
+@app.put("/api/cameras/{cid}/analytics")
+def update_analytics(cid: int, cfg: dict, _=Admin):
+    if not db.one("SELECT id FROM cameras WHERE id = ?", (cid,)):
+        raise HTTPException(404, "Câmera não encontrada")
+    cfg = merged_config(cfg)
+    db.execute("UPDATE cameras SET analytics = ? WHERE id = ?", (db.dumps(cfg), cid))
+    w = manager.get(cid)
+    if w:
+        w.analytics.update_config(cfg)
+    return cfg
+
+
+class ProbeIn(BaseModel):
+    url: str
+
+
+@app.post("/api/cameras/probe")
+def probe_camera(body: ProbeIn, _=Admin):
+    """Testa a conexão com a câmera e informa codec e resolução."""
+    args = ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height,avg_frame_rate",
+            "-of", "json"]
+    if body.url.startswith("rtsp"):
+        args += ["-rtsp_transport", "tcp", "-timeout", "8000000"]
+    try:
+        out = subprocess.run(args + [body.url], capture_output=True, text=True, timeout=15)
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": "Tempo esgotado: verifique endereço, porta e rede"}
+    if out.returncode != 0:
+        err = out.stderr.strip().splitlines()
+        return {"ok": False, "error": err[-1] if err else "Falha ao conectar"}
+    return {"ok": True, "streams": json.loads(out.stdout).get("streams", [])}
+
+
+@app.get("/api/cameras/{cid}/snapshot.jpg")
+def snapshot(cid: int, overlay: bool = False, _=User):
+    w = manager.get(cid)
+    data = w.jpeg(overlay=overlay, quality=90) if w else None
+    if not data:
+        raise HTTPException(404, "Sem imagem")
+    return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/cameras/{cid}/live")
+async def live(cid: int, overlay: bool = True, fps: float = 10, _=User):
+    """Vídeo ao vivo em MJPEG (funciona em qualquer navegador)."""
+    w = manager.get(cid)
+    if not w:
+        raise HTTPException(404, "Câmera não encontrada")
+    interval = 1 / max(1.0, min(fps, 25.0))
+
+    async def gen():
+        last = -1
+        while True:
+            if w.stop_event.is_set():
+                break
+            if w.frame_seq != last:
+                last = w.frame_seq
+                data = await asyncio.to_thread(w.jpeg, overlay)
+                if data:
+                    yield b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " + str(len(data)).encode() + \
+                        b"\r\n\r\n" + data + b"\r\n"
+            await asyncio.sleep(interval)
+
+    return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame",
+                             headers={"Cache-Control": "no-store"})
+
+
+# ====================================================================== eventos
+@app.get("/api/events")
+def list_events(camera_id: int | None = None, type: str | None = None, since: float | None = None,
+                until: float | None = None, q: str | None = None, limit: int = 100, offset: int = 0, _=User):
+    sql, args = "SELECT * FROM events WHERE 1=1", []
+    if camera_id:
+        sql += " AND camera_id = ?"; args.append(camera_id)
+    if type:
+        types = type.split(",")
+        sql += f" AND type IN ({','.join('?' * len(types))})"; args += types
+    if since:
+        sql += " AND ts >= ?"; args.append(since)
+    if until:
+        sql += " AND ts <= ?"; args.append(until)
+    if q:
+        sql += " AND (title LIKE ? OR data LIKE ?)"; args += [f"%{q}%", f"%{q}%"]
+    sql += " ORDER BY ts DESC LIMIT ? OFFSET ?"
+    args += [min(limit, 500), offset]
+    rows = db.query(sql, tuple(args))
+    for r in rows:
+        r["data"] = json.loads(r["data"] or "{}")
+    return rows
+
+
+@app.get("/api/event-types")
+def event_types(_=User):
+    return events.EVENT_TYPES
+
+
+@app.post("/api/events/{eid}/ack")
+def ack_event(eid: int, _=User):
+    db.execute("UPDATE events SET acknowledged = 1 WHERE id = ?", (eid,))
+    return {"ok": True}
+
+
+@app.get("/api/events/stream")
+async def event_stream(request: Request, _=User):
+    q = events.bus.subscribe()
+
+    async def gen():
+        try:
+            yield "retry: 3000\n\n"
+            while not await request.is_disconnected():
+                try:
+                    payload = await asyncio.wait_for(q.get(), timeout=15)
+                    yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+                except asyncio.TimeoutError:
+                    yield ": ping\n\n"
+        finally:
+            events.bus.unsubscribe(q)
+
+    return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/media/snapshots/{day}/{name}")
+def snapshot_file(day: str, name: str, _=User):
+    p = (config.SNAPSHOTS_DIR / day / name).resolve()
+    if config.SNAPSHOTS_DIR.resolve() not in p.parents or not p.exists():
+        raise HTTPException(404)
+    return FileResponse(p, media_type="image/jpeg")
+
+
+# ====================================================================== contagem
+@app.get("/api/counts")
+def counts(camera_id: int | None = None, since: float | None = None, until: float | None = None,
+           group: str = "hour", _=User):
+    size = {"minute": 60, "hour": 3600, "day": 86400}.get(group, 3600)
+    since = since or time.time() - 86400
+    until = until or time.time()
+    sql = f"""SELECT camera_id, rule_id, (bucket / {size}) * {size} AS t, label, direction, SUM(value) AS n
+              FROM counts WHERE bucket >= ? AND bucket <= ?"""
+    args: list = [int(since), int(until)]
+    if camera_id:
+        sql += " AND camera_id = ?"; args.append(camera_id)
+    sql += " GROUP BY camera_id, rule_id, t, label, direction ORDER BY t"
+    return db.query(sql, tuple(args))
+
+
+# ====================================================================== pessoas (rostos)
+def _person_out(p: dict) -> dict:
+    p = dict(p)
+    p["photos"] = [r["photo"] for r in db.query(
+        "SELECT photo FROM face_embeddings WHERE person_id = ? AND photo IS NOT NULL", (p["id"],))]
+    return p
+
+
+@app.get("/api/persons")
+def list_persons(_=User):
+    return [_person_out(p) for p in db.query("SELECT * FROM persons ORDER BY name")]
+
+
+def _enroll(person_id: int, image: np.ndarray) -> str:
+    from .ai.faces import align
+
+    fdet, femb, _ = AIService.faces()
+    faces = fdet.detect(image, 0.6)
+    if not faces:
+        raise HTTPException(400, "Nenhum rosto encontrado na foto")
+    face = max(faces, key=lambda f: (f.box[2] - f.box[0]) * (f.box[3] - f.box[1]))
+    aligned = align(image, face.landmarks)
+    emb = femb.embed(aligned).astype(np.float32)
+    name = f"{person_id}_{int(time.time() * 1000)}.jpg"
+    x1, y1, x2, y2 = face.box.astype(int)
+    m = int((x2 - x1) * 0.3)
+    crop = image[max(0, y1 - m): y2 + m, max(0, x1 - m): x2 + m]
+    cv2.imwrite(str(config.FACES_DIR / name), crop if crop.size else aligned)
+    db.execute("INSERT INTO face_embeddings (person_id, model, embedding, photo, created_at) VALUES (?,?,?,?,?)",
+               (person_id, femb.model_file, emb.tobytes(), name, time.time()))
+    return name
+
+
+def _decode_upload(data: bytes) -> np.ndarray:
+    img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        raise HTTPException(400, "Arquivo de imagem inválido")
+    return img
+
+
+@app.post("/api/persons")
+async def create_person(name: str = Form(...), list: str = Form("conhecido"), notes: str = Form(""),
+                        photos: list[UploadFile] = File(...), _=Admin):
+    images = [_decode_upload(await f.read()) for f in photos]
+    pid = db.execute("INSERT INTO persons (name, list, notes, created_at) VALUES (?,?,?,?)",
+                     (name, list, notes, time.time()))
+    errors = []
+    for i, img in enumerate(images):
+        try:
+            await asyncio.to_thread(_enroll, pid, img)
+        except HTTPException as e:
+            errors.append(f"foto {i + 1}: {e.detail}")
+    if len(errors) == len(images):
+        db.execute("DELETE FROM persons WHERE id = ?", (pid,))
+        raise HTTPException(400, "; ".join(errors))
+    AIService.reload_gallery()
+    return {**_person_out(db.one("SELECT * FROM persons WHERE id = ?", (pid,))), "errors": errors}
+
+
+@app.post("/api/persons/{pid}/photos")
+async def add_person_photo(pid: int, photo: UploadFile = File(...), _=Admin):
+    if not db.one("SELECT id FROM persons WHERE id = ?", (pid,)):
+        raise HTTPException(404)
+    await asyncio.to_thread(_enroll, pid, _decode_upload(await photo.read()))
+    AIService.reload_gallery()
+    return _person_out(db.one("SELECT * FROM persons WHERE id = ?", (pid,)))
+
+
+@app.post("/api/persons/from-event/{eid}")
+async def person_from_event(eid: int, name: str = Form(...), list: str = Form("conhecido"), _=Admin):
+    """Cadastra uma pessoa a partir da foto de um evento (ex.: rosto desconhecido)."""
+    e = db.one("SELECT * FROM events WHERE id = ?", (eid,))
+    if not e or not e["snapshot"]:
+        raise HTTPException(404, "Evento sem foto")
+    img = cv2.imread(str(config.SNAPSHOTS_DIR / e["snapshot"]))
+    pid = db.execute("INSERT INTO persons (name, list, notes, created_at) VALUES (?,?,?,?)",
+                     (name, list, f"Cadastrado pelo evento {eid}", time.time()))
+    try:
+        await asyncio.to_thread(_enroll, pid, img)
+    except HTTPException:
+        db.execute("DELETE FROM persons WHERE id = ?", (pid,))
+        raise
+    AIService.reload_gallery()
+    return _person_out(db.one("SELECT * FROM persons WHERE id = ?", (pid,)))
+
+
+class PersonUpdate(BaseModel):
+    name: str
+    list: str = "conhecido"
+    notes: str = ""
+
+
+@app.put("/api/persons/{pid}")
+def update_person(pid: int, body: PersonUpdate, _=Admin):
+    db.execute("UPDATE persons SET name=?, list=?, notes=? WHERE id=?", (body.name, body.list, body.notes, pid))
+    return _person_out(db.one("SELECT * FROM persons WHERE id = ?", (pid,)))
+
+
+@app.delete("/api/persons/{pid}")
+def delete_person(pid: int, _=Admin):
+    for r in db.query("SELECT photo FROM face_embeddings WHERE person_id = ?", (pid,)):
+        if r["photo"]:
+            (config.FACES_DIR / r["photo"]).unlink(missing_ok=True)
+    db.execute("DELETE FROM persons WHERE id = ?", (pid,))
+    AIService.reload_gallery()
+    return {"ok": True}
+
+
+@app.get("/media/faces/{name}")
+def face_file(name: str, _=User):
+    p = (config.FACES_DIR / name).resolve()
+    if config.FACES_DIR.resolve() != p.parent or not p.exists():
+        raise HTTPException(404)
+    return FileResponse(p, media_type="image/jpeg")
+
+
+# ====================================================================== placas
+class PlateIn(BaseModel):
+    plate: str
+    list: str = "permitida"
+    owner: str = ""
+    notes: str = ""
+
+
+def _norm_plate(p: str) -> str:
+    return "".join(ch for ch in p.upper() if ch.isalnum())
+
+
+@app.get("/api/plates")
+def list_plates(_=User):
+    return db.query("SELECT * FROM plates ORDER BY plate")
+
+
+@app.post("/api/plates")
+def create_plate(body: PlateIn, _=Admin):
+    try:
+        pid = db.execute("INSERT INTO plates (plate, list, owner, notes, created_at) VALUES (?,?,?,?,?)",
+                         (_norm_plate(body.plate), body.list, body.owner, body.notes, time.time()))
+    except Exception:
+        raise HTTPException(400, "Placa já cadastrada")
+    return db.one("SELECT * FROM plates WHERE id = ?", (pid,))
+
+
+@app.put("/api/plates/{pid}")
+def update_plate(pid: int, body: PlateIn, _=Admin):
+    db.execute("UPDATE plates SET plate=?, list=?, owner=?, notes=? WHERE id=?",
+               (_norm_plate(body.plate), body.list, body.owner, body.notes, pid))
+    return db.one("SELECT * FROM plates WHERE id = ?", (pid,))
+
+
+@app.delete("/api/plates/{pid}")
+def delete_plate(pid: int, _=Admin):
+    db.execute("DELETE FROM plates WHERE id = ?", (pid,))
+    return {"ok": True}
+
+
+# ====================================================================== gravações
+@app.get("/api/recordings/days")
+def recording_days(camera_id: int, _=User):
+    rows = db.query("SELECT DISTINCT date(start_ts, 'unixepoch', 'localtime') AS d FROM recordings "
+                    "WHERE camera_id = ? ORDER BY d DESC", (camera_id,))
+    return [r["d"] for r in rows]
+
+
+@app.get("/api/recordings")
+def list_recordings(camera_id: int, date: str | None = None, _=User):
+    day = datetime.strptime(date, "%Y-%m-%d") if date else datetime.now().replace(hour=0, minute=0, second=0)
+    start = day.timestamp()
+    rows = db.query("SELECT * FROM recordings WHERE camera_id = ? AND start_ts >= ? AND start_ts < ? "
+                    "ORDER BY start_ts", (camera_id, start, start + 86400))
+    evts = db.query("SELECT id, ts, type, title FROM events WHERE camera_id = ? AND ts >= ? AND ts < ? "
+                    "ORDER BY ts", (camera_id, start, start + 86400))
+    return {"segments": rows, "events": evts}
+
+
+@app.get("/media/recordings/{cam}/{day}/{name}")
+def recording_file(cam: str, day: str, name: str, _=User):
+    try:
+        p = recorder.segment_path(f"{cam}/{day}/{name}")
+    except ValueError:
+        raise HTTPException(400)
+    if not p.exists():
+        raise HTTPException(404)
+    return FileResponse(p, media_type="video/mp4")
+
+
+class ExportIn(BaseModel):
+    camera_id: int
+    start: float
+    end: float
+
+
+@app.post("/api/recordings/export")
+def export_clip(body: ExportIn, _=User):
+    """Gera um único MP4 do intervalo pedido (para entregar como prova, por exemplo)."""
+    if body.end <= body.start or body.end - body.start > 3 * 3600:
+        raise HTTPException(400, "Intervalo inválido (máximo 3 horas)")
+    segs = db.query("SELECT * FROM recordings WHERE camera_id = ? AND end_ts >= ? AND start_ts <= ? "
+                    "ORDER BY start_ts", (body.camera_id, body.start, body.end))
+    if not segs:
+        raise HTTPException(404, "Sem gravação nesse intervalo")
+    out_dir = config.DATA_DIR / "exports"
+    out_dir.mkdir(exist_ok=True)
+    lst = out_dir / f"list_{int(time.time() * 1000)}.txt"
+    lst.write_text("".join(f"file '{config.RECORDINGS_DIR / s['path']}'\n" for s in segs))
+    offset = max(0.0, body.start - segs[0]["start_ts"])
+    name = f"camera{body.camera_id}_{datetime.fromtimestamp(body.start):%Y%m%d_%H%M%S}.mp4"
+    out = out_dir / name
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lst),
+           "-ss", f"{offset:.2f}", "-t", f"{body.end - body.start:.2f}", "-c", "copy",
+           "-movflags", "+faststart", str(out)]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    lst.unlink(missing_ok=True)
+    if r.returncode != 0 or not out.exists():
+        raise HTTPException(500, f"Falha ao exportar: {r.stderr.strip()[-300:]}")
+    return FileResponse(out, media_type="video/mp4", filename=name)
+
+
+# ====================================================================== sistema
+@app.get("/api/system")
+def system(_=User):
+    import os
+
+    load = os.getloadavg() if hasattr(os, "getloadavg") else (0, 0, 0)
+    return {
+        "app_name": config.APP_NAME,
+        "ai_providers": providers(),
+        "detector_model": config.DETECTOR_MODEL,
+        "face_model": config.FACE_REC_MODEL,
+        "cpu_count": os.cpu_count(),
+        "load": load,
+        "storage": recorder.storage_info(),
+        "cameras": {cid: w.status() for cid, w in manager.workers.items()},
+    }
+
+
+# ====================================================================== interface
+app.mount("/static", StaticFiles(directory=config.WEB_DIR), name="static")
+
+
+@app.get("/")
+def index():
+    return FileResponse(config.WEB_DIR / "index.html", headers={"Cache-Control": "no-store"})

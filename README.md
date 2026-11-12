@@ -1,0 +1,110 @@
+# VMS: monitoramento de câmeras com analíticos embarcados
+
+Software de monitoramento (VMS) próprio, escrito do zero. Os analíticos rodam **no servidor**, então
+funcionam com **qualquer câmera** que entregue vídeo por RTSP/HTTP (Intelbras, Hikvision, Dahua, Axis,
+genéricas ONVIF…), mesmo câmeras simples sem inteligência embarcada.
+
+> Nome provisório: o nome exibido é configurável com `VMS_APP_NAME`.
+
+## Funcionalidades
+
+| Recurso | Como funciona |
+|---|---|
+| Ao vivo | Mosaico de 1, 4, 9 ou 16 câmeras no navegador, com os analíticos desenhados por cima |
+| Gravação | Contínua, com FFmpeg copiando o vídeo da câmera sem recodificar (CPU mínima); trechos MP4 de 5 min, retenção por dias e/ou espaço |
+| Reprodução | Linha do tempo por dia, com marcas dos eventos; exportação de trecho em MP4 |
+| Cerca virtual | Áreas desenhadas na imagem: **intrusão**, **permanência** (tempo parado) e **lotação**; com horário de funcionamento |
+| Linha virtual | Alerta de cruzamento e **contagem de fluxo** (entradas/saídas) por pessoa e tipo de veículo |
+| Leitura de placas | Detector de placas + OCR, com correção para placas brasileiras (antiga e Mercosul); listas permitida/monitorada/bloqueada |
+| Reconhecimento facial | Detecção, alinhamento e comparação com pessoas cadastradas; listas conhecido/VIP/bloqueado; alerta de desconhecido; cadastro a partir de um evento |
+| Eventos | Tudo com foto, em tempo real na tela, com filtros e busca (placa, nome…) |
+| Usuários | Login, perfis administrador e operador |
+
+## Como rodar
+
+Requisitos: Python 3.10+ e FFmpeg instalados.
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+./scripts/baixar_modelos.sh
+VMS_ADMIN_PASSWORD=defina-uma-senha ./run.sh
+```
+
+Acesse `http://IP-DO-SERVIDOR:8080`. Na primeira execução é criado o usuário `admin` com a senha de
+`VMS_ADMIN_PASSWORD` (se não informada, uma senha aleatória aparece no terminal).
+
+Depois: **Câmeras → Adicionar câmera** (há modelos de endereço por marca e um botão para testar a
+conexão) e **Analíticos** para desenhar áreas e linhas e ligar placas/rostos.
+
+Dica: informe também o **fluxo secundário** da câmera. O ao vivo e os analíticos usam esse fluxo
+menor, e a gravação usa o principal. Isso economiza muito processamento.
+
+### Configurações (variáveis de ambiente)
+
+| Variável | Padrão | Para que serve |
+|---|---|---|
+| `VMS_APP_NAME` | Meu VMS | Nome exibido |
+| `VMS_DATA_DIR` | `./data` | Banco, gravações e fotos |
+| `VMS_RETENTION_DAYS` | 15 | Dias de gravação guardados |
+| `VMS_MAX_STORAGE_GB` | 0 (sem limite) | Apaga as gravações mais antigas ao passar do limite |
+| `VMS_SEGMENT_SECONDS` | 300 | Duração de cada arquivo de gravação |
+| `VMS_DETECTOR_MODEL` | `yolox_s.onnx` | Use `yolox_tiny.onnx` para mais câmeras por servidor |
+| `VMS_PLATE_COUNTRY` | BR | Correções de placa brasileira |
+| `VMS_PORT` | 8080 | Porta do servidor web |
+
+## Desempenho e hardware
+
+A IA usa ONNX Runtime e aproveita automaticamente placa de vídeo NVIDIA (CUDA/TensorRT), DirectML no
+Windows, OpenVINO (Intel) ou CoreML (Mac), quando instalados. Sem placa de vídeo, roda no processador.
+
+Medido no ambiente de desenvolvimento (4 núcleos, sem placa de vídeo): detecção com `yolox_s` em
+~77 ms por imagem, com `yolox_tiny` em ~28 ms, detecção de rosto em ~3 ms e leitura de placa em ~25 ms.
+Com 5 câmeras a 4 análises/s cada, esse processador ficou no limite. Para dimensionar:
+
+- Até ~4 câmeras com analíticos: processador de 4–8 núcleos.
+- Mais câmeras: placa de vídeo NVIDIA (ex.: série RTX), ou `yolox_tiny` e menos análises por segundo.
+- Gravação sem analíticos quase não usa CPU (só copia o vídeo).
+
+## Licenças dos modelos de IA (verificar antes de vender)
+
+O código deste projeto é seu. Os modelos de IA são de terceiros:
+
+| Modelo | Uso | Licença declarada | Situação |
+|---|---|---|---|
+| YOLOX (Megvii) | Pessoas e veículos | Apache-2.0 | Permite uso comercial |
+| YuNet (libfacedetection) | Detecção de rosto | Verificar | Confirmar no repositório de origem |
+| EdgeFace (Idiap) | Reconhecimento facial | Verificar | Pode haver restrição comercial; confirmar ou trocar o modelo |
+| open-image-models / fast-plate-ocr | Placas | MIT (código) | Confirmar a licença dos pesos e dados de treino |
+
+Antes de comercializar, confirme cada licença. Se necessário, troque o modelo por um com licença
+comercial: os modelos são arquivos `.onnx` substituíveis em `models/`.
+
+## LGPD
+
+Rosto é dado biométrico, considerado **dado pessoal sensível** pela LGPD. Para usar o reconhecimento
+facial, tenha base legal (ex.: consentimento, prevenção a fraudes e segurança do titular), sinalize o
+monitoramento, limite o acesso (perfis de usuário) e defina a retenção. Placas de veículos também são
+dados pessoais quando associadas a pessoas.
+
+## Estrutura
+
+```
+app/
+  main.py        API e servidor web
+  camera.py      leitura das câmeras, ao vivo e ciclo de vida
+  recorder.py    gravação (FFmpeg), indexação e retenção
+  analytics.py   regras: áreas, linhas, contagem, placas, rostos
+  events.py      eventos com foto e envio em tempo real
+  ai/            detector, rastreamento, rostos, placas
+web/             interface (HTML/CSS/JS sem etapa de build)
+scripts/         download dos modelos
+```
+
+## Próximos passos sugeridos
+
+- Descoberta automática de câmeras ONVIF na rede e controle PTZ.
+- Ao vivo em WebRTC (menor atraso e menos banda que o MJPEG atual).
+- Gravação por evento e pré-alarme.
+- Notificações (WhatsApp, Telegram, e-mail) e integração com cancelas/portões.
+- Aplicativo para celular.
+- Instalador para Windows e serviço do sistema.

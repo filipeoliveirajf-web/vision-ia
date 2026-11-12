@@ -1,0 +1,8 @@
+fastapi>=0.115
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9
+opencv-python-headless>=4.10
+onnxruntime>=1.19
+numpy>=1.26
+fast-plate-ocr>=1.1
+open-image-models>=0.6
