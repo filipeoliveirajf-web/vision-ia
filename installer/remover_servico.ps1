@@ -6,13 +6,14 @@ param(
 $ErrorActionPreference = 'SilentlyContinue'
 $TaskName = 'Vision IA'
 
-Stop-ScheduledTask -TaskName $TaskName
-Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
+# Funciona mesmo se o módulo ScheduledTasks não estiver disponível
+& schtasks.exe /End /TN $TaskName 2>&1 | Out-Null
+& schtasks.exe /Delete /F /TN $TaskName 2>&1 | Out-Null
 
 # Encerra processos que tenham sobrado desta instalação (Python e FFmpeg)
-$prefix = (Resolve-Path $InstallDir -ErrorAction SilentlyContinue).Path
+$prefix = (Resolve-Path $InstallDir).Path
 if ($prefix) {
-    Get-Process python, pythonw, ffmpeg, ffprobe -ErrorAction SilentlyContinue |
+    Get-Process python, pythonw, ffmpeg, ffprobe |
         Where-Object { $_.Path -and $_.Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) } |
         Stop-Process -Force
 }
@@ -20,4 +21,6 @@ Start-Sleep -Seconds 2
 
 if (-not $KeepFirewall) {
     Get-NetFirewallRule -DisplayName $TaskName | Remove-NetFirewallRule
+    & netsh.exe advfirewall firewall delete rule name="$TaskName" 2>&1 | Out-Null
 }
+exit 0

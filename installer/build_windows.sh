@@ -68,6 +68,9 @@ for f in instalar_servico.ps1 remover_servico.ps1; do
     printf '\xEF\xBB\xBF' > "$STAGE/scripts/$f"; cat "installer/$f" >> "$STAGE/scripts/$f"
 done
 
+# Atalhos de apoio (.cmd com quebras de linha do Windows)
+for f in installer/cmd/*.cmd; do sed 's/$/\r/' "$f" > "$STAGE/scripts/$(basename "$f")"; done
+
 # 5) Ícone, licenças e avisos
 "$ROOT/.venv/bin/python" installer/make_icon.py "$STAGE/vision-ia.ico"
 "$ROOT/.venv/bin/python" installer/collect_licenses.py "$SITE" "$STAGE/licencas"

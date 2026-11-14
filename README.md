@@ -35,6 +35,16 @@ Acesse pelo navegador em `http://localhost:8080` ou, de outro computador da rede
 | `C:\Program Files\Vision IA` | Programa |
 | `C:\ProgramData\Vision IA` | Configuração (`vision-ia.env`), banco, gravações, fotos e logs (acesso só para administradores) |
 
+Atalhos no menu Iniciar → Vision IA:
+
+- **Vision IA**: abre no navegador.
+- **Reiniciar serviço do Vision IA**: use após alterar `vision-ia.env`.
+- **Iniciar Vision IA manualmente**: roda numa janela, mostrando erros na tela (útil se o serviço não subir).
+- **Diagnóstico do Vision IA**: junta as informações e os logs num arquivo na Área de Trabalho para enviar ao suporte.
+
+Logs em `C:\ProgramData\Vision IA\logs`: `instalacao.log` (registro do serviço), `supervisor.log`,
+`servidor-console.log` e `vision-ia.log` (funcionamento).
+
 Instalação silenciosa (vários computadores): `VisionIA-Setup-<versão>.exe /S /PASSWORD=SenhaForte123 /PORT=8080`.
 Sem `/PASSWORD`, uma senha é gerada e registrada em `C:\ProgramData\Vision IA\logs\vision-ia.log`.
 

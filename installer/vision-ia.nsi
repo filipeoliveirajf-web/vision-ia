@@ -17,6 +17,7 @@ SetCompressorDictSize 64
 !endif
 
 !define APP "Vision IA"
+!define PS '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass'
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\VisionIA"
 
 !include "MUI2.nsh"
@@ -177,6 +178,15 @@ Function ConfigPageLeave
     MessageBox MB_ICONEXCLAMATION "As senhas não conferem."
     Abort
   ${EndIf}
+  ${DisableX64FSRedirection}
+  nsExec::ExecToStack '${PS} -Command "if (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue) { exit 9 }"'
+  Pop $1
+  Pop $2
+  ${EnableX64FSRedirection}
+  ${If} $1 == "9"
+    MessageBox MB_ICONEXCLAMATION "A porta $Port já está em uso por outro programa neste computador. Escolha outra (por exemplo 8090)."
+    Abort
+  ${EndIf}
 FunctionEnd
 
 ; ------------------------------------------------------------------ instalação
@@ -188,8 +198,10 @@ Section "Vision IA" SecMain
   ; Atualização: para o serviço antes de substituir os arquivos
   ${If} ${FileExists} "$INSTDIR\scripts\remover_servico.ps1"
     DetailPrint "Parando o serviço atual…"
-    nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\scripts\remover_servico.ps1" -InstallDir "$INSTDIR" -KeepFirewall'
+    ${DisableX64FSRedirection}
+    nsExec::ExecToLog '${PS} -File "$INSTDIR\scripts\remover_servico.ps1" -InstallDir "$INSTDIR" -KeepFirewall'
     Pop $0
+    ${EnableX64FSRedirection}
   ${EndIf}
 
   SetOutPath "$INSTDIR"
@@ -217,11 +229,17 @@ Section "Vision IA" SecMain
     FileClose $0
   ${EndIf}
 
-  DetailPrint "Registrando o serviço…"
-  nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\scripts\instalar_servico.ps1" -InstallDir "$INSTDIR" -DataDir "$DataDir" -Port $Port'
+  DetailPrint "Registrando e iniciando o serviço (pode levar até 2 minutos)…"
+  ${DisableX64FSRedirection}
+  nsExec::ExecToLog '${PS} -File "$INSTDIR\scripts\instalar_servico.ps1" -InstallDir "$INSTDIR" -DataDir "$DataDir" -Port $Port'
   Pop $0
-  ${If} $0 != "0"
-    MessageBox MB_ICONEXCLAMATION "Não foi possível registrar o serviço (código $0). Veja os detalhes da instalação."
+  ${EnableX64FSRedirection}
+  ${If} $0 == "2"
+    MessageBox MB_ICONINFORMATION "O serviço foi instalado, mas ainda não respondeu (pode estar carregando).$\r$\n$\r$\nAguarde 1 minuto e abra o ${APP}. Se não abrir, use o atalho 'Diagnóstico do ${APP}' no menu Iniciar e envie o resultado ao suporte." /SD IDOK
+  ${ElseIf} $0 == "3"
+    MessageBox MB_ICONEXCLAMATION "A porta $Port já está em uso por outro programa.$\r$\n$\r$\nDesinstale e instale de novo escolhendo outra porta (por exemplo 8090)." /SD IDOK
+  ${ElseIf} $0 != "0"
+    MessageBox MB_ICONEXCLAMATION "Não foi possível registrar o serviço (código $0).$\r$\n$\r$\nO registro do erro está em:$\r$\n$DataDir\logs\instalacao.log$\r$\n$\r$\nVocê pode usar o atalho 'Iniciar ${APP} manualmente' no menu Iniciar enquanto isso." /SD IDOK
   ${EndIf}
 
   ; Atalhos
@@ -229,6 +247,9 @@ Section "Vision IA" SecMain
   CreateDirectory "$SMPROGRAMS\${APP}"
   CreateShortcut "$SMPROGRAMS\${APP}\${APP}.lnk" "$INSTDIR\Abrir Vision IA.url" "" "$INSTDIR\vision-ia.ico"
   CreateShortcut "$SMPROGRAMS\${APP}\Pasta de dados e gravações.lnk" "$DataDir"
+  CreateShortcut "$SMPROGRAMS\${APP}\Reiniciar serviço do ${APP}.lnk" "$INSTDIR\scripts\reiniciar_servico.cmd" "" "$INSTDIR\vision-ia.ico"
+  CreateShortcut "$SMPROGRAMS\${APP}\Iniciar ${APP} manualmente.lnk" "$INSTDIR\scripts\iniciar_manual.cmd" "" "$INSTDIR\vision-ia.ico"
+  CreateShortcut "$SMPROGRAMS\${APP}\Diagnóstico do ${APP}.lnk" "$INSTDIR\scripts\diagnostico.cmd" "" "$INSTDIR\vision-ia.ico"
   CreateShortcut "$SMPROGRAMS\${APP}\Desinstalar ${APP}.lnk" "$INSTDIR\Desinstalar.exe"
   CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\Abrir Vision IA.url" "" "$INSTDIR\vision-ia.ico"
 
@@ -256,8 +277,10 @@ Section "Uninstall"
   SetShellVarContext all
   StrCpy $DataDir "$APPDATA\${APP}"
 
-  nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\scripts\remover_servico.ps1" -InstallDir "$INSTDIR"'
+  ${DisableX64FSRedirection}
+  nsExec::ExecToLog '${PS} -File "$INSTDIR\scripts\remover_servico.ps1" -InstallDir "$INSTDIR"'
   Pop $0
+  ${EnableX64FSRedirection}
 
   RMDir /r "$SMPROGRAMS\${APP}"
   Delete "$DESKTOP\${APP}.lnk"
