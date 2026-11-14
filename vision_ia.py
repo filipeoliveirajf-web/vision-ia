@@ -91,5 +91,30 @@ def main():
         run_supervisor(args.config)
 
 
+def _report_startup_error():
+    """Grava o erro num arquivo quando o programa falha antes de configurar os logs."""
+    import traceback
+
+    cfg = None
+    if "--config" in sys.argv:
+        i = sys.argv.index("--config")
+        cfg = sys.argv[i + 1] if i + 1 < len(sys.argv) else None
+    folder = Path(cfg).parent / "logs" if cfg else ROOT / "data" / "logs"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        with open(folder / "erro-inicializacao.log", "a", encoding="utf-8") as f:
+            f.write(f"\n{time.strftime('%Y-%m-%d %H:%M:%S')} {' '.join(sys.argv)}\n")
+            traceback.print_exc(file=f)
+    except OSError:
+        pass
+    traceback.print_exc()
+
+
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except SystemExit:
+        raise
+    except BaseException:
+        _report_startup_error()
+        sys.exit(1)

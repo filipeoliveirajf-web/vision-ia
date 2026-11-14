@@ -218,7 +218,7 @@ Section "Vision IA" SecMain
 
   ${If} $Upgrade == "0"
     FileOpen $0 "$DataDir\vision-ia.env" w
-    FileWrite $0 "# Configuração do Vision IA. Reinicie o serviço após alterar.$\r$\n"
+    FileWrite $0 "# Configuracao do Vision IA. Reinicie o servico apos alterar.$\r$\n"
     FileWrite $0 "VMS_APP_NAME=${APP}$\r$\n"
     FileWrite $0 "VMS_DATA_DIR=$DataDir$\r$\n"
     FileWrite $0 "VMS_PORT=$Port$\r$\n"

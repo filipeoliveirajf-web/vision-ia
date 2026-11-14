@@ -10,15 +10,24 @@ import os
 import shutil
 from pathlib import Path
 
-VERSION = "0.2.1"
+VERSION = "0.2.2"
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_FILE = Path(os.environ["VMS_CONFIG"]) if os.environ.get("VMS_CONFIG") else None
+
+
+def _read_text(path: Path) -> str:
+    """Lê o arquivo em UTF-8 ou, se não for, na codificação ANSI do Windows (o instalador grava em ANSI)."""
+    data = path.read_bytes()
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("cp1252", errors="replace")
 
 
 def _load_config_file():
     if not CONFIG_FILE or not CONFIG_FILE.exists():
         return
-    for line in CONFIG_FILE.read_text(encoding="utf-8-sig").splitlines():
+    for line in _read_text(CONFIG_FILE).splitlines():
         line = line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
@@ -84,7 +93,7 @@ def forget_admin_password():
     """Depois que o administrador existe, apaga a senha inicial do arquivo de configuração."""
     if not CONFIG_FILE or not CONFIG_FILE.exists():
         return
-    lines = CONFIG_FILE.read_text(encoding="utf-8-sig").splitlines()
+    lines = _read_text(CONFIG_FILE).splitlines()
     kept = [ln for ln in lines if not ln.strip().startswith("VMS_ADMIN_PASSWORD")]
     if len(kept) != len(lines):
-        CONFIG_FILE.write_text("\n".join(kept) + "\n", encoding="utf-8")
+        CONFIG_FILE.write_text("\n".join(kept) + "\n", encoding="utf-8-sig")

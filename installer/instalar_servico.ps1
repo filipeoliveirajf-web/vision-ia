@@ -164,7 +164,7 @@ while ((Get-Date) -lt $deadline) {
     } catch { Start-Sleep -Seconds 2 }
 }
 Log "AVISO: o serviço foi registrado, mas não respondeu em 2 minutos. Últimas linhas do log:"
-foreach ($name in 'supervisor.log', 'vision-ia.log') {
+foreach ($name in 'erro-inicializacao.log', 'supervisor.log', 'servidor-console.log', 'vision-ia.log') {
     $f = Join-Path $logDir $name
     if (Test-Path $f) { Get-Content $f -Tail 15 | ForEach-Object { Log "  [$name] $_" } }
 }
