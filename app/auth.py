@@ -16,6 +16,7 @@ from . import config, db
 log = logging.getLogger("vms.auth")
 COOKIE = "vms_session"
 SESSION_SECONDS = 12 * 3600
+REMEMBER_SECONDS = 30 * 86400  # "Manter conectado"
 _secret_file = config.DATA_DIR / "secret.key"
 
 
@@ -44,9 +45,9 @@ def verify_password(password: str, stored: str) -> bool:
         return False
 
 
-def make_token(user: dict) -> str:
+def make_token(user: dict, seconds: int = SESSION_SECONDS) -> str:
     payload = base64.urlsafe_b64encode(json.dumps(
-        {"u": user["id"], "exp": int(time.time()) + SESSION_SECONDS}).encode()).decode()
+        {"u": user["id"], "exp": int(time.time()) + seconds}).encode()).decode()
     sig = hmac.new(SECRET, payload.encode(), hashlib.sha256).hexdigest()
     return f"{payload}.{sig}"
 

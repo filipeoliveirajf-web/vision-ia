@@ -70,7 +70,7 @@ $("#login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
   try {
-    await api("/api/login", { method: "POST", body: { username: f.get("username"), password: f.get("password") } });
+    await api("/api/login", { method: "POST", body: { username: f.get("username"), password: f.get("password"), remember: !!f.get("remember") } });
     $("#login-error").textContent = "";
     boot();
   } catch (err) { $("#login-error").textContent = err.message; }

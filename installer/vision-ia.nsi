@@ -47,9 +47,9 @@ VIAddVersionKey "LegalCopyright" "${APP}"
 !define MUI_WELCOMEPAGE_TITLE "Instalação do ${APP}"
 !define MUI_WELCOMEPAGE_TEXT "Este assistente vai instalar o ${APP} ${VERSION}: monitoramento de câmeras com gravação e analíticos de inteligência artificial (cerca virtual, contagem, placas e reconhecimento facial).$\r$\n$\r$\nO ${APP} roda como serviço: inicia junto com o Windows, mesmo sem ninguém conectado, e é acessado pelo navegador.$\r$\n$\r$\nClique em Avançar para continuar."
 !define MUI_FINISHPAGE_TITLE "${APP} instalado"
-!define MUI_FINISHPAGE_TEXT "O serviço já está em execução.$\r$\n$\r$\nAcesse pelo navegador neste computador ou de outro computador da rede: http://<IP deste computador>:$Port$\r$\n$\r$\nUsuário: admin"
+!define MUI_FINISHPAGE_TEXT "O serviço já está em execução.$\r$\n$\r$\nUse o atalho Vision IA na Área de Trabalho. De outro computador da rede, acesse pelo navegador: http://<IP deste computador>:$Port$\r$\n$\r$\nUsuário: admin"
 !define MUI_FINISHPAGE_RUN
-!define MUI_FINISHPAGE_RUN_TEXT "Abrir o ${APP} no navegador"
+!define MUI_FINISHPAGE_RUN_TEXT "Abrir o ${APP} agora"
 !define MUI_FINISHPAGE_RUN_FUNCTION OpenApp
 
 Var Port
@@ -243,15 +243,17 @@ Section "Vision IA" SecMain
   ${EndIf}
 
   ; Atalhos
-  WriteINIStr "$INSTDIR\Abrir Vision IA.url" "InternetShortcut" "URL" "http://localhost:$Port/"
+  ; O Vision IA abre numa janela própria (Edge/Chrome em modo aplicativo)
+  Delete "$INSTDIR\Abrir Vision IA.url"
   CreateDirectory "$SMPROGRAMS\${APP}"
-  CreateShortcut "$SMPROGRAMS\${APP}\${APP}.lnk" "$INSTDIR\Abrir Vision IA.url" "" "$INSTDIR\vision-ia.ico"
+  CreateShortcut "$SMPROGRAMS\${APP}\${APP}.lnk" "$INSTDIR\python\pythonw.exe" '"$INSTDIR\abrir_vision_ia.py" --port $Port' "$INSTDIR\vision-ia.ico" 0 SW_SHOWNORMAL "" "Monitoramento de câmeras"
+  CreateShortcut "$SMPROGRAMS\${APP}\${APP} - tela cheia.lnk" "$INSTDIR\python\pythonw.exe" '"$INSTDIR\abrir_vision_ia.py" --port $Port --tela-cheia' "$INSTDIR\vision-ia.ico" 0 SW_SHOWNORMAL "" "Monitor de vigilância em tela cheia"
   CreateShortcut "$SMPROGRAMS\${APP}\Pasta de dados e gravações.lnk" "$DataDir"
   CreateShortcut "$SMPROGRAMS\${APP}\Reiniciar serviço do ${APP}.lnk" "$INSTDIR\scripts\reiniciar_servico.cmd" "" "$INSTDIR\vision-ia.ico"
   CreateShortcut "$SMPROGRAMS\${APP}\Iniciar ${APP} manualmente.lnk" "$INSTDIR\scripts\iniciar_manual.cmd" "" "$INSTDIR\vision-ia.ico"
   CreateShortcut "$SMPROGRAMS\${APP}\Diagnóstico do ${APP}.lnk" "$INSTDIR\scripts\diagnostico.cmd" "" "$INSTDIR\vision-ia.ico"
   CreateShortcut "$SMPROGRAMS\${APP}\Desinstalar ${APP}.lnk" "$INSTDIR\Desinstalar.exe"
-  CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\Abrir Vision IA.url" "" "$INSTDIR\vision-ia.ico"
+  CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\python\pythonw.exe" '"$INSTDIR\abrir_vision_ia.py" --port $Port' "$INSTDIR\vision-ia.ico" 0 SW_SHOWNORMAL "" "Monitoramento de câmeras"
 
   ; Registro em "Aplicativos instalados"
   WriteUninstaller "$INSTDIR\Desinstalar.exe"
@@ -267,8 +269,8 @@ SectionEnd
 
 Function OpenApp
   ; Aguarda o servidor subir (carregamento dos modelos) e abre o navegador
-  Sleep 4000
-  ExecShell "open" "http://localhost:$Port/"
+  ; Abre pelo atalho via Explorer, para a janela não rodar como administrador
+  Exec '"$WINDIR\explorer.exe" "$SMPROGRAMS\${APP}\${APP}.lnk"' 
 FunctionEnd
 
 ; ------------------------------------------------------------------ desinstalação

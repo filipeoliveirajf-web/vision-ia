@@ -49,6 +49,7 @@ Admin = Depends(auth.require_admin)
 class LoginIn(BaseModel):
     username: str
     password: str
+    remember: bool = False
 
 
 @app.post("/api/login")
@@ -58,8 +59,9 @@ def login(body: LoginIn):
         time.sleep(1)
         raise HTTPException(401, "Usuário ou senha inválidos")
     resp = JSONResponse({"username": u["username"], "role": u["role"]})
-    resp.set_cookie(auth.COOKIE, auth.make_token(u), httponly=True, samesite="strict",
-                    max_age=auth.SESSION_SECONDS)
+    seconds = auth.REMEMBER_SECONDS if body.remember else auth.SESSION_SECONDS
+    resp.set_cookie(auth.COOKIE, auth.make_token(u, seconds), httponly=True, samesite="strict",
+                    max_age=seconds)
     return resp
 
 

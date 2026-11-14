@@ -56,7 +56,7 @@ cp "$CACHE"/ffmpeg/*/LICENSE.txt "$STAGE/ffmpeg/LICENSE.txt" 2>/dev/null || true
 
 # 4) Programa, interface e modelos de IA
 ./scripts/baixar_modelos.sh >/dev/null
-cp -r app web vision_ia.py "$STAGE/"
+cp -r app web vision_ia.py abrir_vision_ia.py "$STAGE/"
 find "$STAGE/app" -name "__pycache__" -type d -prune -exec rm -rf {} +
 mkdir -p "$STAGE/models" "$STAGE/scripts"
 cp models/yolox_s.onnx models/yolox_tiny.onnx models/face_detection_yunet.onnx models/edgeface_xs_gamma_06.onnx \
