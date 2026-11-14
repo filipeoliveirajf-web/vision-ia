@@ -68,11 +68,12 @@ def main():
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--host", default="localhost")
     parser.add_argument("--tela-cheia", action="store_true", help="abre em tela cheia (monitor de vigilância)")
+    parser.add_argument("--aguardar", type=int, default=45, help="segundos de espera pelo serviço")
     args = parser.parse_args()
     url = f"http://{args.host}:{args.port}/"
 
     # Logo após ligar o computador o serviço pode ainda estar iniciando
-    if not server_ready(url, 45):
+    if not server_ready(url, args.aguardar):
         message("O Vision IA não está respondendo.\n\n"
                 "Aguarde um minuto e tente de novo. Se continuar, use o atalho "
                 "'Reiniciar serviço do Vision IA' ou 'Diagnóstico do Vision IA' no menu Iniciar.")

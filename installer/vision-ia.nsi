@@ -59,6 +59,9 @@ Var Upgrade
 Var hPort
 Var hPass
 Var hPass2
+Var AutoOpen   ; "" = não abrir; "normal"; "telacheia"
+Var hAuto
+Var hFull
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${STAGE}\LICENCAS.txt"
@@ -98,6 +101,13 @@ Function .onInit
   ${GetOptions} $R0 "/PORT=" $R2
   ${IfNot} ${Errors}
     StrCpy $Port $R2
+  ${EndIf}
+  ; Abrir ao iniciar o Windows: /AUTOABRIR=normal ou /AUTOABRIR=telacheia
+  StrCpy $AutoOpen ""
+  ClearErrors
+  ${GetOptions} $R0 "/AUTOABRIR=" $R3
+  ${IfNot} ${Errors}
+    StrCpy $AutoOpen $R3
   ${EndIf}
   ; Atualização: mantém a configuração existente
   ${If} ${FileExists} "$DataDir\vision-ia.env"
@@ -156,6 +166,10 @@ Function ConfigPage
   Pop $0
   ${NSD_CreatePassword} 0 96u 60% 12u ""
   Pop $hPass2
+  ${NSD_CreateCheckbox} 0 116u 100% 12u "Abrir o ${APP} automaticamente ao entrar no Windows"
+  Pop $hAuto
+  ${NSD_CreateCheckbox} 12u 130u 90% 12u "Em tela cheia (monitor de vigilância)"
+  Pop $hFull
   ${NSD_SetFocus} $hPass
   nsDialogs::Show
 FunctionEnd
@@ -164,6 +178,15 @@ Function ConfigPageLeave
   ${NSD_GetText} $hPort $Port
   ${NSD_GetText} $hPass $Password
   ${NSD_GetText} $hPass2 $0
+  StrCpy $AutoOpen ""
+  ${NSD_GetState} $hAuto $3
+  ${If} $3 == ${BST_CHECKED}
+    StrCpy $AutoOpen "normal"
+    ${NSD_GetState} $hFull $3
+    ${If} $3 == ${BST_CHECKED}
+      StrCpy $AutoOpen "telacheia"
+    ${EndIf}
+  ${EndIf}
   ${If} $Port < 1
   ${OrIf} $Port > 65535
     MessageBox MB_ICONEXCLAMATION "Informe uma porta entre 1 e 65535."
@@ -255,6 +278,19 @@ Section "Vision IA" SecMain
   CreateShortcut "$SMPROGRAMS\${APP}\Desinstalar ${APP}.lnk" "$INSTDIR\Desinstalar.exe"
   CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\python\pythonw.exe" '"$INSTDIR\abrir_vision_ia.py" --port $Port' "$INSTDIR\vision-ia.ico" 0 SW_SHOWNORMAL "" "Monitoramento de câmeras"
 
+  ; Abrir ao iniciar o Windows (pasta Inicializar de todos os usuários)
+  ${If} $AutoOpen == "normal"
+    CreateShortcut "$SMSTARTUP\${APP}.lnk" "$INSTDIR\python\pythonw.exe" '"$INSTDIR\abrir_vision_ia.py" --port $Port --aguardar 120' "$INSTDIR\vision-ia.ico"
+    FileOpen $0 "$DataDir\autostart.json" w
+    FileWrite $0 '{"fullscreen": false}'
+    FileClose $0
+  ${ElseIf} $AutoOpen == "telacheia"
+    CreateShortcut "$SMSTARTUP\${APP}.lnk" "$INSTDIR\python\pythonw.exe" '"$INSTDIR\abrir_vision_ia.py" --port $Port --aguardar 120 --tela-cheia' "$INSTDIR\vision-ia.ico"
+    FileOpen $0 "$DataDir\autostart.json" w
+    FileWrite $0 '{"fullscreen": true}'
+    FileClose $0
+  ${EndIf}
+
   ; Registro em "Aplicativos instalados"
   WriteUninstaller "$INSTDIR\Desinstalar.exe"
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayName" "${APP}"
@@ -286,6 +322,7 @@ Section "Uninstall"
 
   RMDir /r "$SMPROGRAMS\${APP}"
   Delete "$DESKTOP\${APP}.lnk"
+  Delete "$SMSTARTUP\${APP}.lnk"
   RMDir /r "$INSTDIR"
   DeleteRegKey HKLM "${UNINST_KEY}"
 

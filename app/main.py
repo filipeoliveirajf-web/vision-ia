@@ -553,6 +553,29 @@ def system(_=User):
     }
 
 
+# ====================================================================== abrir ao iniciar o Windows
+class AutostartIn(BaseModel):
+    enabled: bool
+    fullscreen: bool = False
+
+
+@app.get("/api/system/autostart")
+def get_autostart(_=User):
+    from . import autostart
+
+    return autostart.status()
+
+
+@app.put("/api/system/autostart")
+def put_autostart(body: AutostartIn, _=Admin):
+    from . import autostart
+
+    try:
+        return autostart.set_enabled(body.enabled, body.fullscreen)
+    except RuntimeError as e:
+        raise HTTPException(400, str(e))
+
+
 # ====================================================================== interface
 app.mount("/static", StaticFiles(directory=config.WEB_DIR), name="static")
 

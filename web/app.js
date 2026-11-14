@@ -820,6 +820,11 @@ routes["sistema"] = async () => {
         <div>Gravações: ${fmtBytes(st.recordings_bytes)}</div>
         <div>Disco: ${fmtBytes(st.disk_free)} livres de ${fmtBytes(st.disk_total)}</div>
         <div>Retenção: ${st.retention_days} dias${st.max_storage_gb ? ` ou ${st.max_storage_gb} GB` : ""}</div></div>
+      <div class="card stack" id="autostart"><h3>Abrir ao iniciar o Windows</h3>
+        <p class="muted">Abre a janela do Vision IA sozinha quando alguém entra no Windows, no computador onde o Vision IA está instalado.</p>
+        <label class="inline"><input type="checkbox" id="as-on"> Abrir automaticamente</label>
+        <label class="inline"><input type="checkbox" id="as-full"> Em tela cheia (monitor de vigilância)</label>
+        <div class="toolbar" style="margin:0"><button class="primary" id="as-save">Salvar</button><span class="muted" id="as-msg"></span></div></div>
       <div class="card stack"><h3>Minha senha</h3>
         <form id="pw" class="stack"><label>Senha atual<input type="password" name="current" required></label>
         <label>Nova senha (mín. 8)<input type="password" name="new" required minlength="8"></label><button class="primary">Alterar</button></form></div>
@@ -828,6 +833,19 @@ routes["sistema"] = async () => {
         <label>Perfil<select name="role"><option value="operador">Operador</option><option value="admin">Administrador</option></select></label><button>Criar</button></form></div>` : ""}
     </div></div>`);
   page().append(el);
+  const as = await api("/api/system/autostart");
+  $("#as-on", el).checked = as.enabled;
+  $("#as-full", el).checked = as.fullscreen;
+  if (!as.supported || !isAdmin) {
+    $$("#autostart input, #autostart button", el).forEach((i) => (i.disabled = true));
+    $("#as-msg", el).textContent = !as.supported ? "Disponível apenas no Windows." : "Apenas administradores podem alterar.";
+  }
+  $("#as-save", el).addEventListener("click", async () => {
+    try {
+      const r = await api("/api/system/autostart", { method: "PUT", body: { enabled: $("#as-on", el).checked, fullscreen: $("#as-full", el).checked } });
+      $("#as-msg", el).textContent = r.enabled ? `Ativado${r.fullscreen ? " (tela cheia)" : ""}. Vale a partir do próximo login no Windows.` : "Desativado.";
+    } catch (err) { showError(err); }
+  });
   $("#pw", el).addEventListener("submit", async (e) => {
     e.preventDefault();
     try { await api("/api/me/password", { method: "POST", body: Object.fromEntries(new FormData(e.target)) }); toast("Senha alterada"); e.target.reset(); } catch (err) { showError(err); }
