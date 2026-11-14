@@ -11,7 +11,7 @@
 <body>
   <div id="login" class="login hidden">
     <form id="login-form" class="card login-card">
-      <h1 class="app-name">Vision IA</h1>
+      <div class="login-logo"><span class="logo-mark"></span><div><div class="logo-name app-name">Vision IA</div><div class="logo-sub">Monitoramento inteligente</div></div></div>
       <p class="muted">Entre para acessar o monitoramento</p>
       <label>Usuário<input name="username" autocomplete="username" required></label>
       <label>Senha<input name="password" type="password" autocomplete="current-password" required></label>
@@ -22,22 +22,21 @@
   </div>
 
   <div id="shell" class="shell hidden">
-    <aside class="sidebar">
-      <div class="brand"><span class="dot"></span><span class="app-name">Vision IA</span></div>
-      <nav id="nav">
-        <a href="#/ao-vivo" data-page="ao-vivo">Ao vivo</a>
-        <a href="#/eventos" data-page="eventos">Eventos</a>
-        <a href="#/gravacoes" data-page="gravacoes">Gravações</a>
-        <a href="#/contagem" data-page="contagem">Contagem</a>
-        <div class="nav-sep">Configuração</div>
-        <a href="#/cameras" data-page="cameras">Câmeras</a>
-        <a href="#/analiticos" data-page="analiticos">Analíticos</a>
-        <a href="#/pessoas" data-page="pessoas">Pessoas</a>
-        <a href="#/placas" data-page="placas">Placas</a>
-        <a href="#/sistema" data-page="sistema">Sistema</a>
-      </nav>
-      <div class="user-box"><span id="user-name"></span><button id="logout" class="link">Sair</button></div>
-    </aside>
+    <header class="topbar">
+      <button class="brand" id="brand" title="Início">
+        <span class="logo-mark"></span>
+        <span class="brand-text"><span class="logo-name app-name">Vision IA</span><span class="logo-sub">Monitoramento inteligente</span></span>
+      </button>
+      <nav id="tabs" class="tabs" aria-label="Abas abertas"></nav>
+      <button id="new-tab" class="tab-new" title="Nova aba (Início)" aria-label="Nova aba"></button>
+      <div class="top-actions">
+        <button class="top-btn" id="top-events" title="Eventos" aria-label="Eventos"><span class="ico" data-icon="bell"></span><span class="dot-badge hidden" id="event-badge"></span></button>
+        <button class="top-btn" id="top-settings" title="Sistema" aria-label="Sistema"><span class="ico" data-icon="gear"></span></button>
+        <button class="top-btn" id="top-stats" title="Contagem de fluxo" aria-label="Contagem"><span class="ico" data-icon="chart"></span></button>
+        <button class="top-btn" id="logout" title="Bloquear (sair)" aria-label="Bloquear"><span class="ico" data-icon="lock"></span></button>
+        <span class="top-user" title="Usuário conectado"><span class="ico" data-icon="user"></span><span id="user-name"></span></span>
+      </div>
+    </header>
     <main id="page" class="page"></main>
   </div>
 
@@ -45,5 +44,6 @@
   <div id="modal" class="modal hidden"><div class="modal-body card"><button class="modal-close" aria-label="Fechar">×</button><div id="modal-content"></div></div></div>
 
   <script src="/static/app.js"></script>
+  <script src="/static/shell.js"></script>
 </body>
 </html>

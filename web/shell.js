@@ -1,0 +1,669 @@
+"use strict";
+// Estrutura da interface: ícones, abas, painel inicial e Visualização (mosaicos, favoritos, tour, PTZ).
+// Carregado depois de app.js, que define utilitários (api, h, esc, toast...) e as demais telas.
+
+// ------------------------------------------------------------------ ícones (desenho próprio, traço)
+const ICONS = {
+  eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3.2"/>',
+  play: '<circle cx="12" cy="12" r="9.5"/><path d="M10 8.2v7.6l6-3.8z" fill="currentColor"/>',
+  bell: '<path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
+  chart: '<path d="M4 20V4M4 20h16"/><rect x="7" y="12" width="3" height="5"/><rect x="12" y="8" width="3" height="9"/><rect x="17" y="5" width="3" height="12"/>',
+  plate: '<rect x="2.5" y="7" width="19" height="10" rx="2"/><path d="M6 10.5h3M6 13.5h3M11.5 10.5h2.5v3h-2.5zM16.5 10.5h1.5M16.5 13.5h1.5"/>',
+  face: '<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><circle cx="9.5" cy="10" r=".9" fill="currentColor"/><circle cx="14.5" cy="10" r=".9" fill="currentColor"/><path d="M9 14.5c1.6 1.5 4.4 1.5 6 0"/>',
+  camera: '<rect x="2.5" y="6" width="13" height="9" rx="2"/><path d="M15.5 9l5-2.5v8l-5-2.5"/><path d="M7 15v3M4 18h6"/>',
+  zone: '<path d="M4 7l6-3 10 4-2 10-11 2z" stroke-dasharray="2.5 2"/><circle cx="12" cy="11" r="2.4"/>',
+  gear: '<path d="M18.86 10.61 L21.52 10.76 L21.52 13.24 L18.86 13.39 L17.83 15.87 L19.61 17.85 L17.85 19.61 L15.87 17.83 L13.39 18.86 L13.24 21.52 L10.76 21.52 L10.61 18.86 L8.13 17.83 L6.15 19.61 L4.39 17.85 L6.17 15.87 L5.14 13.39 L2.48 13.24 L2.48 10.76 L5.14 10.61 L6.17 8.13 L4.39 6.15 L6.15 4.39 L8.13 6.17 L10.61 5.14 L10.76 2.48 L13.24 2.48 L13.39 5.14 L15.87 6.17 L17.85 4.39 L19.61 6.15 L17.83 8.13Z"/><circle cx="12" cy="12" r="3"/>',
+  lock: '<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1.2-4.2 4.3-6 8-6s6.8 1.8 8 6"/>',
+  help: '<circle cx="12" cy="12" r="9.5"/><path d="M9.3 9.3a2.8 2.8 0 1 1 3.9 2.6c-.8.4-1.2 1-1.2 1.9v.4"/><circle cx="12" cy="17.2" r=".8" fill="currentColor"/>',
+  info: '<circle cx="12" cy="12" r="9.5"/><path d="M12 11v6"/><circle cx="12" cy="7.6" r=".9" fill="currentColor"/>',
+  home: '<path d="M3 11l9-7 9 7"/><path d="M5.5 9.5V20h13V9.5"/>',
+  folder: '<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/>',
+};
+function icon(name) {
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ""}</svg>`;
+}
+function paintIcons(root = document) {
+  $$("[data-icon]", root).forEach((el) => { if (!el.dataset.painted) { el.innerHTML = icon(el.dataset.icon); el.dataset.painted = "1"; } });
+}
+function loadLocal(key) { try { return JSON.parse(localStorage.getItem(key) || "null"); } catch { return null; } }
+function saveLocal(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* sem armazenamento local */ } }
+
+// ------------------------------------------------------------------ vídeo ao vivo por uma única conexão
+// O navegador abre no máximo 6 conexões com o servidor; um MJPEG por quadro travaria mosaicos grandes.
+const liveHub = {
+  ws: null,
+  targets: new Map(), // "cam:overlay" -> Set de {img, fps, onFrame}
+  pending: false,
+  key: (cam, ov) => `${cam}:${ov ? 1 : 0}`,
+  subscribe(img, cam, overlay, fps, onFrame) {
+    const k = this.key(cam, overlay);
+    const t = { img, fps, onFrame };
+    if (!this.targets.has(k)) this.targets.set(k, new Set());
+    this.targets.get(k).add(t);
+    this.sync();
+    return () => {
+      const set = this.targets.get(k);
+      if (set) { set.delete(t); if (!set.size) this.targets.delete(k); }
+      if (img.dataset.url) { URL.revokeObjectURL(img.dataset.url); delete img.dataset.url; }
+      this.sync();
+    };
+  },
+  sync() {
+    if (this.pending) return;
+    this.pending = true;
+    queueMicrotask(() => {
+      this.pending = false;
+      if (!this.targets.size) { if (this.ws) { this.ws.onclose = null; this.ws.close(); this.ws = null; } return; }
+      if (!this.ws) { this.connect(); return; }
+      if (this.ws.readyState === WebSocket.OPEN) this.send();
+    });
+  },
+  send() {
+    const subs = [...this.targets.entries()].map(([k, set]) => {
+      const [cam, ov] = k.split(":").map(Number);
+      return { cam, overlay: !!ov, fps: Math.max(...[...set].map((t) => t.fps)) };
+    });
+    this.ws.send(JSON.stringify({ subs }));
+  },
+  connect() {
+    const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/live/ws`);
+    ws.binaryType = "arraybuffer";
+    this.ws = ws;
+    ws.onopen = () => this.send();
+    ws.onmessage = (e) => {
+      const dv = new DataView(e.data);
+      const set = this.targets.get(this.key(dv.getUint32(0), dv.getUint8(4)));
+      if (!set) return;
+      const blob = new Blob([new Uint8Array(e.data, 5)], { type: "image/jpeg" });
+      for (const t of set) {
+        const old = t.img.dataset.url;
+        const url = URL.createObjectURL(blob);
+        t.img.src = url;
+        t.img.dataset.url = url;
+        if (old) URL.revokeObjectURL(old);
+        t.onFrame?.();
+      }
+    };
+    ws.onclose = () => { this.ws = null; if (this.targets.size) setTimeout(() => { if (!this.ws && this.targets.size) this.connect(); }, 2000); };
+  },
+};
+
+// ------------------------------------------------------------------ módulos e abas
+const MODULES = {
+  inicio: { title: "Início", icon: "home", fixed: true },
+  visualizacao: { title: "Visualização", icon: "eye", full: true },
+  gravacoes: { title: "Reprodução", icon: "play" },
+  eventos: { title: "Eventos", icon: "bell" },
+  contagem: { title: "Contagem de fluxo", icon: "chart" },
+  placas: { title: "Leitura de placas (LPR)", icon: "plate" },
+  pessoas: { title: "Reconhecimento facial", icon: "face" },
+  cameras: { title: "Dispositivos", icon: "camera" },
+  analiticos: { title: "Cercas virtuais e analíticos", icon: "zone" },
+  sistema: { title: "Sistema e usuários", icon: "gear" },
+  ajuda: { title: "Ajuda", icon: "help" },
+  sobre: { title: "Sobre o Vision IA", icon: "info", action: () => showAbout() },
+};
+const ALIASES = { "ao-vivo": "visualizacao" };
+const HOME_GROUPS = [
+  ["Monitoramento", ["visualizacao", "gravacoes", "eventos", "contagem", "placas", "pessoas"], ""],
+  ["Configurações", ["cameras", "analiticos", "sistema"], "dark"],
+  ["Suporte", ["ajuda", "sobre"], "dark"],
+];
+
+state.tabs = [];
+state.active = null;
+state.unread = 0;
+let renderTarget = null;
+let renderChain = Promise.resolve();
+
+function renderTab(tab) {
+  renderChain = renderChain.then(async () => {
+    if (tab.closed) return;
+    try { tab.cleanup?.(); } catch { /* ignora */ }
+    tab.cleanup = tab.onHide = tab.onShow = null;
+    tab.el.innerHTML = "";
+    renderTarget = tab.el;
+    try {
+      const r = await routes[tab.name](tab.params);
+      if (typeof r === "function") tab.cleanup = r;
+      else if (r) Object.assign(tab, { cleanup: r.cleanup, onHide: r.onHide, onShow: r.onShow });
+    } catch (e) {
+      showError(e);
+    } finally {
+      renderTarget = null;
+    }
+    paintIcons(tab.el);
+  });
+  return renderChain;
+}
+
+function openModule(name, params = new URLSearchParams(), forceRender = false) {
+  name = ALIASES[name] || name;
+  if (!MODULES[name] || (!routes[name] && !MODULES[name].action)) name = "inicio";
+  if (MODULES[name].action) { MODULES[name].action(); return; }
+  let tab = state.tabs.find((t) => t.name === name);
+  const hasParams = [...params.keys()].length > 0;
+  if (!tab) {
+    tab = { name, params, el: h(`<section class="tab-panel ${MODULES[name].full ? "full" : ""} hidden"></section>`) };
+    $("#page").append(tab.el);
+    state.tabs.push(tab);
+    renderTab(tab);
+  } else if (hasParams || forceRender) {
+    tab.params = params;
+    renderTab(tab);
+  }
+  activate(tab);
+}
+
+function activate(tab) {
+  const prev = state.active;
+  if (prev && prev !== tab) {
+    prev.el.classList.add("hidden");
+    try { prev.onHide?.(); } catch { /* ignora */ }
+  }
+  state.active = tab;
+  tab.el.classList.remove("hidden");
+  if (prev && prev !== tab) { try { tab.onShow?.(); } catch { /* ignora */ } }
+  const qs = tab.params.toString();
+  const hash = `#/${tab.name}${qs ? "?" + qs : ""}`;
+  if (location.hash !== hash) history.replaceState(null, "", hash);
+  renderTabs();
+}
+
+function closeTab(tab) {
+  if (MODULES[tab.name].fixed) return;
+  tab.closed = true;
+  try { tab.cleanup?.(); } catch { /* ignora */ }
+  tab.el.remove();
+  const i = state.tabs.indexOf(tab);
+  state.tabs.splice(i, 1);
+  if (state.active === tab) { state.active = null; activate(state.tabs[Math.max(0, i - 1)]); } else renderTabs();
+}
+
+function closeAllTabs() {
+  for (const t of state.tabs) { t.closed = true; try { t.cleanup?.(); } catch { /* ignora */ } t.el.remove(); }
+  state.tabs = [];
+  state.active = null;
+  $("#tabs").innerHTML = "";
+}
+
+function renderTabs() {
+  const box = $("#tabs");
+  box.innerHTML = "";
+  for (const t of state.tabs) {
+    const m = MODULES[t.name];
+    const el = h(`<div class="tab ${t === state.active ? "active" : ""}" role="tab" title="${esc(m.title)}"><span class="ico" data-icon="${m.icon}"></span><span>${esc(m.title)}</span>${m.fixed ? "" : '<button class="tab-close" title="Fechar aba" aria-label="Fechar aba">×</button>'}</div>`);
+    el.addEventListener("click", (e) => { if (e.target.classList.contains("tab-close")) { e.stopPropagation(); closeTab(t); } else activate(t); });
+    el.addEventListener("auxclick", (e) => { if (e.button === 1) closeTab(t); });
+    box.append(el);
+  }
+  paintIcons(box);
+}
+
+// Usado pelas telas para se redesenhar depois de uma alteração
+function route() { if (state.active) renderTab(state.active); }
+
+function routeFromHash() {
+  const [path, qs] = (location.hash.slice(2) || "inicio").split("?");
+  openModule(path || "inicio", new URLSearchParams(qs || ""), true);
+}
+window.addEventListener("hashchange", routeFromHash);
+
+function initTabs() {
+  // Lê o endereço antes de abrir o Início (que reescreve o endereço)
+  const [path, qs] = (location.hash.slice(2) || "inicio").split("?");
+  if (!state.tabs.length) openModule("inicio");
+  if (path && path !== "inicio") openModule(path, new URLSearchParams(qs || ""), true);
+  else activate(state.tabs[0]);
+}
+
+function updateBadge() {
+  const b = $("#event-badge");
+  b.textContent = state.unread > 99 ? "99+" : String(state.unread);
+  b.classList.toggle("hidden", !state.unread);
+}
+document.addEventListener("vms-event", () => {
+  if (state.active?.name !== "eventos") { state.unread++; updateBadge(); }
+});
+
+async function showAbout() {
+  let s = {};
+  try { s = await api("/api/system"); } catch { /* ignora */ }
+  openModal(`<div class="login-logo"><span class="logo-mark"></span><div><div class="logo-name">${esc(s.app_name || "Vision IA")}</div><div class="logo-sub" style="color:var(--muted)">Monitoramento inteligente</div></div></div>
+    <p>Versão <strong>${esc(s.version || "")}</strong></p>
+    <p class="muted">Aceleração da IA: ${esc((s.ai_providers || []).join(", "))}<br>Modelos: ${esc(s.detector_model || "")} (pessoas e veículos), ${esc(s.face_model || "")} (rostos), leitura de placas.</p>
+    <p class="muted">Os componentes de terceiros e suas licenças estão listados no arquivo LICENCAS.txt da instalação.</p>`);
+}
+
+// ------------------------------------------------------------------ Início
+routes["inicio"] = async () => {
+  const el = h(`<div class="home"></div>`);
+  for (const [title, items, style] of HOME_GROUPS) {
+    const g = h(`<section class="home-group"><h3>${esc(title)}</h3><div class="home-items"></div></section>`);
+    for (const name of items) {
+      const m = MODULES[name];
+      const b = h(`<button class="home-item"><span class="home-icon ${style}"><span class="ico" data-icon="${m.icon}"></span></span><span>${esc(m.title)}</span></button>`);
+      b.addEventListener("click", () => openModule(name));
+      $(".home-items", g).append(b);
+    }
+    el.append(g);
+  }
+  page().append(el);
+};
+
+// ------------------------------------------------------------------ Ajuda
+routes["ajuda"] = async () => {
+  page().append(h(`<div class="help">
+    <div class="toolbar"><h2>Ajuda rápida</h2></div>
+    <div class="card"><h3>Adicionar uma câmera Intelbras</h3><ol>
+      <li>Abra <strong>Dispositivos</strong> → <strong>Adicionar câmera</strong>.</li>
+      <li>Em <em>Modelo de endereço</em>, escolha <strong>Intelbras / Dahua</strong> e troque usuário, senha e IP.</li>
+      <li>Endereço principal: <code>rtsp://admin:SENHA@IP:554/cam/realmonitor?channel=1&amp;subtype=0</code></li>
+      <li>Câmeras ligadas a DVR/NVR: use o IP do gravador e mude <code>channel=1</code>, <code>channel=2</code>…</li>
+      <li>Clique em <strong>Testar conexão</strong> e depois em <strong>Salvar</strong>.</li></ol></div>
+    <div class="card"><h3>Montar mosaicos</h3><ul>
+      <li>Em <strong>Visualização</strong>, escolha o formato do mosaico na barra inferior (há formatos com uma câmera grande e várias pequenas).</li>
+      <li>Arraste uma câmera da lista para o quadro, ou selecione o quadro e dê duplo clique na câmera.</li>
+      <li>Arraste um quadro sobre outro para trocá-los de lugar. Duplo clique no quadro amplia ou restaura.</li>
+      <li>Em <strong>Favoritos</strong>, salve o mosaico montado. Na aba <strong>Tour</strong>, os favoritos se alternam sozinhos.</li></ul></div>
+    <div class="card"><h3>PTZ (câmeras móveis)</h3><ul>
+      <li>Selecione o quadro da câmera e use as setas e o zoom do painel PTZ. Segure o botão para mover; solte para parar.</li>
+      <li>O PTZ usa o padrão ONVIF: ative o ONVIF na câmera e confira a <em>porta ONVIF</em> no cadastro (Intelbras: normalmente 80).</li>
+      <li>Usuário e senha do PTZ são os mesmos do endereço RTSP.</li></ul></div>
+    <div class="card"><h3>Problemas comuns</h3><ul>
+      <li><strong>Sem sinal:</strong> o motivo aparece em Dispositivos, abaixo do status da câmera.</li>
+      <li><strong>Gravação não reproduz:</strong> configure a câmera em H.264 (a reprodução de H.265 depende do navegador).</li>
+      <li><strong>O sistema não abre:</strong> use o atalho <em>Diagnóstico do Vision IA</em> no menu Iniciar do Windows.</li></ul></div>
+  </div>`));
+};
+
+// ------------------------------------------------------------------ Visualização
+const LAYOUTS = (() => {
+  const g = (n) => ({ c: n, r: n, t: Array.from({ length: n * n }, (_, i) => [i % n, Math.floor(i / n), 1, 1]) });
+  const one = (x, y) => [x, y, 1, 1];
+  return {
+    1: g(1),
+    4: g(2),
+    6: { c: 3, r: 3, t: [[0, 0, 2, 2], one(2, 0), one(2, 1), one(0, 2), one(1, 2), one(2, 2)] },
+    8: { c: 4, r: 4, t: [[0, 0, 3, 3], one(3, 0), one(3, 1), one(3, 2), one(0, 3), one(1, 3), one(2, 3), one(3, 3)] },
+    9: g(3),
+    10: { c: 4, r: 4, t: [[0, 0, 2, 2], [2, 0, 2, 2], one(0, 2), one(1, 2), one(2, 2), one(3, 2), one(0, 3), one(1, 3), one(2, 3), one(3, 3)] },
+    13: { c: 4, r: 4, t: [[1, 1, 2, 2], one(0, 0), one(1, 0), one(2, 0), one(3, 0), one(0, 1), one(3, 1), one(0, 2), one(3, 2), one(0, 3), one(1, 3), one(2, 3), one(3, 3)] },
+    16: g(4),
+    25: g(5),
+  };
+})();
+const LAYOUT_ORDER = ["1", "4", "6", "8", "9", "10", "13", "16", "25"];
+
+function layoutIcon(key) {
+  const L = LAYOUTS[key];
+  const cw = 22 / L.c, ch = 18 / L.r;
+  return `<svg viewBox="0 0 22 18" aria-hidden="true">${L.t.map(([x, y, w, hh]) =>
+    `<rect x="${x * cw + 0.6}" y="${y * ch + 0.6}" width="${w * cw - 1.2}" height="${hh * ch - 1.2}" rx="0.8" fill="${w > 1 ? "#1f6feb" : "#7d93b5"}"/>`).join("")}</svg>`;
+}
+
+routes["visualizacao"] = async () => {
+  await loadCameras();
+  const saved = loadLocal("vision.view");
+  const v = {
+    layout: saved && LAYOUTS[saved.layout] ? String(saved.layout) : "4",
+    cells: saved && Array.isArray(saved.cells) ? saved.cells : [],
+    overlay: !saved || saved.overlay !== false,
+    sel: 0,
+    max: null,
+  };
+  if (!saved) { // primeira vez: distribui as câmeras ativas
+    const ids = state.cameras.filter((c) => c.enabled).map((c) => c.id);
+    v.layout = ids.length <= 1 ? "1" : ids.length <= 4 ? "4" : ids.length <= 9 ? "9" : "16";
+    v.cells = ids.slice(0, LAYOUTS[v.layout].t.length);
+  }
+  const save = () => saveLocal("vision.view", { layout: v.layout, cells: v.cells, overlay: v.overlay });
+
+  const el = h(`<div class="viewer">
+    <aside class="side">
+      <section class="sect"><button class="sect-head">Dispositivos</button><div class="sect-body">
+        <input type="search" id="tree-q" placeholder="Buscar câmera" aria-label="Buscar câmera">
+        <div class="tree" id="tree"></div>
+        <p class="muted" style="font-size:12px;margin:0">Arraste a câmera para um quadro, ou selecione o quadro e dê duplo clique na câmera.</p>
+      </div></section>
+      <section class="sect"><button class="sect-head">Favoritos</button><div class="sect-body">
+        <div class="seg-tabs"><button id="fav-tab-list" class="on">Mosaicos</button><button id="fav-tab-tour">Tour</button></div>
+        <div id="fav-list-box" class="stack" style="gap:6px"><button id="fav-save">Salvar mosaico atual</button><div class="fav-list" id="fav-list"></div></div>
+        <div id="fav-tour-box" class="stack hidden" style="gap:6px">
+          <p class="muted" style="font-size:12px;margin:0">Alterna automaticamente entre os mosaicos favoritos.</p>
+          <label>Trocar a cada<select id="tour-int"><option value="10">10 segundos</option><option value="20" selected>20 segundos</option><option value="30">30 segundos</option><option value="60">1 minuto</option><option value="300">5 minutos</option></select></label>
+          <button id="tour-btn" class="primary">Iniciar tour</button>
+        </div>
+      </div></section>
+      <section class="sect"><button class="sect-head">PTZ</button><div class="sect-body"><div class="ptz" id="ptz"></div></div></section>
+      <section class="sect"><button class="sect-head">Eventos ao vivo</button><div class="sect-body"><div class="mini-events" id="mini-ev"></div></div></section>
+    </aside>
+    <div class="stage" id="stage"><div class="vgrid" id="vgrid"></div><div class="stage-bar" id="bar"></div></div>
+  </div>`);
+  page().append(el);
+  const grid = $("#vgrid", el), tree = $("#tree", el), bar = $("#bar", el), ptzBox = $("#ptz", el);
+  $$(".sect-head", el).forEach((b) => b.addEventListener("click", () => b.parentElement.classList.toggle("closed")));
+
+  // ---------------- lista de câmeras
+  function renderTree() {
+    const q = $("#tree-q", el).value.trim().toLowerCase();
+    const groups = {};
+    for (const c of state.cameras) {
+      if (q && !c.name.toLowerCase().includes(q)) continue;
+      (groups[c.group_name || "Grupo Padrão"] ||= []).push(c);
+    }
+    tree.innerHTML = "";
+    if (!state.cameras.length) {
+      tree.append(h(`<p class="muted" style="font-size:12px;margin:0">Nenhuma câmera. <a href="#/cameras">Adicionar</a></p>`));
+      return;
+    }
+    for (const g of Object.keys(groups).sort((a, b) => a.localeCompare(b, "pt-BR"))) {
+      const ge = h(`<div><div class="tree-group"><span class="ico" data-icon="folder"></span>${esc(g)} <span class="muted">(${groups[g].length})</span></div><div class="tree-items"></div></div>`);
+      $(".tree-group", ge).addEventListener("click", () => $(".tree-items", ge).classList.toggle("hidden"));
+      for (const c of groups[g]) {
+        const on = c.enabled && c.status?.online;
+        const it = h(`<div class="tree-cam ${v.cells.includes(c.id) ? "in-use" : ""}" draggable="true" title="${esc(c.name)}${c.status?.live_error ? " — " + esc(c.status.live_error) : ""}">
+          <span class="ico" data-icon="camera"></span><span>${esc(c.name)}</span><span class="st ${on ? "on" : ""}"></span></div>`);
+        it.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/vision-cam", String(c.id)); e.dataTransfer.effectAllowed = "copyMove"; });
+        it.addEventListener("dblclick", () => placeCam(c.id));
+        $(".tree-items", ge).append(it);
+      }
+      tree.append(ge);
+    }
+    paintIcons(tree);
+  }
+  $("#tree-q", el).addEventListener("input", renderTree);
+
+  function placeCam(id) {
+    const L = LAYOUTS[v.layout];
+    v.cells[v.sel] = id;
+    // próximo quadro vazio vira o selecionado
+    for (let i = 1; i <= L.t.length; i++) {
+      const j = (v.sel + i) % L.t.length;
+      if (!v.cells[j]) { v.sel = j; break; }
+    }
+    v.max = null;
+    save();
+    renderGrid();
+  }
+
+  // ---------------- grade de vídeo
+  let unsubs = [];
+  function stopStreams() {
+    unsubs.forEach((u) => u());
+    unsubs = [];
+  }
+  function renderGrid() {
+    stopStreams();
+    grid.innerHTML = "";
+    const L = v.max !== null ? LAYOUTS[1] : LAYOUTS[v.layout];
+    grid.style.gridTemplateColumns = `repeat(${L.c}, minmax(0, 1fr))`;
+    grid.style.gridTemplateRows = `repeat(${L.r}, minmax(0, 1fr))`;
+    L.t.forEach(([x, y, w, hh], i) => {
+      const idx = v.max !== null ? v.max : i;
+      const cam = state.cameras.find((c) => c.id === v.cells[idx]);
+      const tile = h(`<div class="vtile ${idx === v.sel ? "sel" : ""}" data-idx="${idx}" data-cam="${cam ? cam.id : ""}"></div>`);
+      tile.style.gridColumn = `${x + 1} / span ${w}`;
+      tile.style.gridRow = `${y + 1} / span ${hh}`;
+      if (cam) {
+        const fps = w > 1 || L.t.length <= 4 ? 12 : L.t.length > 9 ? 5 : 8;
+        tile.innerHTML = `<img alt=""><span class="vlabel">${esc(cam.name)}</span>
+          <div class="vtools"><button data-a="snap" title="Salvar foto">Foto</button><button data-a="max" title="Ampliar ou restaurar (duplo clique)">⤢</button><button data-a="close" title="Fechar câmera neste quadro">✕</button></div>
+          ${!cam.enabled ? `<div class="voff">Câmera desativada</div>` : !cam.status?.online ? `<div class="voff">Sem sinal${cam.status?.live_error ? ": " + esc(cam.status.live_error) : ""}</div>` : ""}`;
+        tile.draggable = true;
+        const img = $("img", tile);
+        if (cam.enabled) unsubs.push(liveHub.subscribe(img, cam.id, v.overlay, fps, () => $(".voff", tile)?.remove()));
+        $$(".vtools button", tile).forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); tileAction(b.dataset.a, idx, cam); }));
+        tile.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/vision-tile", String(idx)); e.dataTransfer.effectAllowed = "move"; });
+      } else {
+        tile.innerHTML = `<div class="vempty">${idx === v.sel ? "Quadro selecionado<br>Arraste uma câmera da lista" : ""}</div>`;
+      }
+      tile.addEventListener("click", () => select(idx));
+      tile.addEventListener("dblclick", () => { if (cam || v.max !== null) { v.max = v.max === null ? idx : null; renderGrid(); } });
+      tile.addEventListener("dragover", (e) => { e.preventDefault(); tile.classList.add("drop"); });
+      tile.addEventListener("dragleave", () => tile.classList.remove("drop"));
+      tile.addEventListener("drop", (e) => {
+        e.preventDefault();
+        tile.classList.remove("drop");
+        const camId = e.dataTransfer.getData("text/vision-cam");
+        const from = e.dataTransfer.getData("text/vision-tile");
+        if (camId) { v.cells[idx] = +camId; v.sel = idx; }
+        else if (from !== "" && +from !== idx) { [v.cells[idx], v.cells[+from]] = [v.cells[+from] ?? null, v.cells[idx] ?? null]; v.sel = idx; }
+        else return;
+        save();
+        renderGrid();
+      });
+      grid.append(tile);
+    });
+    renderTree();
+    renderBar();
+    updatePtz();
+  }
+
+  function select(idx) {
+    if (v.sel === idx) return;
+    v.sel = idx;
+    $$(".vtile", grid).forEach((t) => {
+      t.classList.toggle("sel", +t.dataset.idx === idx);
+      const empty = $(".vempty", t);
+      if (empty) empty.innerHTML = +t.dataset.idx === idx ? "Quadro selecionado<br>Arraste uma câmera da lista" : "";
+    });
+    updatePtz();
+  }
+
+  async function tileAction(a, idx, cam) {
+    if (a === "close") { v.cells[idx] = null; if (v.max === idx) v.max = null; save(); renderGrid(); }
+    if (a === "max") { v.max = v.max === null ? idx : null; renderGrid(); }
+    if (a === "snap") {
+      try {
+        const r = await api(`/api/cameras/${cam.id}/snapshot.jpg`);
+        const blob = await r.blob();
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+        link.download = `${cam.name.replace(/[^\w\-]+/g, "_")}_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.jpg`;
+        link.click();
+        URL.revokeObjectURL(link.href);
+      } catch (e) { showError(e); }
+    }
+  }
+
+  // ---------------- barra inferior (formatos de mosaico)
+  function renderBar() {
+    bar.innerHTML = "";
+    for (const k of LAYOUT_ORDER) {
+      const b = h(`<button class="lay-btn ${k === v.layout && v.max === null ? "on" : ""}" title="Mosaico de ${k} ${k === "1" ? "câmera" : "câmeras"}" aria-label="Mosaico de ${k}">${layoutIcon(k)}</button>`);
+      b.addEventListener("click", () => { v.layout = k; v.max = null; if (v.sel >= LAYOUTS[k].t.length) v.sel = 0; save(); renderGrid(); });
+      bar.append(b);
+    }
+    bar.append(h(`<span class="sep"></span>`));
+    const ov = h(`<label class="inline"><input type="checkbox" ${v.overlay ? "checked" : ""}> Mostrar analíticos</label>`);
+    $("input", ov).addEventListener("change", (e) => { v.overlay = e.target.checked; save(); renderGrid(); });
+    bar.append(ov);
+    const right = h(`<div class="right"><button id="clear-grid">Limpar mosaico</button><button id="full-grid">Tela cheia</button></div>`);
+    $("#clear-grid", right).addEventListener("click", () => { if (confirm("Remover todas as câmeras do mosaico?")) { v.cells = []; v.max = null; save(); renderGrid(); } });
+    $("#full-grid", right).addEventListener("click", () => { const s = $("#stage", el); (document.fullscreenElement ? document.exitFullscreen() : s.requestFullscreen?.())?.catch?.(() => {}); });
+    bar.append(right);
+  }
+
+  // ---------------- favoritos e tour
+  let views = [];
+  let currentFav = null;
+  let tourTimer = null;
+  let tourIdx = 0;
+  const favList = $("#fav-list", el);
+  async function loadFavs() { views = await api("/api/views"); renderFavs(); }
+  function renderFavs() {
+    favList.innerHTML = "";
+    if (!views.length) favList.append(h(`<p class="muted" style="font-size:12px;margin:2px 0">Nenhum mosaico salvo.</p>`));
+    for (const fv of views) {
+      const it = h(`<div class="fav ${fv.id === currentFav ? "on" : ""}"><span title="${esc(fv.name)}">${esc(fv.name)}</span><button title="Excluir favorito" aria-label="Excluir">✕</button></div>`);
+      $("span", it).addEventListener("click", () => applyFav(fv));
+      $("button", it).addEventListener("click", async (e) => {
+        e.stopPropagation();
+        if (!confirm(`Excluir o favorito "${fv.name}"?`)) return;
+        try { await api(`/api/views/${fv.id}`, { method: "DELETE" }); await loadFavs(); } catch (err) { showError(err); }
+      });
+      favList.append(it);
+    }
+  }
+  function applyFav(fv) {
+    v.layout = LAYOUTS[fv.data.layout] ? String(fv.data.layout) : "4";
+    v.cells = Array.isArray(fv.data.cells) ? [...fv.data.cells] : [];
+    v.max = null;
+    v.sel = 0;
+    currentFav = fv.id;
+    save();
+    renderGrid();
+    renderFavs();
+  }
+  $("#fav-save", el).addEventListener("click", async () => {
+    const cur = views.find((x) => x.id === currentFav);
+    const name = prompt("Nome do mosaico (um nome já existente será substituído):", cur ? cur.name : "");
+    if (!name) return;
+    try {
+      const r = await api("/api/views", { method: "POST", body: { name, data: { layout: v.layout, cells: v.cells } } });
+      currentFav = r.id;
+      await loadFavs();
+      toast("Mosaico salvo nos favoritos");
+    } catch (e) { showError(e); }
+  });
+  $("#fav-tab-list", el).addEventListener("click", () => switchFavTab(false));
+  $("#fav-tab-tour", el).addEventListener("click", () => switchFavTab(true));
+  function switchFavTab(tour) {
+    $("#fav-tab-list", el).classList.toggle("on", !tour);
+    $("#fav-tab-tour", el).classList.toggle("on", tour);
+    $("#fav-list-box", el).classList.toggle("hidden", tour);
+    $("#fav-tour-box", el).classList.toggle("hidden", !tour);
+  }
+  function stepTour() { if (views.length) { applyFav(views[tourIdx % views.length]); tourIdx++; } }
+  function startTour() {
+    if (views.length < 2) { toast("Salve pelo menos 2 mosaicos favoritos para usar o tour"); return; }
+    tourIdx = Math.max(0, views.findIndex((x) => x.id === currentFav) + 1);
+    stepTour();
+    tourTimer = setInterval(stepTour, +$("#tour-int", el).value * 1000);
+    $("#tour-btn", el).textContent = "Parar tour";
+    $("#tour-btn", el).classList.replace("primary", "danger");
+  }
+  function stopTour() {
+    clearInterval(tourTimer);
+    tourTimer = null;
+    $("#tour-btn", el).textContent = "Iniciar tour";
+    $("#tour-btn", el).classList.replace("danger", "primary");
+  }
+  $("#tour-btn", el).addEventListener("click", () => (tourTimer ? stopTour() : startTour()));
+
+  // ---------------- PTZ
+  const ptzState = {};
+  let ptzCamId = undefined;
+  let ptzQueue = Promise.resolve();
+  let ptzMoving = false;
+  function ptzSend(path, body) {
+    const id = ptzCamId;
+    ptzQueue = ptzQueue.then(() => api(`/api/cameras/${id}/ptz/${path}`, { method: "POST", body }).catch(showError));
+    return ptzQueue;
+  }
+  function updatePtz() {
+    const camId = v.cells[v.max !== null ? v.max : v.sel] ?? null;
+    if (camId === ptzCamId && ptzBox.childElementCount) return;
+    ptzCamId = camId;
+    const cam = state.cameras.find((c) => c.id === camId);
+    ptzBox.innerHTML = `<div class="ptz-title">${cam ? esc(cam.name) : "Selecione um quadro com câmera"}</div>
+      <div class="ptz-pad">
+        <button data-d="-1,1" style="left:17px;top:17px" title="Cima e esquerda">◤</button>
+        <button data-d="0,1" style="left:58px;top:5px" title="Cima">▲</button>
+        <button data-d="1,1" style="right:17px;top:17px" title="Cima e direita">◥</button>
+        <button data-d="-1,0" style="left:5px;top:58px" title="Esquerda">◀</button>
+        <button class="c" data-stop title="Parar">■</button>
+        <button data-d="1,0" style="right:5px;top:58px" title="Direita">▶</button>
+        <button data-d="-1,-1" style="left:17px;bottom:17px" title="Baixo e esquerda">◣</button>
+        <button data-d="0,-1" style="left:58px;bottom:5px" title="Baixo">▼</button>
+        <button data-d="1,-1" style="right:17px;bottom:17px" title="Baixo e direita">◢</button>
+      </div>
+      <div class="ptz-row"><span class="muted" style="font-size:12px">Zoom</span><button data-z="-1" title="Afastar">−</button><button data-z="1" title="Aproximar">+</button></div>
+      <div class="ptz-row"><label class="inline" style="font-size:12px">Velocidade <input type="range" id="ptz-speed" min="1" max="10" value="5" aria-label="Velocidade"></label></div>
+      <div class="ptz-row"><select id="ptz-preset" aria-label="Presets"><option value="">Presets…</option></select><button id="ptz-go" title="Ir para o preset">Ir</button>${state.user.role === "admin" ? `<button id="ptz-save" title="Salvar a posição atual como preset">Salvar</button>` : ""}</div>
+      <div class="ptz-title" id="ptz-msg"></div>`;
+    const controls = $$("button, select, input", ptzBox);
+    const setEnabled = (on) => controls.forEach((c) => (c.disabled = !on));
+    const msg = $("#ptz-msg", ptzBox);
+    setEnabled(false);
+    if (!cam) return;
+    const speed = () => +$("#ptz-speed", ptzBox).value / 10;
+    const hold = (btn, start) => {
+      btn.addEventListener("pointerdown", (e) => { e.preventDefault(); btn.setPointerCapture?.(e.pointerId); ptzMoving = true; start(); });
+      const end = () => { if (ptzMoving) { ptzMoving = false; ptzSend("stop"); } };
+      btn.addEventListener("pointerup", end);
+      btn.addEventListener("pointercancel", end);
+      btn.addEventListener("lostpointercapture", end);
+    };
+    $$("[data-d]", ptzBox).forEach((b) => { const [p, t] = b.dataset.d.split(",").map(Number); hold(b, () => ptzSend("move", { pan: p * speed(), tilt: t * speed() })); });
+    $$("[data-z]", ptzBox).forEach((b) => hold(b, () => ptzSend("move", { zoom: +b.dataset.z * speed() })));
+    $("[data-stop]", ptzBox).addEventListener("click", () => ptzSend("stop"));
+    $("#ptz-go", ptzBox).addEventListener("click", () => { const t = $("#ptz-preset", ptzBox).value; if (t) ptzSend(`presets/${encodeURIComponent(t)}/goto`); });
+    $("#ptz-save", ptzBox)?.addEventListener("click", async () => {
+      const name = prompt("Nome do preset (posição atual da câmera):");
+      if (!name) return;
+      try { await api(`/api/cameras/${cam.id}/ptz/presets`, { method: "POST", body: { name } }); toast("Preset salvo"); loadPresets(); } catch (e) { showError(e); }
+    });
+    async function loadPresets() {
+      try {
+        const list = await api(`/api/cameras/${cam.id}/ptz/presets`);
+        const sel = $("#ptz-preset", ptzBox);
+        sel.innerHTML = `<option value="">${list.length ? "Presets…" : "Sem presets"}</option>` + list.map((p) => `<option value="${esc(p.token)}">${esc(p.name)}</option>`).join("");
+      } catch { /* sem presets */ }
+    }
+    const apply = (info) => {
+      if (ptzCamId !== cam.id) return;
+      if (info.supported) { setEnabled(true); msg.textContent = ""; loadPresets(); }
+      else msg.textContent = info.error || "PTZ indisponível";
+    };
+    if (ptzState[cam.id]) { apply(ptzState[cam.id]); return; }
+    msg.textContent = "Verificando PTZ…";
+    api(`/api/cameras/${cam.id}/ptz`).then((info) => { ptzState[cam.id] = info; apply(info); }).catch((e) => { msg.textContent = e.message; });
+  }
+
+  // ---------------- eventos ao vivo
+  const mini = $("#mini-ev", el);
+  function addMini(ev, prepend = true) {
+    const sev = SEVERITY[ev.type] || "baixa";
+    const it = h(`<div class="mini-ev ${sev}"><i></i><div>${esc(ev.title)}<small>${esc(camName(ev.camera_id))} · ${fmtHour(ev.ts)}</small></div></div>`);
+    it.addEventListener("click", () => showEvent(ev));
+    if (prepend) mini.prepend(it); else mini.append(it);
+    while (mini.children.length > 30) mini.lastChild.remove();
+  }
+  (await api("/api/events?limit=15")).forEach((ev) => addMini(ev, false));
+  const onEv = (e) => {
+    addMini(e.detail);
+    if (SEVERITY[e.detail.type] === "alta") {
+      $$(`.vtile[data-cam="${e.detail.camera_id}"]`, grid).forEach((t) => { t.classList.add("alert"); setTimeout(() => t.classList.remove("alert"), 5000); });
+    }
+  };
+  document.addEventListener("vms-event", onEv);
+
+  // Atualiza a situação das câmeras na lista periodicamente
+  const statusTimer = setInterval(async () => {
+    try { await loadCameras(); renderTree(); } catch { /* ignora */ }
+  }, 15000);
+
+  await loadFavs().catch(() => {});
+  renderGrid();
+
+  return {
+    cleanup: () => { stopStreams(); stopTour(); clearInterval(statusTimer); document.removeEventListener("vms-event", onEv); },
+    onHide: () => { stopStreams(); if (tourTimer) { stopTour(); v.resumeTour = true; } },
+    onShow: () => { renderGrid(); if (v.resumeTour) { v.resumeTour = false; startTour(); } },
+  };
+};
+
+// ------------------------------------------------------------------ barra superior
+$("#brand").addEventListener("click", () => openModule("inicio"));
+$("#new-tab").addEventListener("click", () => openModule("inicio"));
+$("#top-events").addEventListener("click", () => { state.unread = 0; updateBadge(); openModule("eventos", new URLSearchParams(), true); });
+$("#top-settings").addEventListener("click", () => openModule("sistema"));
+$("#top-stats").addEventListener("click", () => openModule("contagem"));
+paintIcons(document);
+
+// ------------------------------------------------------------------ início
+api("/api/info").then((i) => { $$(".app-name").forEach((el) => (el.textContent = i.app_name)); document.title = i.app_name; }).catch(() => {});
+fetch("/api/me").then((r) => (r.ok ? boot() : showLogin()));

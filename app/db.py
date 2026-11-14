@@ -83,7 +83,20 @@ CREATE TABLE IF NOT EXISTS recordings (
     size INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_rec_cam ON recordings(camera_id, start_ts);
+CREATE TABLE IF NOT EXISTS views (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    data TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
 """
+
+# Colunas adicionadas depois da primeira versão (atualização automática do banco)
+MIGRATIONS = [
+    ("cameras", "group_name", "TEXT NOT NULL DEFAULT 'Grupo Padrão'"),
+    ("cameras", "onvif_port", "INTEGER NOT NULL DEFAULT 80"),
+]
 
 
 def conn() -> sqlite3.Connection:
@@ -100,6 +113,10 @@ def conn() -> sqlite3.Connection:
 def init():
     with _write_lock:
         conn().executescript(SCHEMA)
+        for table, column, ddl in MIGRATIONS:
+            cols = {r[1] for r in conn().execute(f"PRAGMA table_info({table})")}
+            if column not in cols:
+                conn().execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
         conn().commit()
 
 

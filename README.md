@@ -8,7 +8,8 @@ genéricas ONVIF…), mesmo câmeras simples sem inteligência embarcada.
 
 | Recurso | Como funciona |
 |---|---|
-| Ao vivo | Mosaico de 1, 4, 9 ou 16 câmeras no navegador, com os analíticos desenhados por cima |
+| Visualização | Mosaicos de 1, 4, 6, 8, 9, 10, 13, 16 e 25 câmeras (com quadros grandes e pequenos), lista de câmeras por grupo, arrastar e soltar, favoritos e tour automático; todas as câmeras por uma única conexão |
+| PTZ | Setas, zoom, velocidade e presets por ONVIF (porta ONVIF no cadastro da câmera) |
 | Gravação | Contínua, com FFmpeg copiando o vídeo da câmera sem recodificar (CPU mínima); trechos MP4 de 5 min, retenção por dias e/ou espaço |
 | Reprodução | Linha do tempo por dia, com marcas dos eventos; exportação de trecho em MP4 |
 | Cerca virtual | Áreas desenhadas na imagem: **intrusão**, **permanência** (tempo parado) e **lotação**; com horário de funcionamento |

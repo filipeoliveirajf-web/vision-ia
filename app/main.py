@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import struct
 import json
 import logging
 import subprocess
@@ -12,7 +13,7 @@ from datetime import datetime
 
 import cv2
 import numpy as np
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -21,6 +22,7 @@ from . import auth, config, db, events, recorder
 from .analytics import AIService, merged_config
 from .ai.runtime import providers
 from .camera import manager
+from . import onvif
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("vms")
@@ -138,6 +140,8 @@ class CameraIn(BaseModel):
     sub_url: str | None = None
     enabled: bool = True
     record: bool = True
+    group_name: str = "Grupo Padrão"
+    onvif_port: int = 80
 
 
 def _camera_out(c: dict) -> dict:
@@ -156,16 +160,21 @@ def list_cameras(_=User):
 @app.post("/api/cameras")
 def create_camera(body: CameraIn, _=Admin):
     cid = db.execute(
-        "INSERT INTO cameras (name, main_url, sub_url, enabled, record, analytics, created_at) VALUES (?,?,?,?,?,?,?)",
-        (body.name, body.main_url, body.sub_url or None, int(body.enabled), int(body.record), "{}", time.time()))
+        "INSERT INTO cameras (name, main_url, sub_url, enabled, record, analytics, created_at, group_name, onvif_port) "
+        "VALUES (?,?,?,?,?,?,?,?,?)",
+        (body.name, body.main_url, body.sub_url or None, int(body.enabled), int(body.record), "{}", time.time(),
+         body.group_name.strip() or "Grupo Padrão", body.onvif_port))
     manager.restart(cid)
     return _camera_out(db.one("SELECT * FROM cameras WHERE id = ?", (cid,)))
 
 
 @app.put("/api/cameras/{cid}")
 def update_camera(cid: int, body: CameraIn, _=Admin):
-    db.execute("UPDATE cameras SET name=?, main_url=?, sub_url=?, enabled=?, record=? WHERE id=?",
-               (body.name, body.main_url, body.sub_url or None, int(body.enabled), int(body.record), cid))
+    db.execute("UPDATE cameras SET name=?, main_url=?, sub_url=?, enabled=?, record=?, group_name=?, onvif_port=? "
+               "WHERE id=?",
+               (body.name, body.main_url, body.sub_url or None, int(body.enabled), int(body.record),
+                body.group_name.strip() or "Grupo Padrão", body.onvif_port, cid))
+    onvif.forget(cid)
     manager.restart(cid)
     return _camera_out(db.one("SELECT * FROM cameras WHERE id = ?", (cid,)))
 
@@ -236,6 +245,55 @@ async def live(cid: int, overlay: bool = True, fps: float = 10, _=User):
 
     return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame",
                              headers={"Cache-Control": "no-store"})
+
+
+@app.websocket("/api/live/ws")
+async def live_ws(ws: WebSocket):
+    """Vídeo ao vivo de várias câmeras por uma única conexão.
+
+    O navegador limita a 6 as conexões simultâneas com o mesmo servidor; com um MJPEG por quadro,
+    mosaicos grandes travariam. Aqui o navegador envia {"subs": [{"cam": 1, "overlay": true, "fps": 8}, ...]}
+    e recebe mensagens binárias: 4 bytes com o id da câmera, 1 byte (analíticos sim/não) e a imagem JPEG.
+    """
+    user = auth.read_token(ws.cookies.get(auth.COOKIE))
+    if not user:
+        await ws.close(code=4401)
+        return
+    await ws.accept()
+    subs: dict[tuple[int, bool], dict] = {}
+
+    async def reader():
+        while True:
+            msg = await ws.receive_json()
+            new = {}
+            for s in msg.get("subs", [])[:64]:
+                key = (int(s["cam"]), bool(s.get("overlay")))
+                st = subs.get(key, {"seq": -1, "t": 0.0})
+                st["fps"] = max(1.0, min(25.0, float(s.get("fps", 8))))
+                new[key] = st
+            subs.clear()
+            subs.update(new)
+
+    task = asyncio.create_task(reader())
+    try:
+        while not task.done():
+            now = time.monotonic()
+            sent = False
+            for (cam, overlay), st in list(subs.items()):
+                w = manager.get(cam)
+                if not w or w.frame_seq == st["seq"] or now - st["t"] < 1 / st["fps"]:
+                    continue
+                data = await asyncio.to_thread(w.jpeg, overlay)
+                if not data:
+                    continue
+                st["seq"], st["t"] = w.frame_seq, now
+                await ws.send_bytes(struct.pack(">IB", cam, 1 if overlay else 0) + data)
+                sent = True
+            await asyncio.sleep(0.01 if sent else 0.03)
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    finally:
+        task.cancel()
 
 
 # ====================================================================== eventos
@@ -553,6 +611,115 @@ def system(_=User):
     }
 
 
+# ====================================================================== PTZ (ONVIF)
+def _ptz(cid: int):
+    cam = db.one("SELECT * FROM cameras WHERE id = ?", (cid,))
+    if not cam:
+        raise HTTPException(404, "Câmera não encontrada")
+    try:
+        return onvif.for_camera(cam)
+    except onvif.OnvifError as e:
+        raise HTTPException(400, str(e))
+
+
+def _ptz_call(fn):
+    try:
+        return fn()
+    except onvif.OnvifError as e:
+        raise HTTPException(400, str(e))
+
+
+class PtzMove(BaseModel):
+    pan: float = 0
+    tilt: float = 0
+    zoom: float = 0
+
+
+@app.get("/api/cameras/{cid}/ptz")
+def ptz_info(cid: int, _=User):
+    try:
+        cam = _ptz(cid)
+    except HTTPException as e:
+        if e.status_code == 404:
+            raise
+        return {"supported": False, "error": e.detail}
+    try:
+        cam.connect()
+        return {"supported": True}
+    except onvif.OnvifError as e:
+        return {"supported": False, "error": str(e)}
+
+
+@app.post("/api/cameras/{cid}/ptz/move")
+def ptz_move(cid: int, body: PtzMove, _=User):
+    cam = _ptz(cid)
+    _ptz_call(lambda: cam.move(body.pan, body.tilt, body.zoom))
+    return {"ok": True}
+
+
+@app.post("/api/cameras/{cid}/ptz/stop")
+def ptz_stop(cid: int, _=User):
+    cam = _ptz(cid)
+    _ptz_call(cam.stop)
+    return {"ok": True}
+
+
+@app.get("/api/cameras/{cid}/ptz/presets")
+def ptz_presets(cid: int, _=User):
+    cam = _ptz(cid)
+    return _ptz_call(cam.presets)
+
+
+@app.post("/api/cameras/{cid}/ptz/presets/{token}/goto")
+def ptz_goto(cid: int, token: str, _=User):
+    cam = _ptz(cid)
+    _ptz_call(lambda: cam.goto_preset(token))
+    return {"ok": True}
+
+
+class PresetIn(BaseModel):
+    name: str
+
+
+@app.post("/api/cameras/{cid}/ptz/presets")
+def ptz_set_preset(cid: int, body: PresetIn, _=Admin):
+    cam = _ptz(cid)
+    token = _ptz_call(lambda: cam.set_preset(body.name))
+    return {"token": token}
+
+
+# ====================================================================== favoritos (mosaicos salvos)
+class ViewIn(BaseModel):
+    name: str
+    data: dict
+
+
+@app.get("/api/views")
+def list_views(user=User):
+    rows = db.query("SELECT id, name, data FROM views WHERE user_id = ? ORDER BY name", (user["id"],))
+    for r in rows:
+        r["data"] = json.loads(r["data"])
+    return rows
+
+
+@app.post("/api/views")
+def save_view(body: ViewIn, user=User):
+    name = body.name.strip()[:60] or "Mosaico"
+    existing = db.one("SELECT id FROM views WHERE user_id = ? AND name = ?", (user["id"], name))
+    if existing:
+        db.execute("UPDATE views SET data = ? WHERE id = ?", (db.dumps(body.data), existing["id"]))
+        return {"id": existing["id"], "name": name}
+    vid = db.execute("INSERT INTO views (user_id, name, data, created_at) VALUES (?,?,?,?)",
+                     (user["id"], name, db.dumps(body.data), time.time()))
+    return {"id": vid, "name": name}
+
+
+@app.delete("/api/views/{vid}")
+def delete_view(vid: int, user=User):
+    db.execute("DELETE FROM views WHERE id = ? AND user_id = ?", (vid, user["id"]))
+    return {"ok": True}
+
+
 # ====================================================================== abrir ao iniciar o Windows
 class AutostartIn(BaseModel):
     enabled: bool
@@ -582,4 +749,8 @@ app.mount("/static", StaticFiles(directory=config.WEB_DIR), name="static")
 
 @app.get("/")
 def index():
-    return FileResponse(config.WEB_DIR / "index.html", headers={"Cache-Control": "no-store"})
+    # A versão no endereço dos arquivos força o navegador a buscar a interface nova após uma atualização
+    html = (config.WEB_DIR / "index.html").read_text(encoding="utf-8")
+    for ext in (".js", ".css"):
+        html = html.replace(f'{ext}"', f'{ext}?v={config.VERSION}"')
+    return Response(html, media_type="text/html", headers={"Cache-Control": "no-store"})

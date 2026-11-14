@@ -3,7 +3,7 @@
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
-const page = () => $("#page");
+const page = () => renderTarget || state.active?.el || $("#page");
 
 const state = { user: null, cameras: [], eventTypes: {}, es: null, liveLayout: 4, feed: [] };
 
@@ -62,6 +62,7 @@ $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal" || e.
 
 // ------------------------------------------------------------------ login
 function showLogin() {
+  if (typeof closeAllTabs === "function") closeAllTabs();
   $("#shell").classList.add("hidden");
   $("#login").classList.remove("hidden");
   state.es?.close();
@@ -87,7 +88,7 @@ async function boot() {
   state.eventTypes = await api("/api/event-types");
   await loadCameras();
   connectEvents();
-  route();
+  initTabs();
 }
 
 async function loadCameras() { state.cameras = await api("/api/cameras"); }
@@ -155,78 +156,6 @@ function showEvent(ev) {
 
 // ------------------------------------------------------------------ rotas
 const routes = {};
-let cleanup = null;
-function route() {
-  const [path, qs] = (location.hash.slice(2) || "ao-vivo").split("?");
-  const params = new URLSearchParams(qs || "");
-  $$("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.page === path));
-  if (cleanup) { cleanup(); cleanup = null; }
-  page().innerHTML = "";
-  const fn = routes[path] || routes["ao-vivo"];
-  Promise.resolve(fn(params)).then((c) => { if (typeof c === "function") cleanup = c; }).catch(showError);
-}
-window.addEventListener("hashchange", route);
-
-// ------------------------------------------------------------------ Ao vivo
-routes["ao-vivo"] = async () => {
-  await loadCameras();
-  const cams = state.cameras.filter((c) => c.enabled);
-  const el = h(`<div>
-    <div class="toolbar"><h2>Ao vivo</h2>
-      <label class="inline">Mosaico <select id="layout">${[1, 4, 9, 16].map((n) => `<option ${n === state.liveLayout ? "selected" : ""}>${n}</option>`).join("")}</select></label>
-      <label class="inline"><input type="checkbox" id="ov" checked> Mostrar analíticos</label>
-    </div>
-    <div class="live-layout"><div id="grid" class="video-grid"></div>
-      <div><h3>Eventos recentes</h3><div id="feed" class="feed"></div></div></div></div>`);
-  page().append(el);
-  const grid = $("#grid", el);
-
-  function render() {
-    const n = state.liveLayout;
-    const cols = Math.ceil(Math.sqrt(n));
-    grid.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
-    grid.innerHTML = "";
-    if (!cams.length) {
-      grid.append(h(`<div class="card">Nenhuma câmera cadastrada. <a href="#/cameras">Cadastrar câmera</a></div>`));
-      return;
-    }
-    const ov = $("#ov", el).checked ? 1 : 0;
-    for (let i = 0; i < n; i++) {
-      const c = cams[i];
-      if (!c) { grid.append(h(`<div class="tile empty">—</div>`)); continue; }
-      const online = c.status?.online;
-      const tile = h(`<div class="tile" data-cam="${c.id}">
-        <img src="/api/cameras/${c.id}/live?overlay=${ov}&fps=${n > 4 ? 5 : 10}" alt="${esc(c.name)}">
-        <span class="label">${esc(c.name)}</span>
-        <span class="state badge ${online ? "ok" : "danger"}" title="${esc(c.status?.live_error || "")}">${online ? "● ao vivo" : "sem sinal"}</span></div>`);
-      tile.addEventListener("click", () => {
-        openModal(`<h3>${esc(c.name)}</h3><img class="full" src="/api/cameras/${c.id}/live?overlay=${ov}&fps=15" alt="">`);
-      });
-      grid.append(tile);
-    }
-  }
-  $("#layout", el).addEventListener("change", (e) => { state.liveLayout = +e.target.value; render(); });
-  $("#ov", el).addEventListener("change", render);
-  render();
-
-  const feed = $("#feed", el);
-  const recent = await api("/api/events?limit=30");
-  recent.forEach((ev) => feed.append(eventItem(ev)));
-  const onEv = (e) => {
-    feed.prepend(eventItem(e.detail));
-    while (feed.children.length > 50) feed.lastChild.remove();
-    if (SEVERITY[e.detail.type] === "alta") {
-      const t = $(`.tile[data-cam="${e.detail.camera_id}"]`, grid);
-      if (t) { t.classList.add("alert"); setTimeout(() => t.classList.remove("alert"), 5000); }
-    }
-  };
-  document.addEventListener("vms-event", onEv);
-  return () => {
-    document.removeEventListener("vms-event", onEv);
-    $$("img", grid).forEach((i) => (i.src = "")); // encerra os fluxos de vídeo
-    closeModal();
-  };
-};
 
 // ------------------------------------------------------------------ Eventos
 routes["eventos"] = async () => {
@@ -448,7 +377,7 @@ routes["cameras"] = async () => {
   const isAdmin = state.user.role === "admin";
   const el = h(`<div>
     <div class="toolbar"><h2>Câmeras</h2>${isAdmin ? `<button class="primary" id="add">Adicionar câmera</button>` : ""}</div>
-    <div class="card table-wrap"><table><thead><tr><th>Nome</th><th>Situação</th><th>Resolução</th><th>Gravação</th><th>Analíticos</th><th></th></tr></thead><tbody id="tb"></tbody></table></div></div>`);
+    <div class="card table-wrap"><table><thead><tr><th>Nome</th><th>Grupo</th><th>Situação</th><th>Resolução</th><th>Gravação</th><th>Analíticos</th><th></th></tr></thead><tbody id="tb"></tbody></table></div></div>`);
   page().append(el);
   for (const c of state.cameras) {
     const s = c.status || {};
@@ -456,6 +385,7 @@ routes["cameras"] = async () => {
     const feats = [a.zones?.length && "cerca", a.lines?.length && "linha", a.lpr?.enabled && "placas", a.face?.enabled && "rostos"].filter(Boolean);
     const tr = h(`<tr>
       <td>${esc(c.name)}</td>
+      <td>${esc(c.group_name || "Grupo Padrão")}</td>
       <td>${!c.enabled ? `<span class="badge">desativada</span>` : s.online ? `<span class="badge ok">online · ${s.fps} fps</span>` : `<span class="badge danger">sem sinal</span>`}
         ${s.live_error && !s.online ? `<div class="muted" style="font-size:12px">${esc(s.live_error)}</div>` : ""}
         ${s.live_note ? `<div class="muted" style="font-size:12px">${esc(s.live_note)}</div>` : ""}</td>
@@ -482,6 +412,11 @@ function cameraForm(c) {
       <label>Modelo de endereço (preenche o formato da marca)<select id="tpl"><option value="">—</option>${tpl}</select></label>
       <label>Endereço do fluxo principal (gravação) — RTSP, HTTP ou arquivo<input name="main_url" required value="${esc(c?.main_url || "")}" placeholder="rtsp://usuario:senha@192.168.1.10:554/..."></label>
       <label>Endereço do fluxo secundário (opcional: usado no ao vivo e nos analíticos, economiza CPU)<input name="sub_url" value="${esc(c?.sub_url || "")}"></label>
+      <div class="row">
+        <label>Grupo (organiza a lista de câmeras)<input name="group_name" list="cam-groups" value="${esc(c?.group_name || "Grupo Padrão")}"></label>
+        <label>Porta ONVIF (PTZ)<input name="onvif_port" type="number" min="1" max="65535" value="${c?.onvif_port || 80}"></label>
+      </div>
+      <datalist id="cam-groups">${[...new Set(state.cameras.map((x) => x.group_name || "Grupo Padrão"))].map((g) => `<option value="${esc(g)}">`).join("")}</datalist>
       <div class="row">
         <label class="inline"><input type="checkbox" name="enabled" ${c?.enabled === 0 ? "" : "checked"}> Ativa</label>
         <label class="inline"><input type="checkbox" name="record" ${c?.record === 0 ? "" : "checked"}> Gravar continuamente</label>
@@ -515,7 +450,8 @@ function cameraForm(c) {
   $("#cf", body).addEventListener("submit", async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
-    const payload = { name: f.get("name"), main_url: f.get("main_url"), sub_url: f.get("sub_url") || null, enabled: !!f.get("enabled"), record: !!f.get("record") };
+    const payload = { name: f.get("name"), main_url: f.get("main_url"), sub_url: f.get("sub_url") || null, enabled: !!f.get("enabled"), record: !!f.get("record"),
+      group_name: f.get("group_name") || "Grupo Padrão", onvif_port: +f.get("onvif_port") || 80 };
     try {
       await api(c ? `/api/cameras/${c.id}` : "/api/cameras", { method: c ? "PUT" : "POST", body: payload });
       closeModal();
@@ -865,5 +801,4 @@ routes["sistema"] = async () => {
 };
 
 // ------------------------------------------------------------------ início
-api("/api/info").then((i) => { $$(".app-name").forEach((el) => (el.textContent = i.app_name)); document.title = i.app_name; }).catch(() => {});
-fetch("/api/me").then((r) => (r.ok ? boot() : showLogin()));
+
