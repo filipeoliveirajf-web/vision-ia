@@ -198,7 +198,7 @@ routes["ao-vivo"] = async () => {
       const tile = h(`<div class="tile" data-cam="${c.id}">
         <img src="/api/cameras/${c.id}/live?overlay=${ov}&fps=${n > 4 ? 5 : 10}" alt="${esc(c.name)}">
         <span class="label">${esc(c.name)}</span>
-        <span class="state badge ${online ? "ok" : "danger"}">${online ? "● ao vivo" : "sem sinal"}</span></div>`);
+        <span class="state badge ${online ? "ok" : "danger"}" title="${esc(c.status?.live_error || "")}">${online ? "● ao vivo" : "sem sinal"}</span></div>`);
       tile.addEventListener("click", () => {
         openModal(`<h3>${esc(c.name)}</h3><img class="full" src="/api/cameras/${c.id}/live?overlay=${ov}&fps=15" alt="">`);
       });
@@ -456,7 +456,9 @@ routes["cameras"] = async () => {
     const feats = [a.zones?.length && "cerca", a.lines?.length && "linha", a.lpr?.enabled && "placas", a.face?.enabled && "rostos"].filter(Boolean);
     const tr = h(`<tr>
       <td>${esc(c.name)}</td>
-      <td>${!c.enabled ? `<span class="badge">desativada</span>` : s.online ? `<span class="badge ok">online · ${s.fps} fps</span>` : `<span class="badge danger">sem sinal</span>`}</td>
+      <td>${!c.enabled ? `<span class="badge">desativada</span>` : s.online ? `<span class="badge ok">online · ${s.fps} fps</span>` : `<span class="badge danger">sem sinal</span>`}
+        ${s.live_error && !s.online ? `<div class="muted" style="font-size:12px">${esc(s.live_error)}</div>` : ""}
+        ${s.live_note ? `<div class="muted" style="font-size:12px">${esc(s.live_note)}</div>` : ""}</td>
       <td>${s.resolution?.[0] ? s.resolution.join("×") : "—"}</td>
       <td>${c.record ? (s.recording ? `<span class="badge ok">gravando</span>` : `<span class="badge warn" title="${esc(s.record_error || "")}">parada</span>`) : "desligada"}</td>
       <td>${a.enabled ? esc(feats.join(", ") || "detecção") : "desligados"}</td>
@@ -496,11 +498,19 @@ function cameraForm(c) {
   $("#probe", body).addEventListener("click", async () => {
     const out = $("#probe-out", body);
     out.textContent = "Testando…";
-    try {
-      const r = await api("/api/cameras/probe", { method: "POST", body: { url: body.querySelector("[name=main_url]").value } });
-      if (!r.ok) { out.textContent = `Falhou: ${r.error}`; return; }
-      out.textContent = "Conectado: " + r.streams.map((s) => s.codec_type === "video" ? `vídeo ${s.codec_name} ${s.width}×${s.height}` : `${s.codec_type} ${s.codec_name}`).join(", ");
-    } catch (e) { out.textContent = e.message; }
+    const test = async (label, url) => {
+      if (!url) return "";
+      try {
+        const r = await api("/api/cameras/probe", { method: "POST", body: { url } });
+        if (!r.ok) return `${label}: falhou (${r.error})`;
+        const v = r.streams.find((s) => s.codec_type === "video");
+        const warn = v && /hevc|h265/i.test(v.codec_name) ? " (H.265: a reprodução de gravações no navegador pode falhar; prefira H.264)" : "";
+        return `${label}: OK, ${v ? `${v.codec_name} ${v.width}×${v.height}` : "sem vídeo"}${warn}`;
+      } catch (e) { return `${label}: ${e.message}`; }
+    };
+    const main = await test("Principal", body.querySelector("[name=main_url]").value);
+    const sub = await test("Secundário", body.querySelector("[name=sub_url]").value);
+    out.innerHTML = [main, sub].filter(Boolean).map(esc).join("<br>");
   });
   $("#cf", body).addEventListener("submit", async (e) => {
     e.preventDefault();

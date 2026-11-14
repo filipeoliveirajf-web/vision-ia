@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import threading
 import time
 
@@ -13,8 +12,8 @@ import numpy as np
 from . import db, events
 from .analytics import CameraAnalytics
 from .recorder import Recorder
+from .video import FFmpegReader
 
-os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp|stimeout;10000000")
 log = logging.getLogger("vms.camera")
 
 OFFLINE_AFTER = 10  # segundos sem imagem para considerar a câmera offline
@@ -25,8 +24,11 @@ class CameraWorker:
         self.id = cam["id"]
         self.name = cam["name"]
         self.main_url = cam["main_url"]
+        self.sub_url = cam.get("sub_url") or ""
         # Usa o fluxo secundário (menor) para ao vivo e analíticos, quando existir
-        self.view_url = cam.get("sub_url") or cam["main_url"]
+        self.view_url = self.sub_url or self.main_url
+        self.live_error = ""
+        self.live_note = ""
         self.record_enabled = bool(cam["record"])
         self.analytics = CameraAnalytics(self.id, self.name, json.loads(cam["analytics"] or "{}"))
 
@@ -61,31 +63,29 @@ class CameraWorker:
             self.cond.notify_all()
 
     # ------------------------------------------------------------------ leitura
-    def _open(self):
-        url = self.view_url
-        if not url.startswith(("rtsp", "http", "rtmp")) and os.path.exists(url):
-            return cv2.VideoCapture(url)  # arquivo local (demonstração)
-        return cv2.VideoCapture(url, cv2.CAP_FFMPEG)
-
     def _read_loop(self):
         backoff = 1
-        is_file = not self.view_url.startswith(("rtsp", "http", "rtmp"))
+        failures = 0
         while not self.stop_event.is_set():
-            cap = self._open()
-            if not cap.isOpened():
-                self._mark_offline()
+            reader = FFmpegReader(self.view_url)
+            if not reader.open():
+                self._fail(reader.error)
+                failures += 1
+                # Fluxo secundário com problema: usa o principal para não ficar sem imagem
+                if self.view_url == self.sub_url and self.sub_url != self.main_url and failures >= 2:
+                    self.live_note = f"fluxo secundário indisponível ({reader.error}); usando o principal"
+                    log.warning("câmera %s: %s", self.id, self.live_note)
+                    self.view_url = self.main_url
+                    failures = 0
+                    continue
                 self.stop_event.wait(backoff)
                 backoff = min(backoff * 2, 30)
                 continue
-            backoff = 1
-            file_fps = cap.get(cv2.CAP_PROP_FPS) or 15
+            backoff, failures = 1, 0
             count, t_count = 0, time.time()
             while not self.stop_event.is_set():
-                ok, frame = cap.read()
-                if not ok or frame is None:
-                    if is_file:
-                        cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
-                        continue
+                frame = reader.read()
+                if frame is None:
                     break
                 with self.cond:
                     self.frame = frame
@@ -93,15 +93,22 @@ class CameraWorker:
                     self.frame_seq += 1
                     self.cond.notify_all()
                 self.resolution = (frame.shape[1], frame.shape[0])
+                self.live_error = ""
                 self._mark_online()
                 count += 1
                 if time.time() - t_count >= 2:
                     self.fps = count / (time.time() - t_count)
                     count, t_count = 0, time.time()
-                if is_file:
-                    time.sleep(1 / file_fps)
-            cap.release()
-            self._mark_offline()
+            reader.close()
+            if not self.stop_event.is_set():
+                self._fail(reader.error)
+                self.stop_event.wait(1)
+
+    def _fail(self, error: str):
+        if error and error != self.live_error:
+            log.warning("câmera %s: ao vivo sem imagem: %s", self.id, error)
+        self.live_error = error
+        self._mark_offline()
 
     def _mark_online(self):
         if not self.online:
@@ -189,6 +196,9 @@ class CameraWorker:
             "resolution": list(self.resolution), "last_frame": self.frame_ts,
             "recording": bool(self.recorder and self.recorder.running),
             "record_error": self.recorder.last_error if self.recorder else "",
+            "live_error": self.live_error,
+            "live_note": self.live_note,
+            "live_source": "secundário" if self.view_url == self.sub_url and self.sub_url else "principal",
             "analytics_ms": round(self.analytics.stats["last_ms"], 1),
             "zone_counts": self.analytics.zone_counts,
         }

@@ -194,19 +194,12 @@ class ProbeIn(BaseModel):
 @app.post("/api/cameras/probe")
 def probe_camera(body: ProbeIn, _=Admin):
     """Testa a conexão com a câmera e informa codec e resolução."""
-    args = [config.FFPROBE, "-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height,avg_frame_rate",
-            "-of", "json"]
-    if body.url.startswith("rtsp"):
-        args += ["-rtsp_transport", "tcp", "-timeout", "8000000"]
-    try:
-        out = subprocess.run(args + [body.url], capture_output=True, text=True, timeout=15,
-                             creationflags=recorder.NO_WINDOW)
-    except subprocess.TimeoutExpired:
-        return {"ok": False, "error": "Tempo esgotado: verifique endereço, porta e rede"}
-    if out.returncode != 0:
-        err = out.stderr.strip().splitlines()
-        return {"ok": False, "error": err[-1] if err else "Falha ao conectar"}
-    return {"ok": True, "streams": json.loads(out.stdout).get("streams", [])}
+    from .video import probe
+
+    info, err = probe(body.url)
+    if not info:
+        return {"ok": False, "error": err}
+    return {"ok": True, "streams": [{**info, "codec_type": "video"}]}
 
 
 @app.get("/api/cameras/{cid}/snapshot.jpg")
