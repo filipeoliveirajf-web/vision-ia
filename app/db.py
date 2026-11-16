@@ -83,6 +83,18 @@ CREATE TABLE IF NOT EXISTS recordings (
     size INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_rec_cam ON recordings(camera_id, start_ts);
+CREATE TABLE IF NOT EXISTS recorders (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    brand TEXT NOT NULL,
+    host TEXT NOT NULL,
+    http_port INTEGER NOT NULL DEFAULT 80,
+    rtsp_port INTEGER NOT NULL DEFAULT 554,
+    username TEXT NOT NULL DEFAULT '',
+    password TEXT NOT NULL DEFAULT '',
+    model TEXT,
+    created_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS views (
     id INTEGER PRIMARY KEY,
     user_id INTEGER NOT NULL,
@@ -96,6 +108,8 @@ CREATE TABLE IF NOT EXISTS views (
 MIGRATIONS = [
     ("cameras", "group_name", "TEXT NOT NULL DEFAULT 'Grupo Padrão'"),
     ("cameras", "onvif_port", "INTEGER NOT NULL DEFAULT 80"),
+    ("cameras", "recorder_id", "INTEGER"),
+    ("cameras", "channel", "INTEGER"),
 ]
 
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import struct
 import json
 import logging
@@ -144,8 +145,12 @@ class CameraIn(BaseModel):
     onvif_port: int = 80
 
 
-def _camera_out(c: dict) -> dict:
+def _camera_out(c: dict, recorders: dict | None = None) -> dict:
     c = dict(c)
+    if c.get("recorder_id"):
+        rec = (recorders or {}).get(c["recorder_id"]) or db.one("SELECT id, name, brand FROM recorders WHERE id = ?",
+                                                                 (c["recorder_id"],))
+        c["recorder"] = {"id": rec["id"], "name": rec["name"], "brand": rec["brand"]} if rec else None
     c["analytics"] = merged_config(json.loads(c["analytics"] or "{}"))
     w = manager.get(c["id"])
     c["status"] = w.status() if w else {"online": False}
@@ -154,7 +159,8 @@ def _camera_out(c: dict) -> dict:
 
 @app.get("/api/cameras")
 def list_cameras(_=User):
-    return [_camera_out(c) for c in db.query("SELECT * FROM cameras ORDER BY id")]
+    recs = {r["id"]: r for r in db.query("SELECT id, name, brand FROM recorders")}
+    return [_camera_out(c, recs) for c in db.query("SELECT * FROM cameras ORDER BY id")]
 
 
 @app.post("/api/cameras")
@@ -637,6 +643,211 @@ def discover_streams(body: OnvifStreamsIn, _=Admin):
         return cam.stream_uris()
     except onvif.OnvifError as e:
         raise HTTPException(400, str(e))
+
+
+# ====================================================================== gravadores DVR/NVR
+class RecorderIn(BaseModel):
+    brand: str = "intelbras"
+    host: str
+    http_port: int = 80
+    rtsp_port: int = 554
+    username: str = ""
+    password: str = ""
+
+
+def _recorder_call(fn):
+    from . import nvr
+
+    try:
+        return fn()
+    except nvr.RecorderError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/recorders/scan")
+def scan_recorder(body: RecorderIn, _=Admin):
+    """Lê os canais do gravador (com os nomes cadastrados nele)."""
+    from . import nvr
+
+    rec = nvr.Recorder(body.brand, body.host, body.http_port, body.rtsp_port, body.username, body.password)
+    return _recorder_call(rec.info)
+
+
+class ProbeManyIn(BaseModel):
+    urls: list[str]
+
+
+@app.post("/api/recorders/probe")
+def probe_many(body: ProbeManyIn, _=Admin):
+    """Testa vários canais ao mesmo tempo (quais têm câmera ligada)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from .video import probe
+
+    def one(url):
+        if not url:
+            return {"ok": False, "error": "sem endereço"}
+        info, err = probe(url)
+        return {"ok": bool(info), "error": err, **(info or {})}
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        return list(pool.map(one, body.urls[:128]))
+
+
+class ChannelIn(BaseModel):
+    channel: int
+    name: str
+    main_url: str
+    sub_url: str = ""
+
+
+class RecorderImport(RecorderIn):
+    name: str
+    model: str = ""
+    group_name: str = ""
+    record: bool = False
+    channels: list[ChannelIn]
+
+
+@app.post("/api/recorders")
+def import_recorder(body: RecorderImport, _=Admin):
+    """Cadastra o gravador e todas as câmeras escolhidas de uma vez."""
+    if not body.channels:
+        raise HTTPException(400, "Escolha pelo menos um canal")
+    rid = db.execute(
+        "INSERT INTO recorders (name, brand, host, http_port, rtsp_port, username, password, model, created_at) "
+        "VALUES (?,?,?,?,?,?,?,?,?)",
+        (body.name.strip() or body.host, body.brand, body.host.strip(), body.http_port, body.rtsp_port,
+         body.username, body.password, body.model, time.time()))
+    group = body.group_name.strip() or body.name.strip() or body.host
+    ids = []
+    for ch in body.channels:
+        cid = db.execute(
+            "INSERT INTO cameras (name, main_url, sub_url, enabled, record, analytics, created_at, group_name, "
+            "onvif_port, recorder_id, channel) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (ch.name.strip() or f"Canal {ch.channel}", ch.main_url, ch.sub_url or None, 1, int(body.record), "{}",
+             time.time(), group, body.http_port, rid, ch.channel))
+        ids.append(cid)
+    for cid in ids:
+        manager.restart(cid)
+    return {"id": rid, "cameras": len(ids)}
+
+
+@app.get("/api/recorders")
+def list_recorders(_=User):
+    rows = db.query("SELECT r.id, r.name, r.brand, r.host, r.http_port, r.rtsp_port, r.model, "
+                    "(SELECT COUNT(*) FROM cameras c WHERE c.recorder_id = r.id) AS cameras FROM recorders r ORDER BY r.name")
+    return rows
+
+
+@app.delete("/api/recorders/{rid}")
+def delete_recorder(rid: int, cameras: bool = False, _=Admin):
+    if cameras:
+        for c in db.query("SELECT id FROM cameras WHERE recorder_id = ?", (rid,)):
+            manager.remove(c["id"])
+        db.execute("DELETE FROM cameras WHERE recorder_id = ?", (rid,))
+    else:
+        db.execute("UPDATE cameras SET recorder_id = NULL, channel = NULL WHERE recorder_id = ?", (rid,))
+    db.execute("DELETE FROM recorders WHERE id = ?", (rid,))
+    return {"ok": True}
+
+
+def _camera_recorder(cid: int):
+    from . import nvr
+
+    cam = db.one("SELECT * FROM cameras WHERE id = ?", (cid,))
+    if not cam:
+        raise HTTPException(404, "Câmera não encontrada")
+    rec = db.one("SELECT * FROM recorders WHERE id = ?", (cam["recorder_id"],)) if cam.get("recorder_id") else None
+    if not rec or not cam.get("channel"):
+        raise HTTPException(400, "Esta câmera não está ligada a um DVR/NVR")
+    r = nvr.from_row(rec)
+    if not r.supports_playback():
+        raise HTTPException(400, "Gravações do aparelho disponíveis só para Intelbras/Dahua e Hikvision")
+    return cam, r
+
+
+@app.get("/api/cameras/{cid}/dvr/records")
+def dvr_records(cid: int, date: str, _=User):
+    from . import nvr
+
+    cam, rec = _camera_recorder(cid)
+    start, end = nvr.day_bounds(date)
+    return {"segments": _recorder_call(lambda: rec.find_records(cam["channel"], start, end))}
+
+
+@app.websocket("/api/cameras/{cid}/dvr/play")
+async def dvr_play(ws: WebSocket, cid: int, start: float):
+    """Reproduz a gravação do DVR/NVR a partir de 'start': imagens JPEG (binário) e o horário atual (JSON)."""
+    from datetime import datetime
+
+    from .video import FFmpegReader
+
+    if not auth.read_token(ws.cookies.get(auth.COOKIE)):
+        await ws.close(code=4401)
+        return
+    await ws.accept()
+    try:
+        cam, rec = _camera_recorder(cid)
+    except HTTPException as e:
+        await ws.send_json({"error": e.detail})
+        await ws.close()
+        return
+    begin = datetime.fromtimestamp(start)
+    url = rec.playback_url(cam["channel"], begin, begin.replace(hour=23, minute=59, second=59))
+    reader = FFmpegReader(url)
+    try:
+        if not await asyncio.to_thread(reader.open):
+            await ws.send_json({"error": reader.error or "o gravador não enviou o vídeo"})
+            return
+        await ws.send_json({"started": start, "width": reader.width, "height": reader.height})
+        t0 = None
+        last_t = 0.0
+        while True:
+            frame = await asyncio.to_thread(reader.read)
+            if frame is None:
+                await ws.send_json({"end": True, "error": reader.error})
+                break
+            t0 = t0 or time.monotonic()
+            ok, buf = await asyncio.to_thread(cv2.imencode, ".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+            if ok:
+                await ws.send_bytes(buf.tobytes())
+            now = time.monotonic()
+            if now - last_t >= 0.5:
+                last_t = now
+                await ws.send_json({"t": start + (now - t0)})
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    finally:
+        reader.close()
+
+
+@app.get("/api/cameras/{cid}/dvr/export")
+def dvr_export(cid: int, start: float, end: float, _=User):
+    """Baixa um trecho da gravação do DVR/NVR em MP4."""
+    from datetime import datetime
+
+    from .recorder import _ffmpeg_input_args
+
+    if end <= start or end - start > 30 * 60:
+        raise HTTPException(400, "Intervalo inválido (máximo 30 minutos)")
+    cam, rec = _camera_recorder(cid)
+    url = rec.playback_url(cam["channel"], datetime.fromtimestamp(start), datetime.fromtimestamp(end))
+    out_dir = config.DATA_DIR / "exports"
+    out_dir.mkdir(exist_ok=True)
+    safe = re.sub(r'[\\/:*?"<>|\s]+', "_", cam["name"]).strip("._") or "camera"
+    name = f"{safe}_{datetime.fromtimestamp(start):%Y%m%d_%H%M%S}.mp4"
+    out = out_dir / f"dvr_{int(time.time() * 1000)}.mp4"
+    cmd = [config.FFMPEG, "-y", *_ffmpeg_input_args(url), "-t", f"{end - start:.0f}", "-map", "0:v:0",
+           "-c:v", "copy", "-an", "-movflags", "+faststart", str(out)]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=(end - start) + 120,
+                           creationflags=recorder.NO_WINDOW)
+    except subprocess.TimeoutExpired:
+        raise HTTPException(504, "O gravador demorou demais para enviar o trecho")
+    if r.returncode != 0 or not out.exists() or out.stat().st_size < 1024:
+        raise HTTPException(500, f"Falha ao baixar do gravador: {(r.stderr or '').strip()[-300:]}")
+    return FileResponse(out, media_type="video/mp4", filename=name)
 
 
 # ====================================================================== PTZ (ONVIF)

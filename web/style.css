@@ -287,3 +287,17 @@ video { width: 100%; background: #000; border-radius: 8px; max-height: 70vh; }
 .apop-body h3 { font-size: 18px; margin: 0 0 4px; }
 .apop-body p { margin: 0 0 8px; }
 .apop-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; padding: 8px 16px 16px; }
+
+/* Reprodução do DVR/NVR */
+.timeline .seg.dvr { background: #1f6feb; }
+.dvr-player { position: relative; background: #000; border-radius: 8px; aspect-ratio: 16/9; max-height: 70vh; overflow: hidden; }
+.dvr-player img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.dvr-player img:not([src]) { visibility: hidden; }
+.dvr-time { position: absolute; left: 10px; top: 8px; background: rgba(0,0,0,.6); color: #fff; padding: 2px 8px; border-radius: 5px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.dvr-msg { position: absolute; inset: 0; display: grid; place-items: center; color: #c9d4e3; font-size: 14px; text-align: center; padding: 10px; }
+.ch-table input[type=text] { padding: 4px 8px; }
+.ch-table td { padding: 5px 8px; }
+
+/* Janela extra (multitelas): só o mosaico */
+body.extra-window .tabs, body.extra-window .tab-new, body.extra-window .top-actions .top-btn { display: none; }
+body.extra-window .brand { cursor: default; }

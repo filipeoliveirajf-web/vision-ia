@@ -9,6 +9,8 @@ genéricas ONVIF…), mesmo câmeras simples sem inteligência embarcada.
 | Recurso | Como funciona |
 |---|---|
 | Visualização | Mosaicos de 1, 4, 6, 8, 9, 10, 13, 16 e 25 câmeras (com quadros grandes e pequenos), lista de câmeras por grupo, arrastar e soltar, favoritos e tour automático; todas as câmeras por uma única conexão |
+| Multitelas | Botão "Nova janela" abre mosaicos extras para arrastar a outros monitores (cada janela com mosaico próprio; reabre nas mesmas posições) |
+| DVR/NVR | Adiciona todas as câmeras do gravador de uma vez com os nomes cadastrados nele (Intelbras/Dahua, Hikvision; outras marcas via ONVIF) e assiste/exporta as gravações do próprio aparelho (Intelbras/Dahua e Hikvision) |
 | PTZ | Setas, zoom, velocidade e presets por ONVIF (porta ONVIF no cadastro da câmera) |
 | Gravação | Contínua, com FFmpeg copiando o vídeo da câmera sem recodificar (CPU mínima); trechos MP4 de 5 min, retenção por dias e/ou espaço |
 | Reprodução | Linha do tempo por dia, com marcas dos eventos; exportação de trecho em MP4 |

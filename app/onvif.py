@@ -128,11 +128,9 @@ class OnvifCamera:
         if not self.ptz_url:
             raise OnvifError("esta câmera não tem PTZ (ONVIF)")
 
-    def stream_uris(self) -> list[dict]:
-        """Endereços RTSP de cada perfil de vídeo (normalmente o 1º é o principal e o 2º o secundário)."""
-        self.connect_media()
+    def _profile_uris(self, profiles: list[ET.Element]) -> list[dict]:
         out = []
-        for p in self.profiles[:4]:
+        for p in profiles:
             token = p.get("token", "")
             body = (f'<GetStreamUri xmlns="{NS_MEDIA}"><StreamSetup><Stream xmlns="{NS_SCHEMA}">RTP-Unicast</Stream>'
                     f'<Transport xmlns="{NS_SCHEMA}"><Protocol>RTSP</Protocol></Transport></StreamSetup>'
@@ -147,16 +145,35 @@ class OnvifCamera:
             h = p.find(".//{*}VideoEncoderConfiguration/{*}Resolution/{*}Height")
             enc = p.find(".//{*}VideoEncoderConfiguration/{*}Encoding")
             name = p.find("{*}Name")
+            vsc = p.find("{*}VideoSourceConfiguration")
+            src = vsc.find("{*}SourceToken") if vsc is not None else None
+            src_name = vsc.find("{*}Name") if vsc is not None else None
             out.append({
                 "token": token,
                 "name": name.text if name is not None else token,
+                "source": src.text if src is not None else "",
+                "source_name": src_name.text if src_name is not None else "",
                 "width": int(w.text) if w is not None and (w.text or "").isdigit() else 0,
                 "height": int(h.text) if h is not None and (h.text or "").isdigit() else 0,
                 "encoding": enc.text if enc is not None else "",
                 "url": _with_credentials(uri.text.strip(), self.host, self.user, self.password),
             })
+        return out
+
+    def stream_uris(self) -> list[dict]:
+        """Endereços RTSP de cada perfil de vídeo (normalmente o 1º é o principal e o 2º o secundário)."""
+        self.connect_media()
+        out = self._profile_uris(self.profiles[:4])
         if not out:
             raise OnvifError("a câmera não informou endereços de vídeo (RTSP)")
+        return out
+
+    def stream_uris_all(self) -> list[dict]:
+        """Todos os perfis (gravadores têm um ou mais perfis por canal)."""
+        self.connect_media()
+        out = self._profile_uris(self.profiles[:128])
+        if not out:
+            raise OnvifError("o aparelho não informou endereços de vídeo (RTSP)")
         return out
 
     # ------------------------------------------------------------------ comandos

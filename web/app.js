@@ -81,7 +81,7 @@ $("#logout").addEventListener("click", async () => { await api("/api/logout", { 
 async function boot() {
   try { state.user = await api("/api/me"); } catch { return; }
   $$(".app-name").forEach((el) => (el.textContent = state.user.app_name));
-  document.title = state.user.app_name;
+  document.title = typeof EXTRA_WINDOW !== "undefined" && EXTRA_WINDOW ? `${state.user.app_name} — Monitor ${EXTRA_WINDOW}` : state.user.app_name;
   $("#user-name").textContent = state.user.username;
   $("#login").classList.add("hidden");
   $("#shell").classList.remove("hidden");
@@ -199,98 +199,6 @@ routes["eventos"] = async () => {
 };
 
 // ------------------------------------------------------------------ Gravações
-routes["gravacoes"] = async (params) => {
-  await loadCameras();
-  const camOpts = state.cameras.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("");
-  const el = h(`<div>
-    <div class="toolbar"><h2>Gravações</h2></div>
-    <div class="card stack">
-      <div class="row">
-        <label>Câmera<select id="cam">${camOpts}</select></label>
-        <label>Dia<input type="date" id="day"></label>
-      </div>
-      <div><div id="tl" class="timeline"></div><div class="hours">${[0, 3, 6, 9, 12, 15, 18, 21, 24].map((x) => `<span>${x}h</span>`).join("")}</div></div>
-      <p class="muted" id="info">Clique na linha do tempo para assistir. Verde = gravado, vermelho = evento.</p>
-      <video id="vid" controls playsinline></video>
-      <div class="row">
-        <label>Exportar de<input type="time" step="1" id="ex-from"></label>
-        <label>até<input type="time" step="1" id="ex-to"></label>
-        <button id="ex">Exportar trecho (MP4)</button>
-      </div>
-    </div></div>`);
-  page().append(el);
-  const cam = $("#cam", el), day = $("#day", el), tl = $("#tl", el), vid = $("#vid", el);
-  if (params.get("camera")) cam.value = params.get("camera");
-  day.value = params.get("date") || today();
-  let data = { segments: [], events: [] }, dayStart = 0, current = null;
-
-  async function load() {
-    data = await api(`/api/recordings?camera_id=${cam.value}&date=${day.value}`);
-    const [y, m, d] = day.value.split("-").map(Number);
-    dayStart = new Date(y, m - 1, d).getTime() / 1000;
-    tl.innerHTML = "";
-    for (const s of data.segments) {
-      const l = ((s.start_ts - dayStart) / 86400) * 100;
-      const w = Math.max(0.15, (((s.end_ts || s.start_ts) - s.start_ts) / 86400) * 100);
-      tl.append(h(`<div class="seg" style="left:${l}%;width:${w}%"></div>`));
-    }
-    for (const e of data.events) {
-      const ev = h(`<div class="evt" title="${esc(fmtHour(e.ts) + " " + e.title)}" style="left:${((e.ts - dayStart) / 86400) * 100}%"></div>`);
-      tl.append(ev);
-    }
-    tl.append(h(`<div class="cursor" style="left:0"></div>`));
-    $("#info", el).textContent = data.segments.length
-      ? `${data.segments.length} trecho(s) gravado(s) e ${data.events.length} evento(s) neste dia.`
-      : "Sem gravações neste dia.";
-  }
-  function playAt(ts) {
-    const seg = data.segments.find((s) => ts >= s.start_ts && ts <= (s.end_ts || s.start_ts) + 1)
-      || data.segments.find((s) => s.start_ts >= ts);
-    if (!seg) { toast("Sem gravação nesse horário"); return; }
-    const offset = Math.max(0, ts - seg.start_ts);
-    if (current !== seg.path) { vid.src = `/media/recordings/${seg.path}`; current = seg.path; }
-    vid.onloadedmetadata = () => { vid.currentTime = offset; vid.play().catch(() => {}); };
-    if (vid.readyState >= 1) { vid.currentTime = offset; vid.play().catch(() => {}); }
-    vid.dataset.start = seg.start_ts;
-    const t = new Date(ts * 1000);
-    $("#ex-from", el).value = t.toTimeString().slice(0, 8);
-    $("#ex-to", el).value = new Date((ts + 60) * 1000).toTimeString().slice(0, 8);
-  }
-  vid.addEventListener("timeupdate", () => {
-    const ts = +vid.dataset.start + vid.currentTime;
-    const c = $(".cursor", tl);
-    if (c) c.style.left = `${((ts - dayStart) / 86400) * 100}%`;
-  });
-  vid.addEventListener("ended", () => {
-    const i = data.segments.findIndex((s) => s.path === current);
-    if (data.segments[i + 1]) playAt(data.segments[i + 1].start_ts);
-  });
-  tl.addEventListener("click", (e) => {
-    const r = tl.getBoundingClientRect();
-    playAt(dayStart + ((e.clientX - r.left) / r.width) * 86400);
-  });
-  cam.addEventListener("change", load);
-  day.addEventListener("change", load);
-  $("#ex", el).addEventListener("click", async () => {
-    const toTs = (v) => { const [hh, mm, ss] = v.split(":").map(Number); return dayStart + hh * 3600 + mm * 60 + (ss || 0); };
-    const from = $("#ex-from", el).value, to = $("#ex-to", el).value;
-    if (!from || !to) { toast("Informe o início e o fim"); return; }
-    try {
-      toast("Gerando arquivo…");
-      const r = await api("/api/recordings/export", { method: "POST", body: { camera_id: +cam.value, start: toTs(from), end: toTs(to) } });
-      const blob = await r.blob();
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = `camera${cam.value}_${day.value}_${from.replaceAll(":", "")}.mp4`;
-      a.click();
-      URL.revokeObjectURL(a.href);
-    } catch (e) { showError(e); }
-  });
-  await load();
-  if (params.get("ts")) playAt(+params.get("ts"));
-  return () => { vid.pause(); vid.removeAttribute("src"); vid.load(); };
-};
-
 // ------------------------------------------------------------------ Contagem
 routes["contagem"] = async () => {
   await loadCameras();

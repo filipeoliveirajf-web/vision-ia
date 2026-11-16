@@ -26,6 +26,8 @@ function icon(name) {
 function paintIcons(root = document) {
   $$("[data-icon]", root).forEach((el) => { if (!el.dataset.painted) { el.innerHTML = icon(el.dataset.icon); el.dataset.painted = "1"; } });
 }
+// Nome de arquivo válido em qualquer sistema (sem acentos)
+function safeFileName(s) { return (s || "camera").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[\\/:*?"<>|\s]+/g, "_").replace(/^[._]+|[._]+$/g, "") || "camera"; }
 function loadLocal(key) { try { return JSON.parse(localStorage.getItem(key) || "null"); } catch { return null; } }
 function saveLocal(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* sem armazenamento local */ } }
 
@@ -88,6 +90,58 @@ const liveHub = {
     ws.onclose = () => { this.ws = null; if (this.targets.size) setTimeout(() => { if (!this.ws && this.targets.size) this.connect(); }, 2000); };
   },
 };
+
+// ------------------------------------------------------------------ multitelas
+// Janelas extras abrem com ?janela=N e mostram só o mosaico; cada uma guarda o próprio mosaico.
+const EXTRA_WINDOW = (() => { const n = +new URLSearchParams(location.search).get("janela"); return n > 1 ? n : 0; })();
+const extraWindows = {}; // janelas abertas a partir desta (número -> referência)
+
+function savedWindows() { return loadLocal("vision.windows") || {}; }
+function rememberWindow(n, geo) { const w = savedWindows(); w[n] = geo; saveLocal("vision.windows", w); }
+function forgetWindows() { saveLocal("vision.windows", {}); }
+
+function nextWindowNumber() {
+  for (let n = 2; n < 50; n++) if (!extraWindows[n] || extraWindows[n].closed) return n;
+  return 50;
+}
+
+function openExtraWindow(n, geo) {
+  n = n || nextWindowNumber();
+  const g = geo || { x: (window.screenX || 0) + 60 * (n - 1), y: (window.screenY || 0) + 40 * (n - 1), w: 1280, h: 760 };
+  const feats = `popup=yes,left=${Math.round(g.x)},top=${Math.round(g.y)},width=${Math.round(g.w)},height=${Math.round(g.h)}`;
+  const w = window.open(`/?janela=${n}#/visualizacao`, `vision-monitor-${n}`, feats);
+  if (!w) { toast("O navegador bloqueou a nova janela. Permita pop-ups para o Vision IA.", "alta"); return; }
+  extraWindows[n] = w;
+  rememberWindow(n, g);
+}
+
+async function chooseMonitorAndOpen() {
+  // API de posicionamento de janelas (Edge/Chrome): lista os monitores, com permissão do usuário
+  if (!("getScreenDetails" in window)) { openExtraWindow(); return; }
+  let details;
+  try { details = await window.getScreenDetails(); } catch { openExtraWindow(); return; }
+  const screens = details.screens || [];
+  if (screens.length <= 1) { openExtraWindow(); return; }
+  const body = openModal(`<h3>Abrir nova janela em qual monitor?</h3><div class="stack" id="mon-list"></div>
+    <p class="muted" style="font-size:12px">Depois de aberta, use o botão Tela cheia na nova janela.</p>`);
+  screens.forEach((sc, i) => {
+    const b = h(`<button style="text-align:left">Monitor ${i + 1}${sc.isPrimary ? " (principal)" : ""} — ${sc.width}×${sc.height}${sc.label ? ` · ${esc(sc.label)}` : ""}</button>`);
+    b.addEventListener("click", () => {
+      closeModal();
+      openExtraWindow(null, { x: sc.availLeft, y: sc.availTop, w: sc.availWidth, h: sc.availHeight });
+    });
+    $("#mon-list", body).append(b);
+  });
+}
+
+if (EXTRA_WINDOW) {
+  document.body.classList.add("extra-window");
+  document.title = `Vision IA — Monitor ${EXTRA_WINDOW}`;
+  // guarda posição e tamanho para reabrir no mesmo lugar
+  const geo = () => rememberWindow(EXTRA_WINDOW, { x: window.screenX, y: window.screenY, w: window.outerWidth, h: window.outerHeight });
+  setInterval(geo, 5000);
+  window.addEventListener("beforeunload", geo);
+}
 
 // ------------------------------------------------------------------ módulos e abas
 const MODULES = {
@@ -211,6 +265,11 @@ function routeFromHash() {
 window.addEventListener("hashchange", routeFromHash);
 
 function initTabs() {
+  if (EXTRA_WINDOW) { // janela extra: só a Visualização
+    $(".brand-text .logo-sub").textContent = `Monitor ${EXTRA_WINDOW}`;
+    if (!state.tabs.length) openModule("visualizacao");
+    return;
+  }
   // Lê o endereço antes de abrir o Início (que reescreve o endereço)
   const [path, qs] = (location.hash.slice(2) || "inicio").split("?");
   if (!state.tabs.length) openModule("inicio");
@@ -305,7 +364,8 @@ function layoutIcon(key) {
 
 routes["visualizacao"] = async () => {
   await loadCameras();
-  const saved = loadLocal("vision.view");
+  const viewKey = EXTRA_WINDOW ? `vision.view.${EXTRA_WINDOW}` : "vision.view";
+  const saved = loadLocal(viewKey);
   const v = {
     layout: saved && LAYOUTS[saved.layout] ? String(saved.layout) : "4",
     cells: saved && Array.isArray(saved.cells) ? saved.cells : [],
@@ -313,12 +373,13 @@ routes["visualizacao"] = async () => {
     sel: 0,
     max: null,
   };
-  if (!saved) { // primeira vez: distribui as câmeras ativas
+  if (!saved && EXTRA_WINDOW) { v.layout = "4"; v.cells = []; }
+  else if (!saved) { // primeira vez: distribui as câmeras ativas
     const ids = state.cameras.filter((c) => c.enabled).map((c) => c.id);
     v.layout = ids.length <= 1 ? "1" : ids.length <= 4 ? "4" : ids.length <= 9 ? "9" : "16";
     v.cells = ids.slice(0, LAYOUTS[v.layout].t.length);
   }
-  const save = () => saveLocal("vision.view", { layout: v.layout, cells: v.cells, overlay: v.overlay });
+  const save = () => saveLocal(viewKey, { layout: v.layout, cells: v.cells, overlay: v.overlay });
 
   const el = h(`<div class="viewer">
     <aside class="side">
@@ -461,7 +522,7 @@ routes["visualizacao"] = async () => {
         const blob = await r.blob();
         const link = document.createElement("a");
         link.href = URL.createObjectURL(blob);
-        link.download = `${cam.name.replace(/[^\w\-]+/g, "_")}_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.jpg`;
+        link.download = `${safeFileName(cam.name)}_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.jpg`;
         link.click();
         URL.revokeObjectURL(link.href);
       } catch (e) { showError(e); }
@@ -480,7 +541,18 @@ routes["visualizacao"] = async () => {
     const ov = h(`<label class="inline"><input type="checkbox" ${v.overlay ? "checked" : ""}> Mostrar analíticos</label>`);
     $("input", ov).addEventListener("change", (e) => { v.overlay = e.target.checked; save(); renderGrid(); });
     bar.append(ov);
-    const right = h(`<div class="right"><button id="clear-grid">Limpar mosaico</button><button id="full-grid">Tela cheia</button></div>`);
+    const saved = Object.keys(savedWindows()).filter((n) => !extraWindows[n] || extraWindows[n].closed);
+    const right = h(`<div class="right">
+      ${EXTRA_WINDOW ? "" : `<button id="new-win" title="Abre outra janela com mosaico próprio para arrastar a outro monitor">Nova janela</button>`}
+      ${!EXTRA_WINDOW && saved.length ? `<button id="reopen-win" title="Reabre as janelas extras nas posições salvas">Reabrir janelas (${saved.length})</button><button id="forget-win" title="Esquecer as janelas salvas">✕</button>` : ""}
+      <button id="clear-grid">Limpar mosaico</button><button id="full-grid">Tela cheia</button></div>`);
+    $("#new-win", right)?.addEventListener("click", chooseMonitorAndOpen);
+    $("#reopen-win", right)?.addEventListener("click", () => {
+      const all = savedWindows();
+      saved.forEach((n) => openExtraWindow(+n, all[n]));
+      renderBar();
+    });
+    $("#forget-win", right)?.addEventListener("click", () => { if (confirm("Esquecer as janelas extras salvas?")) { forgetWindows(); renderBar(); } });
     $("#clear-grid", right).addEventListener("click", () => { if (confirm("Remover todas as câmeras do mosaico?")) { v.cells = []; v.max = null; save(); renderGrid(); } });
     $("#full-grid", right).addEventListener("click", () => { const s = $("#stage", el); (document.fullscreenElement ? document.exitFullscreen() : s.requestFullscreen?.())?.catch?.(() => {}); });
     bar.append(right);
@@ -657,7 +729,7 @@ routes["visualizacao"] = async () => {
 };
 
 // ------------------------------------------------------------------ barra superior
-$("#brand").addEventListener("click", () => openModule("inicio"));
+$("#brand").addEventListener("click", () => { if (!EXTRA_WINDOW) openModule("inicio"); });
 $("#new-tab").addEventListener("click", () => openModule("inicio"));
 $("#top-events").addEventListener("click", () => { state.unread = 0; updateBadge(); openModule("eventos", new URLSearchParams(), true); });
 $("#top-settings").addEventListener("click", () => openModule("sistema"));
@@ -665,5 +737,5 @@ $("#top-stats").addEventListener("click", () => openModule("contagem"));
 paintIcons(document);
 
 // ------------------------------------------------------------------ início
-api("/api/info").then((i) => { $$(".app-name").forEach((el) => (el.textContent = i.app_name)); document.title = i.app_name; }).catch(() => {});
+api("/api/info").then((i) => { $$(".app-name").forEach((el) => (el.textContent = i.app_name)); document.title = EXTRA_WINDOW ? `${i.app_name} — Monitor ${EXTRA_WINDOW}` : i.app_name; }).catch(() => {});
 fetch("/api/me").then((r) => (r.ok ? boot() : showLogin()));

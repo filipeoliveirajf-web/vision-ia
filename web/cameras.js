@@ -41,8 +41,8 @@ routes["cameras"] = async () => {
   await loadCameras();
   const isAdmin = state.user.role === "admin";
   const el = h(`<div>
-    <div class="toolbar"><h2>Dispositivos</h2>${isAdmin ? `<button id="find">Procurar câmeras na rede</button><button class="primary" id="add">Adicionar câmera</button>` : ""}</div>
-    <div class="card table-wrap"><table><thead><tr><th>Nome</th><th>Grupo</th><th>IP</th><th>Situação</th><th>Resolução</th><th>Gravação</th><th>Analíticos</th><th></th></tr></thead><tbody id="tb"></tbody></table></div></div>`);
+    <div class="toolbar"><h2>Dispositivos</h2>${isAdmin ? `<button id="find">Procurar câmeras na rede</button><button id="add-nvr">Adicionar DVR/NVR</button><button class="primary" id="add">Adicionar câmera</button>` : ""}</div>
+    <div class="card table-wrap"><table><thead><tr><th>Nome</th><th>Grupo</th><th>IP / gravador</th><th>Situação</th><th>Resolução</th><th>Gravação</th><th>Analíticos</th><th></th></tr></thead><tbody id="tb"></tbody></table></div></div>`);
   page().append(el);
   if (!state.cameras.length) $("#tb", el).append(h(`<tr><td colspan="8" class="muted">Nenhuma câmera cadastrada. Use <strong>Procurar câmeras na rede</strong> ou <strong>Adicionar câmera</strong>.</td></tr>`));
   for (const c of state.cameras) {
@@ -52,7 +52,7 @@ routes["cameras"] = async () => {
     const tr = h(`<tr>
       <td>${esc(c.name)}</td>
       <td>${esc(c.group_name || "Grupo Padrão")}</td>
-      <td>${esc(parseRtsp(c.main_url)?.ip || "—")}</td>
+      <td>${c.recorder ? `${esc(c.recorder.name)}<div class="muted" style="font-size:12px">canal ${c.channel}</div>` : esc(parseRtsp(c.main_url)?.ip || "—")}</td>
       <td>${!c.enabled ? `<span class="badge">desativada</span>` : s.online ? `<span class="badge ok">online · ${s.fps} fps</span>` : `<span class="badge danger">sem sinal</span>`}
         ${s.live_error && !s.online ? `<div class="muted" style="font-size:12px">${esc(s.live_error)}</div>` : ""}
         ${s.live_note ? `<div class="muted" style="font-size:12px">${esc(s.live_note)}</div>` : ""}</td>
@@ -70,6 +70,7 @@ routes["cameras"] = async () => {
   }
   $("#add", el)?.addEventListener("click", () => cameraForm(null));
   $("#find", el)?.addEventListener("click", openDiscovery);
+  $("#add-nvr", el)?.addEventListener("click", () => recorderWizard());
 };
 
 // ------------------------------------------------------------------ busca na rede
@@ -92,8 +93,9 @@ async function openDiscovery() {
         const how = [d.onvif ? `ONVIF (porta ${d.onvif_port})` : "", ...(d.ports || []).map((p) => ({ 554: "RTSP 554", 80: "web 80", 37777: "porta 37777", 8000: "porta 8000" }[p] || p))].filter(Boolean).join(", ");
         const desc = [d.vendor, d.model, d.name && d.name !== d.model ? `“${d.name}”` : ""].filter(Boolean).join(" · ") || "Desconhecido";
         const tr = h(`<tr><td><strong>${esc(d.ip)}</strong></td><td>${esc(desc)}</td><td class="muted" style="font-size:12px">${esc(how)}</td>
-          <td style="white-space:nowrap">${d.added ? `<span class="badge ok">já cadastrada</span> ` : ""}<button class="primary">Adicionar</button></td></tr>`);
-        $("button", tr).addEventListener("click", () => cameraForm(null, {
+          <td style="white-space:nowrap">${d.added ? `<span class="badge ok">já cadastrada</span> ` : ""}<button class="as-nvr" title="Adicionar todas as câmeras do gravador">Como DVR/NVR</button> <button class="primary">Adicionar</button></td></tr>`);
+        $(".as-nvr", tr).addEventListener("click", () => recorderWizard({ host: d.ip, brand: d.brand === "intelbras" || d.brand === "hikvision" ? d.brand : "auto", http_port: d.onvif ? d.onvif_port : 80 }));
+        $("button.primary", tr).addEventListener("click", () => cameraForm(null, {
           ip: d.ip, brand: BRANDS[d.brand] ? d.brand : "onvif", onvif_port: d.onvif_port || 80,
           name: d.name || d.model || `Câmera ${d.ip}`,
         }));
@@ -251,4 +253,113 @@ function cameraForm(c, prefill = {}) {
   });
   refresh();
   f("name").focus();
+}
+
+// ------------------------------------------------------------------ DVR/NVR: adiciona todas as câmeras de uma vez
+function recorderWizard(prefill = {}) {
+  const body = openModal(`<h3>Adicionar DVR/NVR</h3>
+    <p class="muted" style="margin-top:0">O Vision IA lê os canais do gravador com os nomes cadastrados nele e adiciona as câmeras de uma vez.</p>
+    <form id="rf" class="stack" autocomplete="off">
+      <label>Fabricante<select name="brand">
+        <option value="auto">Detectar automaticamente</option>
+        <option value="intelbras">Intelbras / Dahua (NVD, MHDX, NVR, XVR)</option>
+        <option value="hikvision">Hikvision</option>
+        <option value="onvif">Outra marca (ONVIF)</option></select></label>
+      <div class="row">
+        <label>IP do gravador<input name="host" required value="${esc(prefill.host || "")}" placeholder="192.168.1.100" inputmode="decimal"></label>
+        <label style="flex:0 0 110px">Porta HTTP<input name="http_port" type="number" min="1" max="65535" value="${prefill.http_port || 80}"></label>
+        <label style="flex:0 0 110px">Porta RTSP<input name="rtsp_port" type="number" min="1" max="65535" value="554"></label>
+      </div>
+      <div class="row">
+        <label>Usuário<input name="username" value="admin" autocomplete="off"></label>
+        <label>Senha<input name="password" type="password" autocomplete="new-password"></label>
+      </div>
+      <div class="toolbar" style="margin:0"><button class="primary" id="scan">Ler canais do gravador</button><span class="muted" id="scan-out"></span></div>
+    </form>
+    <div id="step2" class="stack hidden" style="margin-top:14px"></div>`);
+  const form = $("#rf", body);
+  if (prefill.brand) form.elements.brand.value = prefill.brand;
+  const conn = () => ({
+    brand: form.elements.brand.value, host: form.elements.host.value.trim(),
+    http_port: +form.elements.http_port.value || 80, rtsp_port: +form.elements.rtsp_port.value || 554,
+    username: form.elements.username.value.trim(), password: form.elements.password.value,
+  });
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const out = $("#scan-out", body);
+    out.textContent = "Lendo os canais…";
+    $("#scan", body).disabled = true;
+    try {
+      const info = await api("/api/recorders/scan", { method: "POST", body: conn() });
+      out.textContent = "";
+      showChannels(info);
+    } catch (err) {
+      out.textContent = `Falhou: ${err.message}`;
+    } finally {
+      $("#scan", body).disabled = false;
+    }
+  });
+
+  function showChannels(info) {
+    const st = $("#step2", body);
+    st.classList.remove("hidden");
+    const brandName = { intelbras: "Intelbras / Dahua", hikvision: "Hikvision", onvif: "ONVIF" }[info.brand] || info.brand;
+    const defName = info.model ? `${info.model} (${conn().host})` : `Gravador ${conn().host}`;
+    st.innerHTML = `<div class="badge ok" style="justify-self:start">${esc(brandName)}${info.model ? " · " + esc(info.model) : ""} · ${info.channels.length} canais</div>
+      <div class="row">
+        <label>Nome do gravador<input id="r-name" value="${esc(defName)}"></label>
+        <label>Grupo das câmeras<input id="r-group" placeholder="igual ao nome do gravador"></label>
+      </div>
+      <div class="toolbar" style="margin:0"><label class="inline"><input type="checkbox" id="r-all" checked> Marcar todos</label>
+        <span class="muted" id="probe-st" style="font-size:12px">Verificando quais canais têm câmera…</span></div>
+      <div class="table-wrap" style="max-height:340px;overflow:auto"><table class="ch-table"><thead><tr><th></th><th>Canal</th><th>Nome (pode alterar)</th><th>Situação</th></tr></thead><tbody></tbody></table></div>
+      <label class="inline"><input type="checkbox" id="r-record"> Gravar também no Vision IA (o DVR/NVR já grava; marque para ter uma cópia neste computador)</label>
+      <p class="muted" style="margin:0;font-size:12px">${["intelbras", "hikvision"].includes(info.brand) ? "As gravações do aparelho poderão ser assistidas em Reprodução." : "Para esta marca, as gravações do aparelho não podem ser assistidas pelo Vision IA (só ao vivo)."}</p>
+      <div class="toolbar" style="margin:0"><button class="primary" id="r-save">Adicionar câmeras</button></div>`;
+    const tb = $("tbody", st);
+    info.channels.forEach((c, i) => {
+      tb.append(h(`<tr data-i="${i}"><td><input type="checkbox" checked aria-label="Adicionar canal ${c.channel}"></td><td>${c.channel}</td>
+        <td><input type="text" value="${esc(c.name)}" aria-label="Nome do canal ${c.channel}"></td><td class="muted ch-st" style="font-size:12px">verificando…</td></tr>`));
+    });
+    const rows = () => $$("tr[data-i]", tb);
+    const updateCount = () => { $("#r-save", st).textContent = `Adicionar ${rows().filter((r) => $("input[type=checkbox]", r).checked).length} câmera(s)`; };
+    tb.addEventListener("change", updateCount);
+    $("#r-all", st).addEventListener("change", (e) => { rows().forEach((r) => ($("input[type=checkbox]", r).checked = e.target.checked)); updateCount(); });
+    updateCount();
+
+    // Testa os canais (fluxo secundário, mais leve) para saber quais têm câmera ligada
+    api("/api/recorders/probe", { method: "POST", body: { urls: info.channels.map((c) => c.sub_url || c.main_url) } }).then((res) => {
+      let withVideo = 0;
+      res.forEach((r, i) => {
+        const row = rows()[i];
+        if (!row) return;
+        $(".ch-st", row).innerHTML = r.ok ? `<span class="badge ok">com vídeo</span> ${esc(r.codec_name || "")} ${r.width || ""}×${r.height || ""}` : `<span class="badge">sem câmera</span> <span title="${esc(r.error || "")}">${esc((r.error || "").slice(0, 40))}</span>`;
+        if (r.ok) withVideo++;
+      });
+      if (withVideo) {
+        rows().forEach((row, i) => ($("input[type=checkbox]", row).checked = !!res[i]?.ok));
+        $("#probe-st", st).textContent = `${withVideo} de ${res.length} canais com câmera ligada (marcados).`;
+      } else {
+        $("#probe-st", st).textContent = "Não foi possível abrir o vídeo dos canais (confira a porta RTSP). Todos continuam marcados.";
+      }
+      updateCount();
+    }).catch(() => { $("#probe-st", st).textContent = "Não foi possível verificar os canais."; });
+
+    $("#r-save", st).addEventListener("click", async () => {
+      const chosen = rows().filter((r) => $("input[type=checkbox]", r).checked).map((r) => {
+        const c = info.channels[+r.dataset.i];
+        return { ...c, name: $("input[type=text]", r).value.trim() || `Canal ${c.channel}` };
+      });
+      if (!chosen.length) { toast("Marque pelo menos um canal"); return; }
+      const name = $("#r-name", st).value.trim() || defName;
+      try {
+        const r = await api("/api/recorders", { method: "POST", body: {
+          ...conn(), brand: info.brand, name, model: info.model || "", group_name: $("#r-group", st).value.trim() || name,
+          record: $("#r-record", st).checked, channels: chosen } });
+        closeModal();
+        toast(`${r.cameras} câmera(s) adicionada(s) de ${name}`);
+        if (state.active?.name === "cameras") route(); else openModule("cameras", new URLSearchParams(), true);
+      } catch (err) { showError(err); }
+    });
+  }
 }
