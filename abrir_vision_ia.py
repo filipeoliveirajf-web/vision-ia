@@ -85,7 +85,8 @@ def main():
     profile = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "Vision IA" / "janela"
     profile.mkdir(parents=True, exist_ok=True)
     cmd = [browser, f"--app={url}", f"--user-data-dir={profile}", "--no-first-run",
-           "--no-default-browser-check", "--disable-features=Translate", "--window-size=1440,900"]
+           "--no-default-browser-check", "--disable-features=Translate", "--window-size=1440,900",
+           "--autoplay-policy=no-user-gesture-required"]  # alertas sonoros sem precisar clicar na janela
     if args.tela_cheia:
         cmd.append("--start-fullscreen")
     subprocess.Popen(cmd, close_fds=True)

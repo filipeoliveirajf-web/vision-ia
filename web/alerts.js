@@ -11,34 +11,69 @@ const POPUP_GROUPS = [
 const ALERT_DEFAULTS = {
   popup: ["rosto_bloqueado", "rosto_conhecido", "rosto_desconhecido", "intrusao", "permanencia", "linha", "lotacao"],
   notify: true,
-  sound: true,
+  soundMode: "todos", // "todos" (pop-ups e notificações), "popup" ou "nenhum"
+  volume: 0.7,
   desktop: false,
 };
 const alertPrefs = Object.assign({}, ALERT_DEFAULTS, loadLocal("vision.alerts") || {});
+if ("sound" in alertPrefs) { // preferência da versão anterior
+  if (alertPrefs.sound === false) alertPrefs.soundMode = "nenhum";
+  delete alertPrefs.sound;
+}
 const saveAlertPrefs = () => saveLocal("vision.alerts", alertPrefs);
 let alertMutedUntil = 0;
 
-// ------------------------------------------------------------------ som (sem arquivo de áudio)
+// ------------------------------------------------------------------ som de alerta (gerado, sem arquivo de áudio)
 let audioCtx = null;
-function alertSound(sev) {
-  if (!alertPrefs.sound) return;
+let lastSoundAt = 0;
+const SOUND_GAP_MS = 2500; // evita som contínuo quando chegam muitos eventos seguidos
+
+function audio() {
   try {
     audioCtx ||= new (window.AudioContext || window.webkitAudioContext)();
-    const notes = sev === "alta" ? [880, 660, 880] : [740, 988];
-    notes.forEach((f, i) => {
-      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
-      o.frequency.value = f;
-      o.type = "sine";
-      const t = audioCtx.currentTime + i * 0.18;
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(0.25, t + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
-      o.connect(g).connect(audioCtx.destination);
-      o.start(t);
-      o.stop(t + 0.17);
-    });
-  } catch { /* sem áudio */ }
+    if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+  } catch { audioCtx = null; }
+  return audioCtx;
 }
+// O navegador só libera som depois de um clique ou tecla na página: libera no primeiro contato
+["pointerdown", "keydown"].forEach((t) => document.addEventListener(t, () => audio(), { once: true, capture: true }));
+
+function tone(ctx, start, freq, dur, type, vol, freqEnd) {
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(freq, start);
+  if (freqEnd) o.frequency.linearRampToValueAtTime(freqEnd, start + dur);
+  g.gain.setValueAtTime(0.0001, start);
+  g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), start + 0.02);
+  g.gain.setValueAtTime(Math.max(0.0002, vol), start + dur - 0.04);
+  g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+  o.connect(g).connect(ctx.destination);
+  o.start(start);
+  o.stop(start + dur + 0.02);
+}
+
+function alertSound(sev, force = false) {
+  if (!force && Date.now() - lastSoundAt < SOUND_GAP_MS) return false;
+  const ctx = audio();
+  if (!ctx) return false;
+  lastSoundAt = Date.now();
+  alertSound.count = (alertSound.count || 0) + 1;
+  const vol = 0.35 * Math.max(0, Math.min(1, alertPrefs.volume));
+  const t = ctx.currentTime + 0.02;
+  if (sev === "alta") {
+    // sirene: três subidas rápidas
+    for (let i = 0; i < 3; i++) tone(ctx, t + i * 0.32, 650, 0.3, "sawtooth", vol * 0.6, 1250);
+  } else if (sev === "media") {
+    tone(ctx, t, 880, 0.18, "square", vol * 0.45);
+    tone(ctx, t + 0.22, 880, 0.18, "square", vol * 0.45);
+  } else {
+    tone(ctx, t, 784, 0.16, "sine", vol);
+    tone(ctx, t + 0.17, 1047, 0.26, "sine", vol);
+  }
+  return true;
+}
+
+function soundBlocked() { return !audioCtx || audioCtx.state !== "running"; }
 
 // ------------------------------------------------------------------ notificações no canto direito
 function notifyCorner(ev) {
@@ -153,9 +188,14 @@ document.addEventListener("vms-event", (e) => {
   if (ev.type === "camera_online") return;
   const sev = SEVERITY[ev.type] || "baixa";
   const wantsPopup = alertPrefs.popup.includes(ev.type);
+  const muted = Date.now() < alertMutedUntil;
   if (alertPrefs.notify) notifyCorner(ev);
   notifyDesktop(ev);
-  if (wantsPopup && Date.now() >= alertMutedUntil) { showAlertPopup(ev); alertSound(sev); }
+  if (wantsPopup && !muted) showAlertPopup(ev);
+  // Som: em todos os alertas/notificações ou só nos pop-ups (o "Silenciar 5 min" também cala o som)
+  const soundOn = alertPrefs.soundMode === "todos" ? (alertPrefs.notify || wantsPopup || alertPrefs.desktop)
+    : alertPrefs.soundMode === "popup" ? wantsPopup : false;
+  if (soundOn && !muted) alertSound(sev);
 });
 
 // ------------------------------------------------------------------ preferências (tela Sistema)
@@ -164,7 +204,15 @@ function alertSettingsCard() {
     <p class="muted" style="margin:0">Vale para este computador. Escolha quais eventos abrem um pop-up com a foto:</p>
     <div class="stack" id="as-types" style="gap:6px"></div>
     <label class="inline"><input type="checkbox" id="as-notify"> Mostrar notificações no canto direito (todos os eventos)</label>
-    <label class="inline"><input type="checkbox" id="as-sound"> Tocar som ao abrir um pop-up</label>
+    <div class="row" style="align-items:center">
+      <label>Som de alerta<select id="as-sound">
+        <option value="todos">Em todos os alertas e notificações</option>
+        <option value="popup">Só quando abrir um pop-up</option>
+        <option value="nenhum">Desligado</option></select></label>
+      <label>Volume<input type="range" id="as-volume" min="0" max="1" step="0.05"></label>
+      <button class="auto" id="as-test-sound" type="button" style="align-self:end">Ouvir sons</button>
+    </div>
+    <p class="muted" id="as-sound-msg" style="margin:0;font-size:12px"></p>
     <label class="inline"><input type="checkbox" id="as-desktop"> Notificação do Windows quando o Vision IA estiver minimizado</label>
     <div class="toolbar" style="margin:0"><button id="as-test">Testar alerta</button><span class="muted" id="as-msg" style="font-size:12px"></span></div></div>`);
   const types = $("#as-types", card);
@@ -180,10 +228,19 @@ function alertSettingsCard() {
     }
     types.append(row);
   }
-  for (const [id, key] of [["#as-notify", "notify"], ["#as-sound", "sound"]]) {
-    $(id, card).checked = alertPrefs[key];
-    $(id, card).addEventListener("change", (e) => { alertPrefs[key] = e.target.checked; saveAlertPrefs(); });
-  }
+  $("#as-notify", card).checked = alertPrefs.notify;
+  $("#as-notify", card).addEventListener("change", (e) => { alertPrefs.notify = e.target.checked; saveAlertPrefs(); });
+  $("#as-sound", card).value = alertPrefs.soundMode;
+  $("#as-sound", card).addEventListener("change", (e) => { alertPrefs.soundMode = e.target.value; saveAlertPrefs(); });
+  $("#as-volume", card).value = alertPrefs.volume;
+  $("#as-volume", card).addEventListener("change", (e) => { alertPrefs.volume = +e.target.value; saveAlertPrefs(); alertSound("baixa", true); });
+  $("#as-test-sound", card).addEventListener("click", () => {
+    // os três toques: grave (sirene), atenção e informativo
+    alertSound("alta", true);
+    setTimeout(() => alertSound("media", true), 1300);
+    setTimeout(() => alertSound("baixa", true), 2000);
+    setTimeout(() => { $("#as-sound-msg", card).textContent = soundBlocked() ? "O navegador bloqueou o som. Clique em qualquer lugar da página e tente de novo." : "Sirene: alertas graves · bipe duplo: atenção · aviso: informativo."; }, 300);
+  });
   const desk = $("#as-desktop", card);
   desk.checked = alertPrefs.desktop && "Notification" in window && Notification.permission === "granted";
   if (!("Notification" in window)) {
@@ -203,7 +260,7 @@ function alertSettingsCard() {
     const ev = { id: 0, ts: Date.now() / 1000, camera_id: cam?.id ?? null, type: "intrusao", title: "Teste: pessoa entrou em Área de teste", data: { zone_name: "Área de teste" }, snapshot: null };
     if (alertPrefs.notify) notifyCorner(ev);
     showAlertPopup(ev, true);
-    alertSound("alta");
+    if (alertPrefs.soundMode !== "nenhum") alertSound("alta", true);
   });
   return card;
 }
