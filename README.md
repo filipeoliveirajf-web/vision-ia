@@ -16,7 +16,9 @@ genéricas ONVIF…), mesmo câmeras simples sem inteligência embarcada.
 | Linha virtual | Alerta de cruzamento e **contagem de fluxo** (entradas/saídas) por pessoa e tipo de veículo |
 | Leitura de placas | Detector de placas + OCR, com correção para placas brasileiras (antiga e Mercosul); listas permitida/monitorada/bloqueada |
 | Reconhecimento facial | Detecção, alinhamento e comparação com pessoas cadastradas; listas conhecido/VIP/bloqueado; alerta de desconhecido; cadastro a partir de um evento |
-| Eventos | Tudo com foto, em tempo real na tela, com filtros e busca (placa, nome…) |
+| Eventos | Tudo com foto, com filtros e busca (placa, nome…) |
+| Alertas | Pop-up com foto (e botão "Ver ao vivo") para rostos e cercas virtuais, notificações no canto inferior direito, som e notificação do Windows; configurável em Sistema |
+| Câmeras | Busca automática na rede (ONVIF e portas típicas), cadastro por IP, usuário e senha com o endereço RTSP montado sozinho (Intelbras/Dahua, Hikvision, Uniview, Axis) ou detectado pelo ONVIF |
 | Usuários | Login, perfis administrador e operador |
 
 ## Instalação no Windows

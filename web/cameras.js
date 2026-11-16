@@ -1,0 +1,254 @@
+"use strict";
+// Dispositivos: lista de câmeras, busca na rede e cadastro com IP, usuário e senha separados.
+
+const BRANDS = {
+  intelbras: { name: "Intelbras / Dahua", main: (ch) => `/cam/realmonitor?channel=${ch}&subtype=0`, sub: (ch) => `/cam/realmonitor?channel=${ch}&subtype=1`, channel: true },
+  hikvision: { name: "Hikvision", main: (ch) => `/Streaming/Channels/${ch}01`, sub: (ch) => `/Streaming/Channels/${ch}02`, channel: true },
+  uniview: { name: "Uniview", main: (ch) => `/unicast/c${ch}/s0/live`, sub: (ch) => `/unicast/c${ch}/s1/live`, channel: true },
+  axis: { name: "Axis", main: () => "/axis-media/media.amp", sub: null },
+  onvif: { name: "Outra marca (detectar pelo ONVIF)", onvif: true },
+  manual: { name: "Endereço completo (avançado)", manual: true },
+};
+
+function parseRtsp(url) {
+  const m = /^rtsp:\/\/(?:([^:@/]*)(?::([^@/]*))?@)?([^:/?#]+)(?::(\d+))?(\/.*)?$/i.exec(url || "");
+  if (!m) return null;
+  const dec = (s) => { try { return decodeURIComponent(s || ""); } catch { return s || ""; } };
+  return { user: dec(m[1]), pass: dec(m[2]), ip: m[3], port: +(m[4] || 554), path: m[5] || "/" };
+}
+
+function buildRtsp(user, pass, ip, port, path) {
+  const auth = user ? `${encodeURIComponent(user)}${pass ? ":" + encodeURIComponent(pass) : ""}@` : "";
+  return `rtsp://${auth}${ip.trim()}:${port || 554}${path}`;
+}
+
+function detectBrand(url) {
+  const p = parseRtsp(url);
+  if (!p) return { brand: "manual" };
+  let m;
+  if ((m = /^\/cam\/realmonitor\?channel=(\d+)&subtype=0$/i.exec(p.path))) return { brand: "intelbras", channel: +m[1], ...p };
+  if ((m = /^\/Streaming\/Channels\/(\d+)01$/i.exec(p.path))) return { brand: "hikvision", channel: +m[1], ...p };
+  if ((m = /^\/unicast\/c(\d+)\/s0\/live$/i.exec(p.path))) return { brand: "uniview", channel: +m[1], ...p };
+  if (/^\/axis-media\/media\.amp$/i.test(p.path)) return { brand: "axis", channel: 1, ...p };
+  return { brand: "manual", ...p };
+}
+
+function maskUrl(url) {
+  return (url || "").replace(/(rtsp:\/\/[^:@/]*:)([^@/]*)@/i, (_, a, b) => `${a}${"•".repeat(Math.min(8, b.length || 1))}@`);
+}
+
+routes["cameras"] = async () => {
+  await loadCameras();
+  const isAdmin = state.user.role === "admin";
+  const el = h(`<div>
+    <div class="toolbar"><h2>Dispositivos</h2>${isAdmin ? `<button id="find">Procurar câmeras na rede</button><button class="primary" id="add">Adicionar câmera</button>` : ""}</div>
+    <div class="card table-wrap"><table><thead><tr><th>Nome</th><th>Grupo</th><th>IP</th><th>Situação</th><th>Resolução</th><th>Gravação</th><th>Analíticos</th><th></th></tr></thead><tbody id="tb"></tbody></table></div></div>`);
+  page().append(el);
+  if (!state.cameras.length) $("#tb", el).append(h(`<tr><td colspan="8" class="muted">Nenhuma câmera cadastrada. Use <strong>Procurar câmeras na rede</strong> ou <strong>Adicionar câmera</strong>.</td></tr>`));
+  for (const c of state.cameras) {
+    const s = c.status || {};
+    const a = c.analytics;
+    const feats = [a.zones?.length && "cerca", a.lines?.length && "linha", a.lpr?.enabled && "placas", a.face?.enabled && "rostos"].filter(Boolean);
+    const tr = h(`<tr>
+      <td>${esc(c.name)}</td>
+      <td>${esc(c.group_name || "Grupo Padrão")}</td>
+      <td>${esc(parseRtsp(c.main_url)?.ip || "—")}</td>
+      <td>${!c.enabled ? `<span class="badge">desativada</span>` : s.online ? `<span class="badge ok">online · ${s.fps} fps</span>` : `<span class="badge danger">sem sinal</span>`}
+        ${s.live_error && !s.online ? `<div class="muted" style="font-size:12px">${esc(s.live_error)}</div>` : ""}
+        ${s.live_note ? `<div class="muted" style="font-size:12px">${esc(s.live_note)}</div>` : ""}</td>
+      <td>${s.resolution?.[0] ? s.resolution.join("×") : "—"}</td>
+      <td>${c.record ? (s.recording ? `<span class="badge ok">gravando</span>` : `<span class="badge warn" title="${esc(s.record_error || "")}">parada</span>`) : "desligada"}</td>
+      <td>${a.enabled ? esc(feats.join(", ") || "detecção") : "desligados"}</td>
+      <td style="white-space:nowrap">${isAdmin ? `<button class="edit">Editar</button> <button class="danger del">Excluir</button>` : ""}</td></tr>`);
+    $(".edit", tr)?.addEventListener("click", () => cameraForm(c));
+    $(".del", tr)?.addEventListener("click", async () => {
+      if (!confirm(`Excluir a câmera "${c.name}"? As gravações já feitas continuam no disco até a retenção apagá-las.`)) return;
+      await api(`/api/cameras/${c.id}`, { method: "DELETE" }).catch(showError);
+      route();
+    });
+    $("#tb", el).append(tr);
+  }
+  $("#add", el)?.addEventListener("click", () => cameraForm(null));
+  $("#find", el)?.addEventListener("click", openDiscovery);
+};
+
+// ------------------------------------------------------------------ busca na rede
+async function openDiscovery() {
+  const body = openModal(`<h3>Procurar câmeras na rede</h3>
+    <p class="muted" id="disc-status">Procurando câmeras na rede local… (pode levar até 20 segundos)</p>
+    <div class="table-wrap"><table><thead><tr><th>IP</th><th>Fabricante / modelo</th><th>Encontrada por</th><th></th></tr></thead><tbody id="disc-tb"></tbody></table></div>
+    <div class="toolbar" style="margin-top:12px"><button id="disc-again" disabled>Procurar de novo</button></div>
+    <p class="muted" style="font-size:12px">Não encontrou a câmera? Confira se ela está ligada na mesma rede deste computador e, para identificá-la pelo nome, ative o ONVIF na câmera. Também dá para cadastrar pelo IP em <strong>Adicionar câmera</strong>.</p>`);
+  const tb = $("#disc-tb", body), status = $("#disc-status", body), again = $("#disc-again", body);
+  async function run() {
+    again.disabled = true;
+    tb.innerHTML = "";
+    status.textContent = "Procurando câmeras na rede local… (pode levar até 20 segundos)";
+    try {
+      const r = await api("/api/discovery");
+      status.textContent = `${r.devices.length} dispositivo(s) encontrado(s) em ${r.seconds} s. Redes verificadas: ${r.networks.join(", ") || "nenhuma"}.`;
+      if (!r.devices.length) tb.append(h(`<tr><td colspan="4" class="muted">Nenhuma câmera encontrada.</td></tr>`));
+      for (const d of r.devices) {
+        const how = [d.onvif ? `ONVIF (porta ${d.onvif_port})` : "", ...(d.ports || []).map((p) => ({ 554: "RTSP 554", 80: "web 80", 37777: "porta 37777", 8000: "porta 8000" }[p] || p))].filter(Boolean).join(", ");
+        const desc = [d.vendor, d.model, d.name && d.name !== d.model ? `“${d.name}”` : ""].filter(Boolean).join(" · ") || "Desconhecido";
+        const tr = h(`<tr><td><strong>${esc(d.ip)}</strong></td><td>${esc(desc)}</td><td class="muted" style="font-size:12px">${esc(how)}</td>
+          <td style="white-space:nowrap">${d.added ? `<span class="badge ok">já cadastrada</span> ` : ""}<button class="primary">Adicionar</button></td></tr>`);
+        $("button", tr).addEventListener("click", () => cameraForm(null, {
+          ip: d.ip, brand: BRANDS[d.brand] ? d.brand : "onvif", onvif_port: d.onvif_port || 80,
+          name: d.name || d.model || `Câmera ${d.ip}`,
+        }));
+        tb.append(tr);
+      }
+    } catch (e) {
+      status.textContent = `Falha na busca: ${e.message}`;
+    }
+    again.disabled = false;
+  }
+  again.addEventListener("click", run);
+  run();
+}
+
+// ------------------------------------------------------------------ cadastro
+function cameraForm(c, prefill = {}) {
+  const det = c ? detectBrand(c.main_url) : { brand: prefill.brand || "intelbras", ip: prefill.ip || "", user: "admin", pass: "", port: 554, channel: 1 };
+  const onvifPort = c?.onvif_port || prefill.onvif_port || 80;
+  const brandOpts = Object.entries(BRANDS).map(([k, b]) => `<option value="${k}" ${k === det.brand ? "selected" : ""}>${esc(b.name)}</option>`).join("");
+  const groups = [...new Set(state.cameras.map((x) => x.group_name || "Grupo Padrão"))];
+  const body = openModal(`<h3>${c ? "Editar câmera" : "Nova câmera"}</h3>
+    <form id="cf" class="stack" autocomplete="off">
+      <label>Nome da câmera<input name="name" required value="${esc(c?.name || prefill.name || "")}" placeholder="Ex.: Portão de entrada"></label>
+      <label>Fabricante<select name="brand">${brandOpts}</select></label>
+      <div id="f-auto" class="stack">
+        <div class="row">
+          <label>IP da câmera (ou do DVR/NVR)<input name="ip" value="${esc(det.ip || "")}" placeholder="192.168.1.108" inputmode="decimal"></label>
+          <label style="flex:0 0 120px">Porta RTSP<input name="port" type="number" min="1" max="65535" value="${det.port || 554}"></label>
+        </div>
+        <div class="row">
+          <label>Usuário<input name="user" value="${esc(det.user ?? "admin")}" autocomplete="off"></label>
+          <label>Senha<input name="pass" type="password" value="${esc(det.pass || "")}" autocomplete="new-password"></label>
+          <label class="inline auto" style="align-self:end;padding-bottom:8px"><input type="checkbox" id="show-pass"> Mostrar</label>
+        </div>
+        <div class="row">
+          <label id="f-channel">Canal (câmeras em DVR/NVR: 1, 2, 3…)<input name="channel" type="number" min="1" max="256" value="${det.channel || 1}"></label>
+          <label>Porta ONVIF (PTZ e detecção)<input name="onvif_port" type="number" min="1" max="65535" value="${onvifPort}"></label>
+        </div>
+        <label class="inline" id="f-usesub"><input type="checkbox" name="use_sub" ${!c || c.sub_url ? "checked" : ""}> Usar o fluxo secundário no ao vivo e na IA (economiza processamento)</label>
+        <div id="f-onvif" class="toolbar" style="margin:0"><button type="button" id="detect">Detectar endereço pela câmera (ONVIF)</button><span class="muted" id="detect-out" style="font-size:12px"></span></div>
+        <div class="muted" style="font-size:12px">Endereço gerado: <code id="preview"></code></div>
+      </div>
+      <div id="f-manual" class="stack">
+        <label>Endereço do fluxo principal (gravação): RTSP, HTTP ou arquivo<input name="main_url" value="${esc(c?.main_url || "")}" placeholder="rtsp://usuario:senha@192.168.1.10:554/..."></label>
+        <label>Endereço do fluxo secundário (opcional)<input name="sub_url" value="${esc(c?.sub_url || "")}"></label>
+      </div>
+      <div class="row">
+        <label>Grupo (organiza a lista de câmeras)<input name="group_name" list="cam-groups" value="${esc(c?.group_name || "Grupo Padrão")}"></label>
+      </div>
+      <datalist id="cam-groups">${groups.map((g) => `<option value="${esc(g)}">`).join("")}</datalist>
+      <div class="row">
+        <label class="inline"><input type="checkbox" name="enabled" ${c?.enabled === 0 ? "" : "checked"}> Ativa</label>
+        <label class="inline"><input type="checkbox" name="record" ${c?.record === 0 ? "" : "checked"}> Gravar continuamente</label>
+      </div>
+      <div class="toolbar" style="margin:0"><button type="button" id="probe">Testar conexão</button><span id="probe-out" class="muted" style="font-size:13px"></span></div>
+      <div class="toolbar" style="margin:0"><button class="primary">Salvar</button></div>
+    </form>`);
+  const form = $("#cf", body);
+  const f = (n) => form.elements[n];
+  let detected = null; // endereços obtidos por ONVIF
+  let lastAuto = { main: "", sub: "" }; // último endereço montado (levado ao modo avançado)
+
+  function urls() {
+    const brand = f("brand").value;
+    const b = BRANDS[brand];
+    if (b.manual) return { main: f("main_url").value.trim(), sub: f("sub_url").value.trim() };
+    if (b.onvif) return detected ? { main: detected.main, sub: f("use_sub").checked ? detected.sub : "" } : { main: "", sub: "" };
+    const ip = f("ip").value.trim();
+    if (!ip) return { main: "", sub: "" };
+    const ch = Math.max(1, +f("channel").value || 1);
+    const main = buildRtsp(f("user").value.trim(), f("pass").value, ip, +f("port").value || 554, b.main(ch));
+    const sub = b.sub && f("use_sub").checked ? buildRtsp(f("user").value.trim(), f("pass").value, ip, +f("port").value || 554, b.sub(ch)) : "";
+    return { main, sub };
+  }
+  function refresh() {
+    const b = BRANDS[f("brand").value];
+    $("#f-auto", body).classList.toggle("hidden", !!b.manual);
+    $("#f-manual", body).classList.toggle("hidden", !b.manual);
+    $("#f-channel", body).classList.toggle("hidden", !b.channel);
+    $("#f-onvif", body).classList.toggle("hidden", !b.onvif);
+    $("#f-usesub", body).classList.toggle("hidden", !b.onvif && !b.sub);
+    const u = urls();
+    if (!b.manual && u.main) lastAuto = u;
+    $("#preview", body).textContent = b.onvif && !detected ? "clique em Detectar endereço pela câmera" : maskUrl(u.main) || "preencha o IP";
+  }
+  form.addEventListener("input", refresh);
+  form.addEventListener("change", (e) => {
+    if (e.target.name === "brand") {
+      // ao passar para o modo avançado, leva o endereço montado até agora
+      if (BRANDS[e.target.value].manual && !f("main_url").value && lastAuto.main) {
+        f("main_url").value = lastAuto.main;
+        f("sub_url").value = lastAuto.sub || "";
+      }
+      detected = null;
+      $("#detect-out", body).textContent = "";
+    }
+    refresh();
+  });
+  $("#show-pass", body).addEventListener("change", (e) => (f("pass").type = e.target.checked ? "text" : "password"));
+
+  async function detect() {
+    const out = $("#detect-out", body);
+    if (!f("ip").value.trim()) { out.textContent = "Informe o IP primeiro."; return false; }
+    out.textContent = "Consultando a câmera…";
+    try {
+      const list = await api("/api/discovery/streams", { method: "POST", body: { ip: f("ip").value.trim(), onvif_port: +f("onvif_port").value || 80, username: f("user").value.trim(), password: f("pass").value } });
+      detected = { main: list[0].url, sub: list[1]?.url || "" };
+      out.textContent = `Encontrado: principal ${list[0].width}×${list[0].height}${list[1] ? `, secundário ${list[1].width}×${list[1].height}` : ""}.`;
+      refresh();
+      return true;
+    } catch (e) {
+      out.textContent = `Falhou: ${e.message}`;
+      return false;
+    }
+  }
+  $("#detect", body).addEventListener("click", detect);
+
+  $("#probe", body).addEventListener("click", async () => {
+    const out = $("#probe-out", body);
+    if (BRANDS[f("brand").value].onvif && !detected && !(await detect())) { out.textContent = "Detecte o endereço primeiro."; return; }
+    const u = urls();
+    if (!u.main) { out.textContent = "Preencha o IP (ou o endereço)."; return; }
+    out.textContent = "Testando…";
+    const test = async (label, url) => {
+      if (!url) return "";
+      try {
+        const r = await api("/api/cameras/probe", { method: "POST", body: { url } });
+        if (!r.ok) return `${label}: falhou (${r.error})`;
+        const v = r.streams.find((s) => s.codec_type === "video");
+        const warn = v && /hevc|h265/i.test(v.codec_name) ? " (H.265: a reprodução de gravações no navegador pode falhar; prefira H.264)" : "";
+        return `${label}: OK, ${v ? `${v.codec_name} ${v.width}×${v.height}` : "sem vídeo"}${warn}`;
+      } catch (e) { return `${label}: ${e.message}`; }
+    };
+    const res = [await test("Principal", u.main), await test("Secundário", u.sub)];
+    out.innerHTML = res.filter(Boolean).map(esc).join("<br>");
+  });
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const b = BRANDS[f("brand").value];
+    if (b.onvif && !detected && !(await detect())) { showError(new Error("Não foi possível obter o endereço pela câmera (ONVIF). Confira IP, usuário, senha e porta ONVIF, ou use o modo avançado.")); return; }
+    const u = urls();
+    if (!u.main) { showError(new Error(b.manual ? "Informe o endereço do fluxo principal." : "Informe o IP da câmera.")); return; }
+    const payload = {
+      name: f("name").value.trim(), main_url: u.main, sub_url: u.sub || null,
+      enabled: f("enabled").checked, record: f("record").checked,
+      group_name: f("group_name").value.trim() || "Grupo Padrão", onvif_port: +f("onvif_port").value || 80,
+    };
+    try {
+      await api(c ? `/api/cameras/${c.id}` : "/api/cameras", { method: c ? "PUT" : "POST", body: payload });
+      closeModal();
+      toast("Câmera salva");
+      if (state.active?.name === "cameras") route(); else openModule("cameras", new URLSearchParams(), true);
+    } catch (err) { showError(err); }
+  });
+  refresh();
+  f("name").focus();
+}

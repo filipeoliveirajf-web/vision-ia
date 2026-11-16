@@ -106,8 +106,6 @@ function connectEvents() {
 function onEvent(ev) {
   state.feed.unshift(ev);
   state.feed.length = Math.min(state.feed.length, 100);
-  const sev = SEVERITY[ev.type] || "baixa";
-  if (sev === "alta") toast(`${camName(ev.camera_id)}: ${ev.title}`, "alta");
   document.dispatchEvent(new CustomEvent("vms-event", { detail: ev }));
 }
 
@@ -362,104 +360,6 @@ routes["contagem"] = async () => {
   await load();
   return () => document.removeEventListener("vms-count", onCount);
 };
-
-// ------------------------------------------------------------------ Câmeras
-const URL_TEMPLATES = [
-  ["Intelbras / Dahua", "rtsp://usuario:senha@IP:554/cam/realmonitor?channel=1&subtype=0", "rtsp://usuario:senha@IP:554/cam/realmonitor?channel=1&subtype=1"],
-  ["Hikvision", "rtsp://usuario:senha@IP:554/Streaming/Channels/101", "rtsp://usuario:senha@IP:554/Streaming/Channels/102"],
-  ["Axis", "rtsp://usuario:senha@IP/axis-media/media.amp", ""],
-  ["Uniview", "rtsp://usuario:senha@IP:554/unicast/c1/s0/live", "rtsp://usuario:senha@IP:554/unicast/c1/s1/live"],
-  ["Genérica ONVIF", "rtsp://usuario:senha@IP:554/", ""],
-];
-
-routes["cameras"] = async () => {
-  await loadCameras();
-  const isAdmin = state.user.role === "admin";
-  const el = h(`<div>
-    <div class="toolbar"><h2>Câmeras</h2>${isAdmin ? `<button class="primary" id="add">Adicionar câmera</button>` : ""}</div>
-    <div class="card table-wrap"><table><thead><tr><th>Nome</th><th>Grupo</th><th>Situação</th><th>Resolução</th><th>Gravação</th><th>Analíticos</th><th></th></tr></thead><tbody id="tb"></tbody></table></div></div>`);
-  page().append(el);
-  for (const c of state.cameras) {
-    const s = c.status || {};
-    const a = c.analytics;
-    const feats = [a.zones?.length && "cerca", a.lines?.length && "linha", a.lpr?.enabled && "placas", a.face?.enabled && "rostos"].filter(Boolean);
-    const tr = h(`<tr>
-      <td>${esc(c.name)}</td>
-      <td>${esc(c.group_name || "Grupo Padrão")}</td>
-      <td>${!c.enabled ? `<span class="badge">desativada</span>` : s.online ? `<span class="badge ok">online · ${s.fps} fps</span>` : `<span class="badge danger">sem sinal</span>`}
-        ${s.live_error && !s.online ? `<div class="muted" style="font-size:12px">${esc(s.live_error)}</div>` : ""}
-        ${s.live_note ? `<div class="muted" style="font-size:12px">${esc(s.live_note)}</div>` : ""}</td>
-      <td>${s.resolution?.[0] ? s.resolution.join("×") : "—"}</td>
-      <td>${c.record ? (s.recording ? `<span class="badge ok">gravando</span>` : `<span class="badge warn" title="${esc(s.record_error || "")}">parada</span>`) : "desligada"}</td>
-      <td>${a.enabled ? esc(feats.join(", ") || "detecção") : "desligados"}</td>
-      <td>${isAdmin ? `<button class="edit">Editar</button> <button class="danger del">Excluir</button>` : ""}</td></tr>`);
-    $(".edit", tr)?.addEventListener("click", () => cameraForm(c));
-    $(".del", tr)?.addEventListener("click", async () => {
-      if (!confirm(`Excluir a câmera "${c.name}"? As gravações já feitas continuam no disco até a retenção apagá-las.`)) return;
-      await api(`/api/cameras/${c.id}`, { method: "DELETE" }).catch(showError);
-      route();
-    });
-    $("#tb", el).append(tr);
-  }
-  $("#add", el)?.addEventListener("click", () => cameraForm(null));
-};
-
-function cameraForm(c) {
-  const tpl = URL_TEMPLATES.map((t, i) => `<option value="${i}">${esc(t[0])}</option>`).join("");
-  const body = openModal(`<h3>${c ? "Editar câmera" : "Nova câmera"}</h3>
-    <form id="cf" class="stack">
-      <label>Nome<input name="name" required value="${esc(c?.name || "")}"></label>
-      <label>Modelo de endereço (preenche o formato da marca)<select id="tpl"><option value="">—</option>${tpl}</select></label>
-      <label>Endereço do fluxo principal (gravação) — RTSP, HTTP ou arquivo<input name="main_url" required value="${esc(c?.main_url || "")}" placeholder="rtsp://usuario:senha@192.168.1.10:554/..."></label>
-      <label>Endereço do fluxo secundário (opcional: usado no ao vivo e nos analíticos, economiza CPU)<input name="sub_url" value="${esc(c?.sub_url || "")}"></label>
-      <div class="row">
-        <label>Grupo (organiza a lista de câmeras)<input name="group_name" list="cam-groups" value="${esc(c?.group_name || "Grupo Padrão")}"></label>
-        <label>Porta ONVIF (PTZ)<input name="onvif_port" type="number" min="1" max="65535" value="${c?.onvif_port || 80}"></label>
-      </div>
-      <datalist id="cam-groups">${[...new Set(state.cameras.map((x) => x.group_name || "Grupo Padrão"))].map((g) => `<option value="${esc(g)}">`).join("")}</datalist>
-      <div class="row">
-        <label class="inline"><input type="checkbox" name="enabled" ${c?.enabled === 0 ? "" : "checked"}> Ativa</label>
-        <label class="inline"><input type="checkbox" name="record" ${c?.record === 0 ? "" : "checked"}> Gravar continuamente</label>
-      </div>
-      <div class="toolbar"><button type="button" id="probe">Testar conexão</button><span id="probe-out" class="muted"></span></div>
-      <div class="toolbar"><button class="primary">Salvar</button></div>
-    </form>`);
-  $("#tpl", body).addEventListener("change", (e) => {
-    const t = URL_TEMPLATES[e.target.value];
-    if (!t) return;
-    body.querySelector("[name=main_url]").value = t[1];
-    body.querySelector("[name=sub_url]").value = t[2];
-  });
-  $("#probe", body).addEventListener("click", async () => {
-    const out = $("#probe-out", body);
-    out.textContent = "Testando…";
-    const test = async (label, url) => {
-      if (!url) return "";
-      try {
-        const r = await api("/api/cameras/probe", { method: "POST", body: { url } });
-        if (!r.ok) return `${label}: falhou (${r.error})`;
-        const v = r.streams.find((s) => s.codec_type === "video");
-        const warn = v && /hevc|h265/i.test(v.codec_name) ? " (H.265: a reprodução de gravações no navegador pode falhar; prefira H.264)" : "";
-        return `${label}: OK, ${v ? `${v.codec_name} ${v.width}×${v.height}` : "sem vídeo"}${warn}`;
-      } catch (e) { return `${label}: ${e.message}`; }
-    };
-    const main = await test("Principal", body.querySelector("[name=main_url]").value);
-    const sub = await test("Secundário", body.querySelector("[name=sub_url]").value);
-    out.innerHTML = [main, sub].filter(Boolean).map(esc).join("<br>");
-  });
-  $("#cf", body).addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const f = new FormData(e.target);
-    const payload = { name: f.get("name"), main_url: f.get("main_url"), sub_url: f.get("sub_url") || null, enabled: !!f.get("enabled"), record: !!f.get("record"),
-      group_name: f.get("group_name") || "Grupo Padrão", onvif_port: +f.get("onvif_port") || 80 };
-    try {
-      await api(c ? `/api/cameras/${c.id}` : "/api/cameras", { method: c ? "PUT" : "POST", body: payload });
-      closeModal();
-      toast("Câmera salva");
-      route();
-    } catch (err) { showError(err); }
-  });
-}
 
 // ------------------------------------------------------------------ Analíticos (editor)
 routes["analiticos"] = async (params) => {

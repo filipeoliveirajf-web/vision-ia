@@ -611,6 +611,34 @@ def system(_=User):
     }
 
 
+# ====================================================================== busca de câmeras na rede
+@app.get("/api/discovery")
+def discover_cameras(_=Admin):
+    from urllib.parse import urlparse
+
+    from . import discovery
+
+    hosts = {urlparse(c["main_url"]).hostname for c in db.query("SELECT main_url FROM cameras")}
+    return discovery.discover({h for h in hosts if h})
+
+
+class OnvifStreamsIn(BaseModel):
+    ip: str
+    onvif_port: int = 80
+    username: str = ""
+    password: str = ""
+
+
+@app.post("/api/discovery/streams")
+def discover_streams(body: OnvifStreamsIn, _=Admin):
+    """Pergunta à câmera (ONVIF) os endereços RTSP exatos."""
+    cam = onvif.OnvifCamera(body.ip.strip(), body.onvif_port, body.username, body.password)
+    try:
+        return cam.stream_uris()
+    except onvif.OnvifError as e:
+        raise HTTPException(400, str(e))
+
+
 # ====================================================================== PTZ (ONVIF)
 def _ptz(cid: int):
     cam = db.one("SELECT * FROM cameras WHERE id = ?", (cid,))

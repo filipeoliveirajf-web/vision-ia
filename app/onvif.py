@@ -63,8 +63,9 @@ class OnvifCamera:
         self.media_url = ""
         self.ptz_url = ""
         self.profile = ""
+        self.profiles: list[ET.Element] = []
         self.lock = threading.Lock()
-        self._ready = False
+        self._media_ready = False
 
     # ------------------------------------------------------------------ SOAP
     def _call(self, url: str, body: str) -> ET.Element:
@@ -102,24 +103,61 @@ class OnvifCamera:
         return root
 
     # ------------------------------------------------------------------ descoberta dos serviços
-    def connect(self):
+    def connect_media(self):
+        """Descobre os serviços da câmera e os perfis de vídeo."""
         with self.lock:
-            if self._ready:
+            if self._media_ready:
                 return
             caps = self._call(self.device_url, f'<GetCapabilities xmlns="{NS_DEVICE}"><Category>All</Category>'
                                                "</GetCapabilities>")
             media = caps.find(".//{*}Media/{*}XAddr")
             ptz = caps.find(".//{*}PTZ/{*}XAddr")
             self.media_url = _fix_host(media.text if media is not None else self.device_url, self.host, self.port)
-            if ptz is None or not (ptz.text or "").strip():
-                raise OnvifError("esta câmera não tem PTZ (ONVIF)")
-            self.ptz_url = _fix_host(ptz.text, self.host, self.port)
+            self.ptz_url = _fix_host(ptz.text, self.host, self.port) if ptz is not None and (ptz.text or "").strip() else ""
             profiles = self._call(self.media_url, f'<GetProfiles xmlns="{NS_MEDIA}"/>').findall(".//{*}Profiles")
             if not profiles:
                 raise OnvifError("a câmera não informou perfis de mídia")
+            self.profiles = profiles
             with_ptz = [p for p in profiles if p.find("{*}PTZConfiguration") is not None]
             self.profile = (with_ptz or profiles)[0].get("token", "")
-            self._ready = True
+            self._media_ready = True
+
+    def connect(self):
+        """Prepara o controle PTZ (exige que a câmera tenha PTZ)."""
+        self.connect_media()
+        if not self.ptz_url:
+            raise OnvifError("esta câmera não tem PTZ (ONVIF)")
+
+    def stream_uris(self) -> list[dict]:
+        """Endereços RTSP de cada perfil de vídeo (normalmente o 1º é o principal e o 2º o secundário)."""
+        self.connect_media()
+        out = []
+        for p in self.profiles[:4]:
+            token = p.get("token", "")
+            body = (f'<GetStreamUri xmlns="{NS_MEDIA}"><StreamSetup><Stream xmlns="{NS_SCHEMA}">RTP-Unicast</Stream>'
+                    f'<Transport xmlns="{NS_SCHEMA}"><Protocol>RTSP</Protocol></Transport></StreamSetup>'
+                    f"<ProfileToken>{_xml(token)}</ProfileToken></GetStreamUri>")
+            try:
+                uri = self._call(self.media_url, body).find(".//{*}Uri")
+            except OnvifError:
+                continue
+            if uri is None or not (uri.text or "").strip():
+                continue
+            w = p.find(".//{*}VideoEncoderConfiguration/{*}Resolution/{*}Width")
+            h = p.find(".//{*}VideoEncoderConfiguration/{*}Resolution/{*}Height")
+            enc = p.find(".//{*}VideoEncoderConfiguration/{*}Encoding")
+            name = p.find("{*}Name")
+            out.append({
+                "token": token,
+                "name": name.text if name is not None else token,
+                "width": int(w.text) if w is not None and (w.text or "").isdigit() else 0,
+                "height": int(h.text) if h is not None and (h.text or "").isdigit() else 0,
+                "encoding": enc.text if enc is not None else "",
+                "url": _with_credentials(uri.text.strip(), self.host, self.user, self.password),
+            })
+        if not out:
+            raise OnvifError("a câmera não informou endereços de vídeo (RTSP)")
+        return out
 
     # ------------------------------------------------------------------ comandos
     def move(self, pan: float, tilt: float, zoom: float):
@@ -158,6 +196,20 @@ class OnvifCamera:
                                         f"</ProfileToken><PresetName>{_xml(name)}</PresetName></SetPreset>")
         tok = root.find(".//{*}PresetToken")
         return tok.text if tok is not None else ""
+
+
+def _with_credentials(uri: str, host: str, user: str, password: str) -> str:
+    """Inclui usuário e senha (codificados) no endereço RTSP informado pela câmera."""
+    from urllib.parse import quote
+
+    u = urlparse(uri)
+    hostname = u.hostname or host
+    if hostname in ("0.0.0.0", "127.0.0.1", "localhost"):
+        hostname = host
+    netloc = hostname + (f":{u.port}" if u.port else "")
+    if user:
+        netloc = f"{quote(user, safe='')}:{quote(password, safe='')}@{netloc}"
+    return u._replace(netloc=netloc).geturl()
 
 
 def _clip(v: float) -> str:
