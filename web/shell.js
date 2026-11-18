@@ -37,9 +37,10 @@ const liveHub = {
   ws: null,
   targets: new Map(), // "cam:overlay" -> Set de {img, fps, onFrame}
   pending: false,
-  key: (cam, ov) => `${cam}:${ov ? 1 : 0}`,
-  subscribe(img, cam, overlay, fps, onFrame) {
-    const k = this.key(cam, overlay);
+  // chave: câmera, analíticos desenhados (1 bit) e alta qualidade/fluxo principal (2º bit)
+  key: (cam, ov, hd) => `${cam}:${(ov ? 1 : 0) | (hd ? 2 : 0)}`,
+  subscribe(img, cam, overlay, fps, onFrame, hd = false) {
+    const k = this.key(cam, overlay, hd);
     const t = { img, fps, onFrame };
     if (!this.targets.has(k)) this.targets.set(k, new Set());
     this.targets.get(k).add(t);
@@ -63,8 +64,8 @@ const liveHub = {
   },
   send() {
     const subs = [...this.targets.entries()].map(([k, set]) => {
-      const [cam, ov] = k.split(":").map(Number);
-      return { cam, overlay: !!ov, fps: Math.max(...[...set].map((t) => t.fps)) };
+      const [cam, flags] = k.split(":").map(Number);
+      return { cam, overlay: !!(flags & 1), hd: !!(flags & 2), fps: Math.max(...[...set].map((t) => t.fps)) };
     });
     this.ws.send(JSON.stringify({ subs }));
   },
@@ -75,7 +76,8 @@ const liveHub = {
     ws.onopen = () => this.send();
     ws.onmessage = (e) => {
       const dv = new DataView(e.data);
-      const set = this.targets.get(this.key(dv.getUint32(0), dv.getUint8(4)));
+      const flags = dv.getUint8(4);
+      const set = this.targets.get(this.key(dv.getUint32(0), flags & 1, flags & 2));
       if (!set) return;
       const blob = new Blob([new Uint8Array(e.data, 5)], { type: "image/jpeg" });
       for (const t of set) {
@@ -364,12 +366,14 @@ function layoutIcon(key) {
 
 routes["visualizacao"] = async () => {
   await loadCameras();
+  await loadCustomLayouts();
   const viewKey = EXTRA_WINDOW ? `vision.view.${EXTRA_WINDOW}` : "vision.view";
   const saved = loadLocal(viewKey);
   const v = {
     layout: saved && LAYOUTS[saved.layout] ? String(saved.layout) : "4",
     cells: saved && Array.isArray(saved.cells) ? saved.cells : [],
     overlay: !saved || saved.overlay !== false,
+    quality: saved && saved.quality && typeof saved.quality === "object" ? saved.quality : {},
     sel: 0,
     max: null,
   };
@@ -379,7 +383,7 @@ routes["visualizacao"] = async () => {
     v.layout = ids.length <= 1 ? "1" : ids.length <= 4 ? "4" : ids.length <= 9 ? "9" : "16";
     v.cells = ids.slice(0, LAYOUTS[v.layout].t.length);
   }
-  const save = () => saveLocal(viewKey, { layout: v.layout, cells: v.cells, overlay: v.overlay });
+  const save = () => saveLocal(viewKey, { layout: v.layout, cells: v.cells, overlay: v.overlay, quality: v.quality });
 
   const el = h(`<div class="viewer">
     <aside class="side">
@@ -470,11 +474,17 @@ routes["visualizacao"] = async () => {
       if (cam) {
         const fps = w > 1 || L.t.length <= 4 ? 12 : L.t.length > 9 ? 5 : 8;
         tile.innerHTML = `<img alt=""><span class="vlabel">${esc(cam.name)}</span>
-          <div class="vtools"><button data-a="snap" title="Salvar foto">Foto</button><button data-a="max" title="Ampliar ou restaurar (duplo clique)">⤢</button><button data-a="close" title="Fechar câmera neste quadro">✕</button></div>
+          <div class="vtools"><button data-a="hd">SD</button><button data-a="snap" title="Salvar foto">Foto</button><button data-a="max" title="Ampliar ou restaurar (duplo clique)">⤢</button><button data-a="close" title="Fechar câmera neste quadro">✕</button></div>
           ${!cam.enabled ? `<div class="voff">Câmera desativada</div>` : !cam.status?.online ? `<div class="voff">Sem sinal${cam.status?.live_error ? ": " + esc(cam.status.live_error) : ""}</div>` : ""}`;
         tile.draggable = true;
         const img = $("img", tile);
-        if (cam.enabled) unsubs.push(liveHub.subscribe(img, cam.id, v.overlay, fps, () => $(".voff", tile)?.remove()));
+        // Qualidade: escolha do quadro (botão HD/SD) ou da câmera; no automático, HD nos quadros grandes
+        const big = v.max !== null || (w * hh) / (L.c * L.r) >= 0.25;
+        const pref = v.quality[idx] || (cam.live_stream === "main" ? "hd" : cam.live_stream === "sub" ? "sd" : big ? "hd" : "sd");
+        const hd = pref === "hd";
+        $("[data-a=hd]", tile).textContent = hd ? "HD" : "SD";
+        $("[data-a=hd]", tile).title = hd ? "Fluxo principal (alta qualidade). Clique para usar o fluxo extra" : "Fluxo extra (leve). Clique para usar o fluxo principal em alta qualidade";
+        if (cam.enabled) unsubs.push(liveHub.subscribe(img, cam.id, v.overlay, hd ? Math.max(fps, 15) : fps, () => $(".voff", tile)?.remove(), hd));
         $$(".vtools button", tile).forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); tileAction(b.dataset.a, idx, cam); }));
         tile.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/vision-tile", String(idx)); e.dataTransfer.effectAllowed = "move"; });
       } else {
@@ -516,6 +526,7 @@ routes["visualizacao"] = async () => {
   async function tileAction(a, idx, cam) {
     if (a === "close") { v.cells[idx] = null; if (v.max === idx) v.max = null; save(); renderGrid(); }
     if (a === "max") { v.max = v.max === null ? idx : null; renderGrid(); }
+    if (a === "hd") { v.quality[idx] = $(`.vtile[data-idx="${idx}"] [data-a=hd]`, grid)?.textContent === "HD" ? "sd" : "hd"; save(); renderGrid(); }
     if (a === "snap") {
       try {
         const r = await api(`/api/cameras/${cam.id}/snapshot.jpg`);
@@ -532,11 +543,20 @@ routes["visualizacao"] = async () => {
   // ---------------- barra inferior (formatos de mosaico)
   function renderBar() {
     bar.innerHTML = "";
-    for (const k of LAYOUT_ORDER) {
-      const b = h(`<button class="lay-btn ${k === v.layout && v.max === null ? "on" : ""}" title="Mosaico de ${k} ${k === "1" ? "câmera" : "câmeras"}" aria-label="Mosaico de ${k}">${layoutIcon(k)}</button>`);
+    for (const k of [...LAYOUT_ORDER, ...CUSTOM_ORDER]) {
+      const L = LAYOUTS[k];
+      const label = L.custom ? `${L.name} (${L.t.length} câmeras)` : `Mosaico de ${k} ${k === "1" ? "câmera" : "câmeras"}`;
+      const b = h(`<button class="lay-btn ${L.custom ? "custom" : ""} ${k === v.layout && v.max === null ? "on" : ""}" title="${esc(label)}" aria-label="${esc(L.custom ? L.name : `Mosaico de ${k}`)}">${layoutIcon(k)}</button>`);
       b.addEventListener("click", () => { v.layout = k; v.max = null; if (v.sel >= LAYOUTS[k].t.length) v.sel = 0; save(); renderGrid(); });
       bar.append(b);
     }
+    const design = h(`<button class="lay-btn" title="Desenhar meu mosaico" aria-label="Desenhar meu mosaico">+</button>`);
+    design.addEventListener("click", () => openLayoutDesigner((key) => {
+      if (key) { v.layout = key; v.max = null; v.sel = 0; save(); }
+      else if (!LAYOUTS[v.layout]) { v.layout = "4"; save(); }
+      renderGrid();
+    }));
+    bar.append(design);
     bar.append(h(`<span class="sep"></span>`));
     const ov = h(`<label class="inline"><input type="checkbox" ${v.overlay ? "checked" : ""}> Mostrar analíticos</label>`);
     $("input", ov).addEventListener("change", (e) => { v.overlay = e.target.checked; save(); renderGrid(); });
@@ -653,6 +673,8 @@ routes["visualizacao"] = async () => {
         <button data-d="1,-1" style="right:17px;bottom:17px" title="Baixo e direita">◢</button>
       </div>
       <div class="ptz-row"><span class="muted" style="font-size:12px">Zoom</span><button data-z="-1" title="Afastar">−</button><button data-z="1" title="Aproximar">+</button></div>
+      <div class="ptz-row"><span class="muted" style="font-size:12px">Foco</span><button data-f="-1" title="Foco perto">−</button><button data-f="1" title="Foco longe">+</button>
+        <span class="muted" style="font-size:12px;margin-left:6px">Íris</span><button data-i="-1" title="Fechar íris">−</button><button data-i="1" title="Abrir íris">+</button></div>
       <div class="ptz-row"><label class="inline" style="font-size:12px">Velocidade <input type="range" id="ptz-speed" min="1" max="10" value="5" aria-label="Velocidade"></label></div>
       <div class="ptz-row"><select id="ptz-preset" aria-label="Presets"><option value="">Presets…</option></select><button id="ptz-go" title="Ir para o preset">Ir</button>${state.user.role === "admin" ? `<button id="ptz-save" title="Salvar a posição atual como preset">Salvar</button>` : ""}</div>
       <div class="ptz-title" id="ptz-msg"></div>`;
@@ -671,6 +693,8 @@ routes["visualizacao"] = async () => {
     };
     $$("[data-d]", ptzBox).forEach((b) => { const [p, t] = b.dataset.d.split(",").map(Number); hold(b, () => ptzSend("move", { pan: p * speed(), tilt: t * speed() })); });
     $$("[data-z]", ptzBox).forEach((b) => hold(b, () => ptzSend("move", { zoom: +b.dataset.z * speed() })));
+    $$("[data-f]", ptzBox).forEach((b) => hold(b, () => ptzSend("move", { focus: +b.dataset.f * speed() })));
+    $$("[data-i]", ptzBox).forEach((b) => hold(b, () => ptzSend("move", { iris: +b.dataset.i * speed() })));
     $("[data-stop]", ptzBox).addEventListener("click", () => ptzSend("stop"));
     $("#ptz-go", ptzBox).addEventListener("click", () => { const t = $("#ptz-preset", ptzBox).value; if (t) ptzSend(`presets/${encodeURIComponent(t)}/goto`); });
     $("#ptz-save", ptzBox)?.addEventListener("click", async () => {
@@ -687,7 +711,17 @@ routes["visualizacao"] = async () => {
     }
     const apply = (info) => {
       if (ptzCamId !== cam.id) return;
-      if (info.supported) { setEnabled(true); msg.textContent = ""; loadPresets(); }
+      if (info.supported) {
+        setEnabled(true);
+        const feats = info.features || [];
+        $$("[data-f], [data-i]", ptzBox).forEach((b) => (b.disabled = !feats.includes(b.dataset.f !== undefined ? "focus" : "iris")));
+        msg.textContent = info.method ? `Controle via ${info.method}` : "";
+        loadPresets();
+        // câmera com PTZ: garante que os controles (inclusive zoom e foco) fiquem visíveis na lateral
+        const sect = ptzBox.closest(".sect");
+        sect?.classList.remove("closed");
+        sect?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      }
       else msg.textContent = info.error || "PTZ indisponível";
     };
     if (ptzState[cam.id]) { apply(ptzState[cam.id]); return; }

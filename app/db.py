@@ -95,6 +95,13 @@ CREATE TABLE IF NOT EXISTS recorders (
     model TEXT,
     created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS layouts (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    data TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS views (
     id INTEGER PRIMARY KEY,
     user_id INTEGER NOT NULL,
@@ -110,6 +117,8 @@ MIGRATIONS = [
     ("cameras", "onvif_port", "INTEGER NOT NULL DEFAULT 80"),
     ("cameras", "recorder_id", "INTEGER"),
     ("cameras", "channel", "INTEGER"),
+    ("cameras", "live_stream", "TEXT NOT NULL DEFAULT 'auto'"),       # auto / main / sub
+    ("cameras", "analytics_stream", "TEXT NOT NULL DEFAULT 'sub'"),   # sub / main
 ]
 
 

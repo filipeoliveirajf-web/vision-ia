@@ -147,6 +147,9 @@ def enforce_retention():
     for d in config.RECORDINGS_DIR.glob("*/*"):
         if d.is_dir() and not any(d.iterdir()) and d.name < datetime.now().strftime("%Y%m%d"):
             shutil.rmtree(d, ignore_errors=True)
+    # Registro diário de placas tem prazo próprio (VMS_PLATE_LOG_DAYS, padrão 365 dias)
+    from . import plates_log
+    plates_log.cleanup()
     # Fotos de eventos seguem a mesma retenção
     cutoff_day = datetime.fromtimestamp(cutoff).strftime("%Y%m%d")
     for d in config.SNAPSHOTS_DIR.iterdir():

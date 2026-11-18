@@ -175,7 +175,7 @@ function popupAction(a, ev, box) {
     let img = $("img", media);
     if (!img) { media.innerHTML = `<img alt="Ao vivo"><span class="apop-live">AO VIVO</span>`; img = $("img", media); }
     $(".apop-live", media).classList.remove("hidden");
-    popup.unsub = liveHub.subscribe(img, ev.camera_id, true, 12);
+    popup.unsub = liveHub.subscribe(img, ev.camera_id, true, 15, null, true);
     btn.textContent = "Ver foto do alerta";
   }
 }

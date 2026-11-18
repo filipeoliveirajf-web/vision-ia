@@ -25,8 +25,16 @@ class CameraWorker:
         self.name = cam["name"]
         self.main_url = cam["main_url"]
         self.sub_url = cam.get("sub_url") or ""
-        # Usa o fluxo secundário (menor) para ao vivo e analíticos, quando existir
-        self.view_url = self.sub_url or self.main_url
+        # Fluxo usado pelos analíticos e pelos quadros pequenos: o extra (mais leve), se configurado e existente
+        self.analytics_stream = cam.get("analytics_stream") or "sub"
+        self.view_url = self.sub_url if (self.analytics_stream == "sub" and self.sub_url) else self.main_url
+        # Fluxo principal em alta qualidade, aberto só enquanto alguém assiste em HD
+        self.hd_frame: np.ndarray | None = None
+        self.hd_ts = 0.0
+        self.hd_seq = 0
+        self.hd_wanted_until = 0.0
+        self.hd_thread: threading.Thread | None = None
+        self.hd_error = ""
         self.live_error = ""
         self.live_note = ""
         self.record_enabled = bool(cam["record"])
@@ -41,7 +49,7 @@ class CameraWorker:
         self.resolution = (0, 0)
         self.stop_event = threading.Event()
         self.cond = threading.Condition()
-        self._jpeg_cache: dict[bool, tuple[int, bytes]] = {}
+        self._jpeg_cache: dict[tuple, tuple[int, bytes]] = {}
         self._jpeg_lock = threading.Lock()
 
         self.reader = threading.Thread(target=self._read_loop, name=f"cam-{self.id}", daemon=True)
@@ -67,7 +75,8 @@ class CameraWorker:
         backoff = 1
         failures = 0
         while not self.stop_event.is_set():
-            reader = FFmpegReader(self.view_url)
+            # No fluxo principal, mantém mais resolução (serve também como HD)
+            reader = FFmpegReader(self.view_url, max_width=1920 if self.view_url == self.main_url else 1280)
             if not reader.open():
                 self._fail(reader.error)
                 failures += 1
@@ -146,21 +155,59 @@ class CameraWorker:
                 self.stop_event.wait(2)
             self.stop_event.wait(max(0.0, interval - (time.time() - t0)))
 
+    # ------------------------------------------------------------------ fluxo principal (HD) sob demanda
+    def request_hd(self):
+        """Mantém o fluxo principal aberto por mais alguns segundos (chamado enquanto há quem assista)."""
+        if self.view_url == self.main_url:
+            return  # o fluxo dos analíticos já é o principal
+        self.hd_wanted_until = time.time() + 10
+        if not self.hd_thread or not self.hd_thread.is_alive():
+            self.hd_thread = threading.Thread(target=self._hd_loop, name=f"hd-{self.id}", daemon=True)
+            self.hd_thread.start()
+
+    def _hd_loop(self):
+        while not self.stop_event.is_set() and time.time() < self.hd_wanted_until:
+            reader = FFmpegReader(self.main_url, max_width=1920, max_fps=20)
+            if not reader.open():
+                self.hd_error = reader.error
+                self.stop_event.wait(3)
+                continue
+            self.hd_error = ""
+            while not self.stop_event.is_set() and time.time() < self.hd_wanted_until:
+                frame = reader.read()
+                if frame is None:
+                    self.hd_error = reader.error
+                    break
+                self.hd_frame, self.hd_ts = frame, time.time()
+                self.hd_seq += 1
+            reader.close()
+        self.hd_frame = None
+
+    def hd_ready(self) -> bool:
+        if self.view_url == self.main_url:
+            return self.frame is not None
+        return self.hd_frame is not None and time.time() - self.hd_ts < 3
+
+    def seq(self, hd: bool) -> int:
+        return self.hd_seq if hd and self.view_url != self.main_url and self.hd_ready() else self.frame_seq
+
     # ------------------------------------------------------------------ ao vivo
-    def jpeg(self, overlay: bool = True, quality: int = 75) -> bytes | None:
+    def jpeg(self, overlay: bool = True, quality: int = 75, hd: bool = False) -> bytes | None:
+        use_hd = hd and self.view_url != self.main_url and self.hd_ready()
+        key = (overlay, use_hd)
         with self._jpeg_lock:
-            cached = self._jpeg_cache.get(overlay)
-            if cached and cached[0] == self.frame_seq:
+            frame, seq = (self.hd_frame, self.hd_seq) if use_hd else (self.frame, self.frame_seq)
+            cached = self._jpeg_cache.get(key)
+            if cached and cached[0] == seq:
                 return cached[1]
-            frame, seq = self.frame, self.frame_seq
             if frame is None:
                 return None
             img = self._draw(frame) if overlay else frame
-            ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, quality])
+            ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 88 if hd else quality])
             if not ok:
                 return None
             data = buf.tobytes()
-            self._jpeg_cache[overlay] = (seq, data)
+            self._jpeg_cache[key] = (seq, data)
             return data
 
     def _draw(self, frame: np.ndarray) -> np.ndarray:
@@ -184,8 +231,12 @@ class CameraWorker:
             b = (int(ln["b"][0] * w), int(ln["b"][1] * h))
             cv2.line(img, a, b, (255, 0, 255), 2)
             cv2.putText(img, ln["name"], a, cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 255), 2)
+        # As caixas dos analíticos vêm na resolução do fluxo analisado: ajusta à imagem desenhada
+        aw, ah = self.resolution if self.resolution[0] else (w, h)
+        sx, sy = w / aw, h / ah
         for o in self.analytics.overlay:
-            x1, y1, x2, y2 = (int(v) for v in o["box"])
+            b = o["box"]
+            x1, y1, x2, y2 = int(b[0] * sx), int(b[1] * sy), int(b[2] * sx), int(b[3] * sy)
             cv2.rectangle(img, (x1, y1), (x2, y2), o["color"], 2)
             cv2.putText(img, o["text"], (x1, max(12, y1 - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, o["color"], 1)
         return img
@@ -199,6 +250,8 @@ class CameraWorker:
             "live_error": self.live_error,
             "live_note": self.live_note,
             "live_source": "secundário" if self.view_url == self.sub_url and self.sub_url else "principal",
+            "hd_active": self.hd_ready() and self.view_url != self.main_url,
+            "hd_error": self.hd_error,
             "analytics_ms": round(self.analytics.stats["last_ms"], 1),
             "zone_counts": self.analytics.zone_counts,
         }

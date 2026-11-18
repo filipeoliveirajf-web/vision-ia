@@ -274,8 +274,15 @@ routes["analiticos"] = async (params) => {
   await loadCameras();
   if (!state.cameras.length) { page().append(h(`<div class="card">Cadastre uma câmera primeiro.</div>`)); return; }
   const camOpts = state.cameras.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("");
-  const el = h(`<div>
-    <div class="toolbar"><h2>Analíticos</h2><select id="cam" class="auto">${camOpts}</select>
+  const el = h(`<div class="an-layout">
+    <aside class="card an-list">
+      <input type="search" id="an-q" placeholder="Buscar câmera ou grupo…" aria-label="Buscar câmera">
+      <div class="seg-tabs three"><button data-f="all" class="on">Todas</button><button data-f="on">Ligados</button><button data-f="off">Desligados</button></div>
+      <div id="an-items" class="an-items"></div>
+      <p class="muted" style="font-size:12px;margin:0">O interruptor liga ou desliga os analíticos da câmera na hora. Clique no nome para editar áreas e linhas.</p>
+    </aside>
+    <div>
+    <div class="toolbar"><h2 id="an-title">Analíticos</h2><select id="cam" class="hidden">${camOpts}</select>
       <button id="snap">Atualizar imagem</button><button class="primary" id="save">Salvar</button></div>
     <div class="editor">
       <div>
@@ -287,9 +294,53 @@ routes["analiticos"] = async (params) => {
         <div class="canvas-wrap"><canvas id="cv"></canvas></div>
       </div>
       <div class="stack" id="side"></div>
-    </div></div>`);
+    </div></div></div>`);
   page().append(el);
   const cv = $("#cv", el), ctx = cv.getContext("2d");
+
+  // ---------------- lista de câmeras com busca e liga/desliga
+  let listFilter = "all";
+  function featText(a) {
+    const f = [a.zones?.length && `${a.zones.length} área(s)`, a.lines?.length && `${a.lines.length} linha(s)`, a.lpr?.enabled && "placas", a.face?.enabled && "rostos"].filter(Boolean);
+    return f.join(", ") || "só detecção";
+  }
+  function renderList() {
+    const q = $("#an-q", el).value.trim().toLowerCase();
+    const box = $("#an-items", el);
+    box.innerHTML = "";
+    const list = state.cameras.filter((c) => {
+      if (q && !`${c.name} ${c.group_name || ""}`.toLowerCase().includes(q)) return false;
+      if (listFilter === "on") return c.analytics.enabled;
+      if (listFilter === "off") return !c.analytics.enabled;
+      return true;
+    });
+    if (!list.length) box.append(h(`<p class="muted" style="font-size:13px">Nenhuma câmera encontrada.</p>`));
+    for (const c of list) {
+      const it = h(`<div class="an-item ${cam && c.id === cam.id ? "on" : ""}">
+        <button class="an-name" title="Editar analíticos de ${esc(c.name)}"><strong>${esc(c.name)}</strong>
+          <small>${esc(c.group_name || "Grupo Padrão")} · ${c.analytics.enabled ? esc(featText(c.analytics)) : "desligados"}</small></button>
+        <label class="switch" title="Ligar/desligar analíticos"><input type="checkbox" ${c.analytics.enabled ? "checked" : ""} aria-label="Analíticos de ${esc(c.name)}"><span></span></label></div>`);
+      $(".an-name", it).addEventListener("click", () => selectCam(c.id));
+      $("input", it).addEventListener("change", async (e) => {
+        const on = e.target.checked;
+        try {
+          const base = cam && c.id === cam.id ? cfg : c.analytics;
+          const saved = await api(`/api/cameras/${c.id}/analytics`, { method: "PUT", body: { ...base, enabled: on } });
+          c.analytics = saved;
+          if (cam && c.id === cam.id) { cfg = structuredClone(saved); renderSide(); draw(); }
+          toast(`Analíticos ${on ? "ligados" : "desligados"}: ${c.name}`);
+          renderList();
+        } catch (err) { e.target.checked = !on; showError(err); }
+      });
+      box.append(it);
+    }
+  }
+  $("#an-q", el).addEventListener("input", renderList);
+  $$(".an-list .seg-tabs button", el).forEach((b) => b.addEventListener("click", () => {
+    listFilter = b.dataset.f;
+    $$(".an-list .seg-tabs button", el).forEach((x) => x.classList.toggle("on", x === b));
+    renderList();
+  }));
   const img = new Image();
   let cam = null, cfg = null, tool = null, drawing = null, selected = null;
 
@@ -298,8 +349,10 @@ routes["analiticos"] = async (params) => {
     cfg = structuredClone(cam.analytics);
     selected = null; tool = null; drawing = null;
     $("#cam", el).value = cam.id;
+    $("#an-title", el).textContent = `Analíticos: ${cam.name}`;
     loadSnap();
     renderSide();
+    renderList();
   }
   function loadSnap() {
     img.onload = () => { cv.width = img.naturalWidth; cv.height = img.naturalHeight; draw(); };
@@ -378,7 +431,7 @@ routes["analiticos"] = async (params) => {
   $("#save", el).addEventListener("click", async () => {
     try {
       const saved = await api(`/api/cameras/${cam.id}/analytics`, { method: "PUT", body: cfg });
-      cam.analytics = saved; cfg = structuredClone(saved);
+      cam.analytics = saved; cfg = structuredClone(saved); renderList();
       toast("Analíticos salvos e aplicados");
     } catch (e) { showError(e); }
   });

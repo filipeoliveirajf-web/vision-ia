@@ -122,7 +122,7 @@ button:disabled { opacity: .5; cursor: default; }
 .sect.closed .sect-head::after { content: "▸"; }
 .sect.closed .sect-body { display: none; }
 .sect-body { padding: 8px 10px 10px; display: grid; gap: 8px; }
-.tree { display: grid; gap: 1px; max-height: 260px; overflow: auto; }
+.tree { display: grid; gap: 1px; max-height: 220px; overflow: auto; }
 .tree-group { font-weight: 600; font-size: 13px; padding: 4px 2px; display: flex; gap: 6px; align-items: center; cursor: pointer; user-select: none; }
 .tree-group .ico { width: 16px; height: 16px; color: #c08a1e; }
 .tree-cam { display: flex; align-items: center; gap: 6px; padding: 4px 6px 4px 22px; border-radius: 6px; cursor: grab; user-select: none; font-size: 13px; }
@@ -301,3 +301,43 @@ video { width: 100%; background: #000; border-radius: 8px; max-height: 70vh; }
 /* Janela extra (multitelas): só o mosaico */
 body.extra-window .tabs, body.extra-window .tab-new, body.extra-window .top-actions .top-btn { display: none; }
 body.extra-window .brand { cursor: default; }
+
+/* Analíticos: lista de câmeras */
+.an-layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 16px; align-items: start; }
+.an-list { display: grid; gap: 8px; position: sticky; top: 0; max-height: calc(100vh - 110px); overflow: auto; padding: 12px; }
+.seg-tabs.three { grid-template-columns: repeat(3, 1fr); }
+.an-items { display: grid; gap: 4px; }
+.an-item { display: flex; align-items: center; gap: 6px; border: 1px solid transparent; border-radius: 8px; padding: 2px 4px; }
+.an-item:hover { background: var(--panel-2); }
+.an-item.on { border-color: var(--accent); background: #e8f0fd; }
+.an-name { flex: 1; min-width: 0; text-align: left; background: none; border: 0; padding: 6px 4px; display: grid; gap: 1px; }
+.an-name:hover { border: 0; }
+.an-name strong { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.an-name small { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.switch { position: relative; width: 36px; height: 20px; flex: 0 0 auto; display: inline-block; }
+.switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+.switch span { position: absolute; inset: 0; background: #c3cad6; border-radius: 99px; transition: background .15s; cursor: pointer; }
+.switch span::before { content: ""; position: absolute; width: 16px; height: 16px; left: 2px; top: 2px; background: #fff; border-radius: 50%; transition: transform .15s; box-shadow: 0 1px 2px rgba(0,0,0,.3); }
+.switch input:checked + span { background: var(--ok); }
+.switch input:checked + span::before { transform: translateX(16px); }
+.switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 900px) { .an-layout { grid-template-columns: 1fr; } .an-list { position: static; max-height: 40vh; } }
+
+/* Editor de mosaico */
+.lay-btn.custom svg rect { fill: #2ea0a0; }
+.ld-wrap { display: grid; justify-items: center; }
+.ld-grid { position: relative; display: grid; gap: 3px; background: #0f1724; padding: 3px; border-radius: 8px; user-select: none; touch-action: none; cursor: crosshair; }
+.ld-cell { background: #2a3a52; border-radius: 3px; }
+.ld-tile { background: #1f6feb; color: #fff; border-radius: 4px; display: grid; place-items: center; align-content: center; font-weight: 700; z-index: 1; cursor: pointer; box-shadow: inset 0 0 0 2px rgba(255,255,255,.35); }
+.ld-tile small { font-weight: 400; opacity: .8; font-size: 11px; }
+.ld-tile:hover { background: var(--danger); }
+.ld-preview { background: rgba(255, 210, 63, .45); outline: 2px dashed #ffd23f; border-radius: 4px; z-index: 2; pointer-events: none; }
+.ld-list { display: grid; gap: 6px; }
+.ld-item { display: flex; align-items: center; gap: 10px; }
+.ld-item span:nth-child(2) { flex: 1; }
+.ld-item .lay-btn { cursor: default; }
+
+/* Histórico de placas */
+.plate-input { font: 600 20px/1.2 ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: .12em; text-transform: uppercase; }
+.plate-text { display: inline-block; font: 700 15px/1 ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: .1em; padding: 5px 8px; border: 2px solid #1c2533; border-top-width: 6px; border-top-color: #1f4fa8; border-radius: 4px; background: #fff; }
+.plate-text.exact { box-shadow: 0 0 0 3px rgba(31, 111, 235, .35); }

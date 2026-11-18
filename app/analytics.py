@@ -115,6 +115,7 @@ class CameraAnalytics:
         self.line_crossed: dict[tuple[int, str], float] = {}
         self.last_occupancy_alert: dict[str, float] = {}
         self.recent_plates: dict[str, float] = {}
+        self.plate_log_t: dict[str, float] = {}
         self.recent_faces: list[tuple[np.ndarray, float]] = []
         self.plate_votes: dict[int, dict[str, float]] = defaultdict(dict)
         self.zone_counts: dict[str, int] = {}
@@ -234,6 +235,7 @@ class CameraAnalytics:
         if self.cfg["lpr"].get("mode") == "quadro_inteiro":
             for p in reader.read(frame):
                 if p.confidence >= min_conf and (p.valid_br or len(p.text) >= 5):
+                    self._log_plate(frame, p.text, p.confidence, p.box)
                     self._report_plate(frame, p.text, p.confidence, p.box, None)
             return
         for t in tracks:
@@ -255,7 +257,23 @@ class CameraAnalytics:
                 if score >= 2.0 or (p.valid_br and p.confidence >= min_conf):
                     t.plate_reported = True
                     box = p.box + np.array([cx1, cy1, cx1, cy1])
+                    self._log_plate(frame, best, p.confidence, box)
                     self._report_plate(frame, best, p.confidence, box, t)
+
+    def _log_plate(self, frame, text: str, conf: float, box):
+        """Registro diário de placas (uma linha por placa por dia, atualizada)."""
+        from . import plates_log
+
+        now = time.time()
+        if now - self.plate_log_t.get(text, 0) < 2:
+            return
+        self.plate_log_t[text] = now
+        try:
+            snap = events.save_snapshot(frame, self.camera_id, np.asarray(box), "placa") \
+                if plates_log.needs_snapshot(text, conf) else None
+            plates_log.record(text, self.camera_id, conf, snap)
+        except Exception:
+            log.exception("falha ao registrar a placa %s", text)
 
     def _report_plate(self, frame, text: str, conf: float, box, track: Track | None):
         if time.time() - self.recent_plates.get(text, 0) < 60:
@@ -333,6 +351,7 @@ class CameraAnalytics:
         alive = {t.id for t in self.tracker.tracks}
         self.line_crossed = {k: v for k, v in self.line_crossed.items() if now - v < 30 and k[0] in alive}
         self.recent_plates = {k: v for k, v in self.recent_plates.items() if now - v < 120}
+        self.plate_log_t = {k: v for k, v in self.plate_log_t.items() if now - v < 30}
         for tid in list(self.plate_votes):
             if tid not in alive:
                 del self.plate_votes[tid]

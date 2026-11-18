@@ -132,15 +132,24 @@ function cameraForm(c, prefill = {}) {
         </div>
         <div class="row">
           <label id="f-channel">Canal (câmeras em DVR/NVR: 1, 2, 3…)<input name="channel" type="number" min="1" max="256" value="${det.channel || 1}"></label>
-          <label>Porta ONVIF (PTZ e detecção)<input name="onvif_port" type="number" min="1" max="65535" value="${onvifPort}"></label>
+          <label>Porta HTTP/ONVIF (PTZ e detecção)<input name="onvif_port" type="number" min="1" max="65535" value="${onvifPort}"></label>
         </div>
-        <label class="inline" id="f-usesub"><input type="checkbox" name="use_sub" ${!c || c.sub_url ? "checked" : ""}> Usar o fluxo secundário no ao vivo e na IA (economiza processamento)</label>
+        <label class="inline" id="f-usesub"><input type="checkbox" name="use_sub" ${!c || c.sub_url ? "checked" : ""}> Usar também o fluxo extra (secundário)</label>
         <div id="f-onvif" class="toolbar" style="margin:0"><button type="button" id="detect">Detectar endereço pela câmera (ONVIF)</button><span class="muted" id="detect-out" style="font-size:12px"></span></div>
         <div class="muted" style="font-size:12px">Endereço gerado: <code id="preview"></code></div>
       </div>
       <div id="f-manual" class="stack">
         <label>Endereço do fluxo principal (gravação): RTSP, HTTP ou arquivo<input name="main_url" value="${esc(c?.main_url || "")}" placeholder="rtsp://usuario:senha@192.168.1.10:554/..."></label>
         <label>Endereço do fluxo secundário (opcional)<input name="sub_url" value="${esc(c?.sub_url || "")}"></label>
+      </div>
+      <div class="row">
+        <label>Ao vivo<select name="live_stream">
+          <option value="auto">Automático: extra nos quadros pequenos, principal nos grandes</option>
+          <option value="main">Sempre o fluxo principal (melhor qualidade)</option>
+          <option value="sub">Sempre o fluxo extra (mais leve)</option></select></label>
+        <label>Analíticos (IA)<select name="analytics_stream">
+          <option value="sub">Fluxo extra (recomendado, mais leve)</option>
+          <option value="main">Fluxo principal (mais detalhes, mais processamento)</option></select></label>
       </div>
       <div class="row">
         <label>Grupo (organiza a lista de câmeras)<input name="group_name" list="cam-groups" value="${esc(c?.group_name || "Grupo Padrão")}"></label>
@@ -243,6 +252,7 @@ function cameraForm(c, prefill = {}) {
       name: f("name").value.trim(), main_url: u.main, sub_url: u.sub || null,
       enabled: f("enabled").checked, record: f("record").checked,
       group_name: f("group_name").value.trim() || "Grupo Padrão", onvif_port: +f("onvif_port").value || 80,
+      live_stream: f("live_stream").value, analytics_stream: f("analytics_stream").value,
     };
     try {
       await api(c ? `/api/cameras/${c.id}` : "/api/cameras", { method: c ? "PUT" : "POST", body: payload });
@@ -251,6 +261,8 @@ function cameraForm(c, prefill = {}) {
       if (state.active?.name === "cameras") route(); else openModule("cameras", new URLSearchParams(), true);
     } catch (err) { showError(err); }
   });
+  f("live_stream").value = c?.live_stream || "auto";
+  f("analytics_stream").value = c?.analytics_stream || "sub";
   refresh();
   f("name").focus();
 }

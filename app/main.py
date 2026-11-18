@@ -33,6 +33,8 @@ _stop = threading.Event()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.init()
+    from . import plates_log
+    plates_log.init()
     auth.ensure_admin()
     config.forget_admin_password()
     events.bus.loop = asyncio.get_running_loop()
@@ -143,6 +145,8 @@ class CameraIn(BaseModel):
     record: bool = True
     group_name: str = "Grupo Padrão"
     onvif_port: int = 80
+    live_stream: str = "auto"
+    analytics_stream: str = "sub"
 
 
 def _camera_out(c: dict, recorders: dict | None = None) -> dict:
@@ -157,6 +161,10 @@ def _camera_out(c: dict, recorders: dict | None = None) -> dict:
     return c
 
 
+def _stream(value: str, default: str) -> str:
+    return value if value in ("auto", "main", "sub") else default
+
+
 @app.get("/api/cameras")
 def list_cameras(_=User):
     recs = {r["id"]: r for r in db.query("SELECT id, name, brand FROM recorders")}
@@ -166,21 +174,25 @@ def list_cameras(_=User):
 @app.post("/api/cameras")
 def create_camera(body: CameraIn, _=Admin):
     cid = db.execute(
-        "INSERT INTO cameras (name, main_url, sub_url, enabled, record, analytics, created_at, group_name, onvif_port) "
-        "VALUES (?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO cameras (name, main_url, sub_url, enabled, record, analytics, created_at, group_name, onvif_port, "
+        "live_stream, analytics_stream) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
         (body.name, body.main_url, body.sub_url or None, int(body.enabled), int(body.record), "{}", time.time(),
-         body.group_name.strip() or "Grupo Padrão", body.onvif_port))
+         body.group_name.strip() or "Grupo Padrão", body.onvif_port, _stream(body.live_stream, "auto"),
+         _stream(body.analytics_stream, "sub")))
     manager.restart(cid)
     return _camera_out(db.one("SELECT * FROM cameras WHERE id = ?", (cid,)))
 
 
 @app.put("/api/cameras/{cid}")
 def update_camera(cid: int, body: CameraIn, _=Admin):
-    db.execute("UPDATE cameras SET name=?, main_url=?, sub_url=?, enabled=?, record=?, group_name=?, onvif_port=? "
-               "WHERE id=?",
+    db.execute("UPDATE cameras SET name=?, main_url=?, sub_url=?, enabled=?, record=?, group_name=?, onvif_port=?, "
+               "live_stream=?, analytics_stream=? WHERE id=?",
                (body.name, body.main_url, body.sub_url or None, int(body.enabled), int(body.record),
-                body.group_name.strip() or "Grupo Padrão", body.onvif_port, cid))
+                body.group_name.strip() or "Grupo Padrão", body.onvif_port, _stream(body.live_stream, "auto"),
+                _stream(body.analytics_stream, "sub"), cid))
     onvif.forget(cid)
+    from . import ptz
+    ptz.forget(cid)
     manager.restart(cid)
     return _camera_out(db.one("SELECT * FROM cameras WHERE id = ?", (cid,)))
 
@@ -273,7 +285,7 @@ async def live_ws(ws: WebSocket):
             msg = await ws.receive_json()
             new = {}
             for s in msg.get("subs", [])[:64]:
-                key = (int(s["cam"]), bool(s.get("overlay")))
+                key = (int(s["cam"]), bool(s.get("overlay")), bool(s.get("hd")))
                 st = subs.get(key, {"seq": -1, "t": 0.0})
                 st["fps"] = max(1.0, min(25.0, float(s.get("fps", 8))))
                 new[key] = st
@@ -285,15 +297,20 @@ async def live_ws(ws: WebSocket):
         while not task.done():
             now = time.monotonic()
             sent = False
-            for (cam, overlay), st in list(subs.items()):
+            for (cam, overlay, hd), st in list(subs.items()):
                 w = manager.get(cam)
-                if not w or w.frame_seq == st["seq"] or now - st["t"] < 1 / st["fps"]:
+                if not w:
                     continue
-                data = await asyncio.to_thread(w.jpeg, overlay)
+                if hd:
+                    w.request_hd()
+                seq = w.seq(hd)
+                if seq == st["seq"] or now - st["t"] < 1 / st["fps"]:
+                    continue
+                data = await asyncio.to_thread(w.jpeg, overlay, 75, hd)
                 if not data:
                     continue
-                st["seq"], st["t"] = w.frame_seq, now
-                await ws.send_bytes(struct.pack(">IB", cam, 1 if overlay else 0) + data)
+                st["seq"], st["t"] = seq, now
+                await ws.send_bytes(struct.pack(">IB", cam, (1 if overlay else 0) | (2 if hd else 0)) + data)
                 sent = True
             await asyncio.sleep(0.01 if sent else 0.03)
     except (WebSocketDisconnect, RuntimeError):
@@ -534,6 +551,43 @@ def update_plate(pid: int, body: PlateIn, _=Admin):
 def delete_plate(pid: int, _=Admin):
     db.execute("DELETE FROM plates WHERE id = ?", (pid,))
     return {"ok": True}
+
+
+# ====================================================================== registro diário de placas
+@app.get("/api/plate-reads")
+def plate_reads(q: str = "", since: str | None = None, until: str | None = None, camera_id: int | None = None,
+                limit: int = 300, _=User):
+    from . import plates_log
+
+    rows = plates_log.search(q, since, until, camera_id, limit)
+    lists = {r["plate"]: r for r in db.query("SELECT plate, list, owner FROM plates")}
+    for r in rows:
+        info = lists.get(r["plate"])
+        r["list"], r["owner"] = (info["list"], info["owner"]) if info else (None, None)
+    return rows
+
+
+@app.get("/api/plate-reads.csv")
+def plate_reads_csv(q: str = "", since: str | None = None, until: str | None = None, camera_id: int | None = None,
+                    _=User):
+    import csv
+    import io
+    from datetime import datetime
+
+    from . import plates_log
+
+    names = {c["id"]: c["name"] for c in db.query("SELECT id, name FROM cameras")}
+    buf = io.StringIO()
+    wr = csv.writer(buf, delimiter=";")
+    wr.writerow(["Placa", "Dia", "Primeira leitura", "Última leitura", "Leituras", "Câmeras", "Confiança"])
+    for r in plates_log.search(q, since, until, camera_id, 2000):
+        wr.writerow([r["plate"], datetime.strptime(r["day"], "%Y-%m-%d").strftime("%d/%m/%Y"),
+                     datetime.fromtimestamp(r["first_ts"]).strftime("%H:%M:%S"),
+                     datetime.fromtimestamp(r["last_ts"]).strftime("%H:%M:%S"), r["count"],
+                     ", ".join(names.get(c, f"Câmera {c}") for c in r["cameras"]), f"{r['best_conf']:.2f}"])
+    # BOM para o Excel abrir os acentos corretamente
+    return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="placas.csv"'})
 
 
 # ====================================================================== gravações
@@ -850,21 +904,27 @@ def dvr_export(cid: int, start: float, end: float, _=User):
     return FileResponse(out, media_type="video/mp4", filename=name)
 
 
-# ====================================================================== PTZ (ONVIF)
+# ====================================================================== PTZ
 def _ptz(cid: int):
+    """Controlador PTZ da câmera (Intelbras/Dahua HTTP, Hikvision ISAPI ou ONVIF)."""
+    from . import ptz
+
     cam = db.one("SELECT * FROM cameras WHERE id = ?", (cid,))
     if not cam:
         raise HTTPException(404, "Câmera não encontrada")
+    rec = db.one("SELECT * FROM recorders WHERE id = ?", (cam["recorder_id"],)) if cam.get("recorder_id") else None
     try:
-        return onvif.for_camera(cam)
-    except onvif.OnvifError as e:
+        return ptz.for_camera(cam, rec)
+    except ptz.PtzError as e:
         raise HTTPException(400, str(e))
 
 
 def _ptz_call(fn):
+    from . import ptz
+
     try:
         return fn()
-    except onvif.OnvifError as e:
+    except ptz.PtzError as e:
         raise HTTPException(400, str(e))
 
 
@@ -872,47 +932,45 @@ class PtzMove(BaseModel):
     pan: float = 0
     tilt: float = 0
     zoom: float = 0
+    focus: float = 0
+    iris: float = 0
 
 
 @app.get("/api/cameras/{cid}/ptz")
 def ptz_info(cid: int, _=User):
     try:
-        cam = _ptz(cid)
+        c = _ptz(cid)
     except HTTPException as e:
         if e.status_code == 404:
             raise
         return {"supported": False, "error": e.detail}
-    try:
-        cam.connect()
-        return {"supported": True}
-    except onvif.OnvifError as e:
-        return {"supported": False, "error": str(e)}
+    return {"supported": True, "method": c.method, "features": c.features}
 
 
 @app.post("/api/cameras/{cid}/ptz/move")
 def ptz_move(cid: int, body: PtzMove, _=User):
-    cam = _ptz(cid)
-    _ptz_call(lambda: cam.move(body.pan, body.tilt, body.zoom))
+    c = _ptz(cid)
+    _ptz_call(lambda: c.move(body.pan, body.tilt, body.zoom, body.focus, body.iris))
     return {"ok": True}
 
 
 @app.post("/api/cameras/{cid}/ptz/stop")
 def ptz_stop(cid: int, _=User):
-    cam = _ptz(cid)
-    _ptz_call(cam.stop)
+    c = _ptz(cid)
+    _ptz_call(c.stop)
     return {"ok": True}
 
 
 @app.get("/api/cameras/{cid}/ptz/presets")
 def ptz_presets(cid: int, _=User):
-    cam = _ptz(cid)
-    return _ptz_call(cam.presets)
+    c = _ptz(cid)
+    return _ptz_call(c.presets)
 
 
 @app.post("/api/cameras/{cid}/ptz/presets/{token}/goto")
 def ptz_goto(cid: int, token: str, _=User):
-    cam = _ptz(cid)
-    _ptz_call(lambda: cam.goto_preset(token))
+    c = _ptz(cid)
+    _ptz_call(lambda: c.goto_preset(token))
     return {"ok": True}
 
 
@@ -922,9 +980,59 @@ class PresetIn(BaseModel):
 
 @app.post("/api/cameras/{cid}/ptz/presets")
 def ptz_set_preset(cid: int, body: PresetIn, _=Admin):
-    cam = _ptz(cid)
-    token = _ptz_call(lambda: cam.set_preset(body.name))
+    c = _ptz(cid)
+    token = _ptz_call(lambda: c.set_preset(body.name))
     return {"token": token}
+
+
+# ====================================================================== mosaicos desenhados pelo usuário
+class LayoutIn(BaseModel):
+    name: str
+    c: int
+    r: int
+    t: list[list[int]]
+
+
+def _valid_layout(body: LayoutIn) -> dict:
+    """Confere a grade: quadros dentro dela e sem sobreposição."""
+    if not (1 <= body.c <= 12 and 1 <= body.r <= 12) or not (1 <= len(body.t) <= 64):
+        raise HTTPException(400, "Grade inválida (até 12×12 e 64 quadros)")
+    used = set()
+    tiles = []
+    for t in body.t:
+        if len(t) != 4:
+            raise HTTPException(400, "Quadro inválido")
+        x, y, w, h = t
+        if w < 1 or h < 1 or x < 0 or y < 0 or x + w > body.c or y + h > body.r:
+            raise HTTPException(400, "Quadro fora da grade")
+        cells = {(i, j) for i in range(x, x + w) for j in range(y, y + h)}
+        if cells & used:
+            raise HTTPException(400, "Quadros sobrepostos")
+        used |= cells
+        tiles.append([x, y, w, h])
+    return {"c": body.c, "r": body.r, "t": tiles}
+
+
+@app.get("/api/layouts")
+def list_layouts(user=User):
+    rows = db.query("SELECT id, name, data FROM layouts WHERE user_id = ? ORDER BY id", (user["id"],))
+    for r in rows:
+        r.update(json.loads(r.pop("data")))
+    return rows
+
+
+@app.post("/api/layouts")
+def save_layout(body: LayoutIn, user=User):
+    data = _valid_layout(body)
+    lid = db.execute("INSERT INTO layouts (user_id, name, data, created_at) VALUES (?,?,?,?)",
+                     (user["id"], body.name.strip()[:40] or "Meu mosaico", db.dumps(data), time.time()))
+    return {"id": lid, "name": body.name, **data}
+
+
+@app.delete("/api/layouts/{lid}")
+def delete_layout(lid: int, user=User):
+    db.execute("DELETE FROM layouts WHERE id = ? AND user_id = ?", (lid, user["id"]))
+    return {"ok": True}
 
 
 # ====================================================================== favoritos (mosaicos salvos)

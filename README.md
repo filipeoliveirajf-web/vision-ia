@@ -11,7 +11,10 @@ genéricas ONVIF…), mesmo câmeras simples sem inteligência embarcada.
 | Visualização | Mosaicos de 1, 4, 6, 8, 9, 10, 13, 16 e 25 câmeras (com quadros grandes e pequenos), lista de câmeras por grupo, arrastar e soltar, favoritos e tour automático; todas as câmeras por uma única conexão |
 | Multitelas | Botão "Nova janela" abre mosaicos extras para arrastar a outros monitores (cada janela com mosaico próprio; reabre nas mesmas posições) |
 | DVR/NVR | Adiciona todas as câmeras do gravador de uma vez com os nomes cadastrados nele (Intelbras/Dahua, Hikvision; outras marcas via ONVIF) e assiste/exporta as gravações do próprio aparelho (Intelbras/Dahua e Hikvision) |
-| PTZ | Setas, zoom, velocidade e presets por ONVIF (porta ONVIF no cadastro da câmera) |
+| PTZ | Setas, zoom, foco, íris, velocidade e presets: comando nativo Intelbras/Dahua (também pelo canal do NVR), ISAPI Hikvision ou ONVIF, escolhido automaticamente |
+| Qualidade | Por câmera: ao vivo automático (extra nos quadros pequenos, principal em HD nos grandes), sempre principal ou sempre extra; botão HD/SD em cada quadro; analíticos no fluxo extra ou principal |
+| Mosaico próprio | Editor em grade: arraste para criar quadros grandes; fica salvo por usuário |
+| Histórico de placas | Todas as leituras como texto, uma linha por placa por dia (primeira/última leitura, quantidade, câmeras, foto); busca ao digitar tolerante a O/0, I/1, B/8; exportação CSV |
 | Gravação | Contínua, com FFmpeg copiando o vídeo da câmera sem recodificar (CPU mínima); trechos MP4 de 5 min, retenção por dias e/ou espaço |
 | Reprodução | Linha do tempo por dia, com marcas dos eventos; exportação de trecho em MP4 |
 | Cerca virtual | Áreas desenhadas na imagem: **intrusão**, **permanência** (tempo parado) e **lotação**; com horário de funcionamento |

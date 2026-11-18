@@ -63,8 +63,10 @@ def friendly_error(msg: str) -> str:
 
 
 class FFmpegReader:
-    def __init__(self, url: str):
+    def __init__(self, url: str, max_width: int = MAX_WIDTH, max_fps: int = MAX_FPS):
         self.url = url
+        self.max_width = max_width
+        self.max_fps = max_fps
         self.proc: subprocess.Popen | None = None
         self.width = self.height = 0
         self.codec = ""
@@ -78,13 +80,13 @@ class FFmpegReader:
             return False
         w, h = int(info["width"]), int(info["height"])
         self.codec = info.get("codec_name", "")
-        if w > MAX_WIDTH:
-            h = int(round(h * MAX_WIDTH / w / 2) * 2)
-            w = MAX_WIDTH
+        if w > self.max_width:
+            h = int(round(h * self.max_width / w / 2) * 2)
+            w = self.max_width
         self.width, self.height = w, h
         low_delay = ["-fflags", "nobuffer", "-flags", "low_delay"] if self.url.startswith("rtsp") else []
         cmd = [config.FFMPEG, *low_delay, *_ffmpeg_input_args(self.url),
-               "-map", "0:v:0", "-an", "-vf", f"fps={MAX_FPS},scale={w}:{h}",
+               "-map", "0:v:0", "-an", "-vf", f"fps={self.max_fps},scale={w}:{h}",
                "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
         try:
             self.proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
