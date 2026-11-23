@@ -10,7 +10,7 @@ import os
 import shutil
 from pathlib import Path
 
-VERSION = "0.7.0"
+VERSION = "0.7.1"
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_FILE = Path(os.environ["VMS_CONFIG"]) if os.environ.get("VMS_CONFIG") else None
 
@@ -76,7 +76,13 @@ FFPROBE = _tool("ffprobe")
 # IA
 DETECTOR_MODEL = os.environ.get("VMS_DETECTOR_MODEL", "yolox_s.onnx")
 FACE_REC_MODEL = os.environ.get("VMS_FACE_REC_MODEL", "edgeface_xs_gamma_06.onnx")
-AI_THREADS = int(os.environ.get("VMS_AI_THREADS", "0"))  # 0 = automático
+AI_THREADS = int(os.environ.get("VMS_AI_THREADS", "0"))  # 0 = automático (metade dos núcleos)
+# Decodificação de vídeo pela placa de vídeo quando houver ("auto"); "none" desliga
+HWACCEL = os.environ.get("VMS_HWACCEL", "auto" if os.name == "nt" else "none")
+# Núcleos por processo de decodificação (limita CPU e memória de cada FFmpeg)
+DECODE_THREADS = int(os.environ.get("VMS_DECODE_THREADS", "2"))
+# Segundos que o vídeo continua sendo decodificado depois que ninguém mais assiste
+LIVE_IDLE_SECONDS = int(os.environ.get("VMS_LIVE_IDLE_SECONDS", "30"))
 
 # Leitura de placas: "BR" aplica as correções de placas brasileiras (antiga e Mercosul)
 PLATE_COUNTRY = os.environ.get("VMS_PLATE_COUNTRY", "BR")

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import os
 
 import onnxruntime as ort
 
@@ -27,8 +28,9 @@ def providers() -> list[str]:
 def session(model_file: str) -> ort.InferenceSession:
     opts = ort.SessionOptions()
     opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-    if config.AI_THREADS:
-        opts.intra_op_num_threads = config.AI_THREADS
+    # Deixa metade do processador livre para o vídeo e para o Windows
+    opts.intra_op_num_threads = config.AI_THREADS or max(1, (os.cpu_count() or 2) // 2)
+    opts.inter_op_num_threads = 1
     provs = providers()
     if "DmlExecutionProvider" in provs:
         # Exigências do DirectML

@@ -234,6 +234,12 @@ def probe_camera(body: ProbeIn, _=Admin):
 @app.get("/api/cameras/{cid}/snapshot.jpg")
 def snapshot(cid: int, overlay: bool = False, _=User):
     w = manager.get(cid)
+    if w and (w.frame is None or time.time() - w.frame_ts > 3 or not w.decoding):
+        w.touch(15)  # câmera em espera: liga o vídeo e aguarda a primeira imagem
+        for _i in range(40):
+            if w.decoding and w.frame is not None and time.time() - w.frame_ts < 3:
+                break
+            time.sleep(0.25)
     data = w.jpeg(overlay=overlay, quality=90) if w else None
     if not data:
         raise HTTPException(404, "Sem imagem")
@@ -247,12 +253,14 @@ async def live(cid: int, overlay: bool = True, fps: float = 10, _=User):
     if not w:
         raise HTTPException(404, "Câmera não encontrada")
     interval = 1 / max(1.0, min(fps, 25.0))
+    w.touch()
 
     async def gen():
         last = -1
         while True:
             if w.stop_event.is_set():
                 break
+            w.touch()
             if w.frame_seq != last:
                 last = w.frame_seq
                 data = await asyncio.to_thread(w.jpeg, overlay)
@@ -301,6 +309,7 @@ async def live_ws(ws: WebSocket):
                 w = manager.get(cam)
                 if not w:
                     continue
+                w.touch()
                 if hd:
                     w.request_hd()
                 seq = w.seq(hd)

@@ -9,10 +9,10 @@ import time
 import cv2
 import numpy as np
 
-from . import db, events
+from . import config, db, events
 from .analytics import CameraAnalytics
 from .recorder import Recorder
-from .video import FFmpegReader
+from .video import FFmpegReader, probe
 
 log = logging.getLogger("vms.camera")
 
@@ -37,6 +37,10 @@ class CameraWorker:
         self.hd_error = ""
         self.live_error = ""
         self.live_note = ""
+        # O vídeo só é decodificado quando alguém assiste ou os analíticos estão ligados
+        self.want_until = 0.0
+        self.decoding = False
+        self.last_check = 0.0
         self.record_enabled = bool(cam["record"])
         self.analytics = CameraAnalytics(self.id, self.name, json.loads(cam["analytics"] or "{}"))
 
@@ -71,10 +75,38 @@ class CameraWorker:
             self.cond.notify_all()
 
     # ------------------------------------------------------------------ leitura
+    def touch(self, seconds: float | None = None):
+        """Alguém está assistindo: mantém (ou começa) a decodificação por mais alguns segundos."""
+        self.want_until = max(self.want_until, time.time() + (seconds or config.LIVE_IDLE_SECONDS))
+
+    def needs_video(self) -> bool:
+        return bool(self.analytics.cfg.get("enabled")) or time.time() < self.want_until
+
+    def _standby_check(self):
+        """Em espera: só confere de tempos em tempos se a câmera responde (sem decodificar vídeo)."""
+        if time.time() - self.last_check < 60:
+            return
+        self.last_check = time.time()
+        info, err = probe(self.view_url)
+        if info:
+            self.live_error = ""
+            self.resolution = (int(info.get("width") or 0), int(info.get("height") or 0)) if not self.resolution[0] else self.resolution
+            self.frame_ts = time.time()
+            self._mark_online()
+        else:
+            self._fail(err)
+
     def _read_loop(self):
         backoff = 1
         failures = 0
         while not self.stop_event.is_set():
+            if not self.needs_video():
+                self.decoding = False
+                self.fps = 0.0
+                self._standby_check()
+                self.stop_event.wait(1)
+                continue
+            self.decoding = True
             # No fluxo principal, mantém mais resolução (serve também como HD)
             reader = FFmpegReader(self.view_url, max_width=1920 if self.view_url == self.main_url else 1280)
             if not reader.open():
@@ -92,7 +124,7 @@ class CameraWorker:
                 continue
             backoff, failures = 1, 0
             count, t_count = 0, time.time()
-            while not self.stop_event.is_set():
+            while not self.stop_event.is_set() and self.needs_video():
                 frame = reader.read()
                 if frame is None:
                     break
@@ -109,6 +141,9 @@ class CameraWorker:
                     self.fps = count / (time.time() - t_count)
                     count, t_count = 0, time.time()
             reader.close()
+            if not self.needs_video():
+                self.last_check = time.time()  # acabou de ver vídeo: está online
+                continue
             if not self.stop_event.is_set():
                 self._fail(reader.error)
                 self.stop_event.wait(1)
@@ -251,6 +286,7 @@ class CameraWorker:
             "live_note": self.live_note,
             "live_source": "secundário" if self.view_url == self.sub_url and self.sub_url else "principal",
             "hd_active": self.hd_ready() and self.view_url != self.main_url,
+            "decoding": self.decoding,
             "hd_error": self.hd_error,
             "analytics_ms": round(self.analytics.stats["last_ms"], 1),
             "zone_counts": self.analytics.zone_counts,

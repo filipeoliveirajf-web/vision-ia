@@ -611,8 +611,9 @@ routes["sistema"] = async () => {
         <div>Processadores: ${s.cpu_count} · carga: ${s.load.map((x) => x.toFixed(2)).join(" / ")}</div>
         <div>Aceleração da IA: ${esc(s.ai_providers.join(", "))}</div>
         <div>Modelo de detecção: ${esc(s.detector_model)} · reconhecimento facial: ${esc(s.face_model)}</div>
-        <table><thead><tr><th>Câmera</th><th>FPS</th><th>Análise (ms)</th></tr></thead><tbody>
-        ${Object.values(s.cameras).map((c) => `<tr><td>${esc(camName(c.id))}</td><td>${c.fps}</td><td>${c.analytics_ms}</td></tr>`).join("")}</tbody></table></div>
+        <table><thead><tr><th>Câmera</th><th>Vídeo</th><th>FPS</th><th>Análise (ms)</th></tr></thead><tbody>
+        ${Object.values(s.cameras).map((c) => `<tr><td>${esc(camName(c.id))}</td><td>${c.decoding ? "processando" : "em espera"}</td><td>${c.fps}</td><td>${c.analytics_ms}</td></tr>`).join("")}</tbody></table>
+        <p class="muted" style="font-size:12px;margin:0">${Object.values(s.cameras).filter((c) => c.decoding).length} de ${Object.keys(s.cameras).length} câmeras processando vídeo agora. As demais ficam em espera (só gravam) até alguém assistir ou ligar os analíticos.</p></div>
       <div class="card stack"><h3>Armazenamento</h3>
         <div>Gravações: ${fmtBytes(st.recordings_bytes)}</div>
         <div>Disco: ${fmtBytes(st.disk_free)} livres de ${fmtBytes(st.disk_total)}</div>

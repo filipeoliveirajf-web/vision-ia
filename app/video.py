@@ -85,8 +85,12 @@ class FFmpegReader:
             w = self.max_width
         self.width, self.height = w, h
         low_delay = ["-fflags", "nobuffer", "-flags", "low_delay"] if self.url.startswith("rtsp") else []
-        cmd = [config.FFMPEG, *low_delay, *_ffmpeg_input_args(self.url),
-               "-map", "0:v:0", "-an", "-vf", f"fps={self.max_fps},scale={w}:{h}",
+        # decodificação: poucos núcleos por câmera e, se houver, pela placa de vídeo (com volta automática ao CPU)
+        dec = ["-threads", str(config.DECODE_THREADS)]
+        if config.HWACCEL and config.HWACCEL != "none":
+            dec += ["-hwaccel", config.HWACCEL]
+        cmd = [config.FFMPEG, *low_delay, *dec, *_ffmpeg_input_args(self.url),
+               "-map", "0:v:0", "-an", "-filter_threads", "1", "-vf", f"fps={self.max_fps},scale={w}:{h}",
                "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
         try:
             self.proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,

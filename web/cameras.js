@@ -53,7 +53,7 @@ routes["cameras"] = async () => {
       <td>${esc(c.name)}</td>
       <td>${esc(c.group_name || "Grupo Padrão")}</td>
       <td>${c.recorder ? `${esc(c.recorder.name)}<div class="muted" style="font-size:12px">canal ${c.channel}</div>` : esc(parseRtsp(c.main_url)?.ip || "—")}</td>
-      <td>${!c.enabled ? `<span class="badge">desativada</span>` : s.online ? `<span class="badge ok">online · ${s.fps} fps</span>` : `<span class="badge danger">sem sinal</span>`}
+      <td>${!c.enabled ? `<span class="badge">desativada</span>` : s.online ? (s.decoding ? `<span class="badge ok">online · ${s.fps} fps</span>` : `<span class="badge ok" title="Ninguém assistindo e analíticos desligados: o vídeo só é processado quando necessário">online · em espera</span>`) : `<span class="badge danger">sem sinal</span>`}
         ${s.live_error && !s.online ? `<div class="muted" style="font-size:12px">${esc(s.live_error)}</div>` : ""}
         ${s.live_note ? `<div class="muted" style="font-size:12px">${esc(s.live_note)}</div>` : ""}</td>
       <td>${s.resolution?.[0] ? s.resolution.join("×") : "—"}</td>

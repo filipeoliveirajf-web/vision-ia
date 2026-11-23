@@ -43,12 +43,32 @@ def run_worker():
     uvicorn.run(app, host=config.HOST, port=config.PORT, log_config=None, access_log=False)
 
 
+def _kill_leftovers(log):
+    """Windows: encerra FFmpeg desta instalação que tenham sobrado de uma execução anterior."""
+    if os.name != "nt":
+        return
+    folder = str(ROOT / "ffmpeg")
+    script = ("Get-Process ffmpeg, ffprobe -ErrorAction SilentlyContinue | "
+              f"Where-Object {{ $_.Path -and $_.Path.StartsWith('{folder}', 'OrdinalIgnoreCase') }} | "
+              "ForEach-Object { $_.Id; Stop-Process -Id $_.Id -Force }")
+    try:
+        r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                           capture_output=True, text=True, timeout=30,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        n = len([x for x in r.stdout.split() if x.strip().isdigit()])
+        if n:
+            log.warning("encerrados %s processos do FFmpeg que tinham sobrado", n)
+    except Exception as e:  # noqa: BLE001
+        log.warning("não foi possível verificar processos antigos do FFmpeg: %s", e)
+
+
 def run_supervisor(config_path: str | None):
     """Reinicia o servidor se ele encerrar com erro (o Agendador do Windows nem sempre faz isso)."""
     config = setup_logging("supervisor.log")
     from app.winjob import kill_on_close_job
 
     log = logging.getLogger("vms.supervisor")
+    _kill_leftovers(log)
     assign = kill_on_close_job()  # o servidor é encerrado junto com o supervisor
     cmd = [sys.executable, str(ROOT / "vision_ia.py"), "--worker"]
     if config_path:
