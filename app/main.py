@@ -216,6 +216,83 @@ def update_analytics(cid: int, cfg: dict, _=Admin):
     return cfg
 
 
+@app.post("/api/cameras/{cid}/lpr/test")
+def lpr_test(cid: int, _=Admin):
+    """Lê as placas da imagem atual da câmera (fluxo principal) e devolve o resultado com a foto marcada."""
+    import base64
+
+    from .analytics import roi_pixels
+
+    w = manager.get(cid)
+    if not w:
+        raise HTTPException(404, "Câmera não encontrada ou desativada")
+    w.touch(60)
+    use_hd = w.view_url != w.main_url
+    frame, source = None, ""
+    deadline = time.time() + 15
+    while time.time() < deadline and frame is None:
+        if use_hd:
+            w.request_hd(viewer=False)
+            if w.hd_ready():
+                frame, source = w.hd_frame, "principal"
+        elif w.frame is not None and time.time() - w.frame_ts < 3:
+            frame, source = w.frame, "principal"
+        if frame is None:
+            time.sleep(0.2)
+    note = ""
+    if frame is None and w.frame is not None and time.time() - w.frame_ts < 5:
+        frame, source = w.frame, "extra"
+        note = f"O fluxo principal não respondeu ({w.hd_error or 'sem imagem'}); teste feito no fluxo extra, de baixa resolução."
+    if frame is None:
+        raise HTTPException(503, f"Sem imagem da câmera agora: {w.live_error or w.hd_error or 'aguarde e tente de novo'}")
+    frame = frame.copy()
+    lcfg = w.analytics.cfg["lpr"]
+    min_conf = float(lcfg.get("min_confidence", 0.6))
+    fh, fw = frame.shape[:2]
+    x1, y1, x2, y2 = roi_pixels(lcfg.get("roi"), fw, fh)
+    t0 = time.time()
+    try:
+        reads = AIService.plates().read(frame[y1:y2, x1:x2], scan=True)
+    except Exception as e:  # noqa: BLE001
+        log.exception("teste de leitura de placas")
+        raise HTTPException(500, f"Falha ao carregar o leitor de placas: {e}")
+    ms = (time.time() - t0) * 1000
+    img = frame.copy()
+    thick = max(2, fw // 640)
+    if lcfg.get("roi"):
+        cv2.rectangle(img, (x1, y1), (x2 - 1, y2 - 1), (0, 220, 255), thick)
+    plates = []
+    for p in reads:
+        b = (p.box + np.array([x1, y1, x1, y1])).astype(int)
+        ok = p.confidence >= min_conf and p.valid_br
+        color = (80, 220, 80) if ok else (0, 160, 255)
+        cv2.rectangle(img, (int(b[0]), int(b[1])), (int(b[2]), int(b[3])), color, thick)
+        cv2.putText(img, f"{p.text} {p.confidence * 100:.0f}%", (int(b[0]), max(20, int(b[1]) - 8)),
+                    cv2.FONT_HERSHEY_SIMPLEX, max(0.6, fw / 1600), color, thick)
+        plates.append({"text": p.text, "confidence": round(p.confidence, 3), "valid_br": p.valid_br,
+                       "box": b.tolist(), "width_px": int(b[2] - b[0]), "accepted": ok})
+    plates.sort(key=lambda x: -x["confidence"])
+    scale = min(1.0, 1280 / fw)
+    if scale < 1:
+        img = cv2.resize(img, (int(fw * scale), int(fh * scale)), interpolation=cv2.INTER_AREA)
+    ok_, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    tips = []
+    if source == "extra" or fw < 1000:
+        tips.append(f"A imagem usada tem só {fw}×{fh}. Para ler placas, use uma câmera com fluxo principal de 1080p ou mais.")
+    if not plates:
+        tips.append("Nenhuma placa encontrada. Confira se há um veículo com a placa visível na imagem agora.")
+    small = [p for p in plates if p["width_px"] < 70]
+    if small:
+        tips.append(f"Placa pequena na imagem ({small[0]['width_px']} px de largura). O ideal é 100 px ou mais: "
+                    "aproxime o zoom da câmera ou desenhe a área de leitura perto do portão.")
+    if plates and not any(p["accepted"] for p in plates):
+        tips.append(f"Placas encontradas com confiança abaixo de {min_conf * 100:.0f}% ou fora do padrão brasileiro. "
+                    "Ajuste o foco, o ângulo (até ~30°) e a iluminação noturna (IR).")
+    return {"source": source, "resolution": [fw, fh], "ms": round(ms), "plates": plates, "note": note,
+            "tips": tips, "min_confidence": min_conf, "roi": lcfg.get("roi"),
+            "image": "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode() if ok_ else ""}
+
+
 class ProbeIn(BaseModel):
     url: str
 

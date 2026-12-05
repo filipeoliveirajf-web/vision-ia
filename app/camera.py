@@ -33,6 +33,7 @@ class CameraWorker:
         self.hd_ts = 0.0
         self.hd_seq = 0
         self.hd_wanted_until = 0.0
+        self.hd_view_until = 0.0  # alguém assistindo em HD (senão só a leitura de placas usa: menos quadros)
         self.hd_thread: threading.Thread | None = None
         self.hd_error = ""
         self.live_error = ""
@@ -43,6 +44,7 @@ class CameraWorker:
         self.last_check = 0.0
         self.record_enabled = bool(cam["record"])
         self.analytics = CameraAnalytics(self.id, self.name, json.loads(cam["analytics"] or "{}"))
+        self.analytics.hd_source = self._hd_for_plates
 
         self.frame: np.ndarray | None = None
         self.frame_ts = 0.0
@@ -191,24 +193,31 @@ class CameraWorker:
             self.stop_event.wait(max(0.0, interval - (time.time() - t0)))
 
     # ------------------------------------------------------------------ fluxo principal (HD) sob demanda
-    def request_hd(self):
-        """Mantém o fluxo principal aberto por mais alguns segundos (chamado enquanto há quem assista)."""
+    def request_hd(self, viewer: bool = True):
+        """Mantém o fluxo principal aberto por mais alguns segundos (enquanto há quem assista ou leia placas)."""
         if self.view_url == self.main_url:
             return  # o fluxo dos analíticos já é o principal
         self.hd_wanted_until = time.time() + 10
+        if viewer:
+            self.hd_view_until = time.time() + 10
         if not self.hd_thread or not self.hd_thread.is_alive():
             self.hd_thread = threading.Thread(target=self._hd_loop, name=f"hd-{self.id}", daemon=True)
             self.hd_thread.start()
 
+    def _hd_fps(self) -> int:
+        return 20 if time.time() < self.hd_view_until else 8
+
     def _hd_loop(self):
         while not self.stop_event.is_set() and time.time() < self.hd_wanted_until:
-            reader = FFmpegReader(self.main_url, max_width=1920, max_fps=20)
+            fps = self._hd_fps()
+            # Só para a leitura de placas: resolução total (placas pequenas) e poucos quadros por segundo
+            reader = FFmpegReader(self.main_url, max_width=1920 if fps > 8 else 2688, max_fps=fps)
             if not reader.open():
                 self.hd_error = reader.error
                 self.stop_event.wait(3)
                 continue
             self.hd_error = ""
-            while not self.stop_event.is_set() and time.time() < self.hd_wanted_until:
+            while not self.stop_event.is_set() and time.time() < self.hd_wanted_until and self._hd_fps() == fps:
                 frame = reader.read()
                 if frame is None:
                     self.hd_error = reader.error
@@ -217,6 +226,13 @@ class CameraWorker:
                 self.hd_seq += 1
             reader.close()
         self.hd_frame = None
+
+    def _hd_for_plates(self):
+        """Quadro do fluxo principal para a leitura de placas (None = usar o quadro analisado)."""
+        if self.view_url == self.main_url:
+            return None
+        self.request_hd(viewer=False)
+        return self.hd_frame if self.hd_ready() else None
 
     def hd_ready(self) -> bool:
         if self.view_url == self.main_url:
@@ -290,6 +306,7 @@ class CameraWorker:
             "hd_error": self.hd_error,
             "analytics_ms": round(self.analytics.stats["last_ms"], 1),
             "zone_counts": self.analytics.zone_counts,
+            "lpr": self.analytics.lpr_info if self.analytics.cfg["lpr"].get("enabled") else None,
         }
 
 

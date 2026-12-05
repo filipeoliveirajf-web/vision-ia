@@ -1,4 +1,10 @@
-"""Leitura de placas (LPR): detector de placas + OCR, com regras de placas brasileiras."""
+"""Leitura de placas (LPR): detector de placas + OCR, com regras de placas brasileiras.
+
+Placas costumam ocupar poucos pixels da imagem. Por isso:
+- o OCR sempre lê o recorte na resolução original (nunca da imagem reduzida);
+- imagens grandes são varridas em partes sobrepostas (detector de 640 px), além de uma
+  passada na imagem inteira para placas grandes (veículo perto da câmera).
+"""
 from __future__ import annotations
 
 import re
@@ -15,9 +21,11 @@ _BR_PATTERN = re.compile(r"^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$")
 _TO_LETTER = {"0": "O", "1": "I", "2": "Z", "4": "A", "5": "S", "6": "G", "7": "T", "8": "B"}
 _TO_DIGIT = {v: k for k, v in _TO_LETTER.items()} | {"Q": "0", "D": "0", "U": "0", "L": "1"}
 
-
 # Modelos de placa são pequenos: rodam no processador (evita conflito com a placa de vídeo)
 _CPU = ["CPUExecutionProvider"]
+
+TILE = 720       # tamanho de cada parte na varredura (px da imagem original)
+OVERLAP = 160    # sobreposição entre partes (uma placa cortada ao meio aparece inteira na vizinha)
 
 
 @dataclass
@@ -26,6 +34,7 @@ class PlateRead:
     confidence: float
     box: np.ndarray  # na imagem recebida
     valid_br: bool
+    det_score: float = 0.0
 
 
 def normalize_br(text: str) -> tuple[str, bool]:
@@ -41,20 +50,53 @@ def normalize_br(text: str) -> tuple[str, bool]:
     return t, bool(_BR_PATTERN.match(t))
 
 
+def _positions(size: int) -> list[int]:
+    if size <= TILE:
+        return [0]
+    step = TILE - OVERLAP
+    pos = list(range(0, size - TILE, step)) + [size - TILE]
+    return sorted(set(pos))
+
+
+def _iou(a, b) -> float:
+    ix1, iy1, ix2, iy2 = max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
+    inter = max(0, ix2 - ix1) * max(0, iy2 - iy1)
+    if not inter:
+        return 0.0
+    area = lambda r: (r[2] - r[0]) * (r[3] - r[1])  # noqa: E731
+    # Também junta caixas contidas uma na outra (placa cortada na borda de uma parte)
+    return max(inter / (area(a) + area(b) - inter), inter / min(area(a), area(b)) * 0.9)
+
+
+def _nms(boxes: list[tuple[float, float, float, float, float]], thr=0.45):
+    out = []
+    for b in sorted(boxes, key=lambda x: (x[2] - x[0]) * (x[3] - x[1]) * x[4], reverse=True):
+        if all(_iou(b, k) < thr for k in out):
+            out.append(b)
+    return out
+
+
 class PlateReader:
     def __init__(self):
         from fast_plate_ocr import LicensePlateRecognizer
         from open_image_models.detection.factory import create_detector
 
         m = config.MODELS_DIR
-        local_det = m / "yolo-v9-t-384-license-plates-end2end.onnx"
+        conf = 0.3
+
+        def det(local: str, hub: str):
+            path = m / local
+            if path.exists():
+                return create_detector(path, backend="yolo_v9", class_labels=["placa"], conf_thresh=conf,
+                                       providers=_CPU)
+            return create_detector(hub, conf_thresh=conf, providers=_CPU)
+
+        self.detector = det("yolo-v9-t-384-license-plates-end2end.onnx", "yolo-v9-t-384-license-plate-end2end")
+        try:
+            self.detector_big = det("yolo-v9-t-640-license-plates-end2end.onnx", "yolo-v9-t-640-license-plate-end2end")
+        except Exception:  # noqa: BLE001 - sem o modelo de 640 px, usa só o de 384
+            self.detector_big = None
         local_ocr = m / "cct_xs_v2_global.onnx"
-        if local_det.exists():
-            self.detector = create_detector(
-                local_det, backend="yolo_v9", class_labels=["placa"], conf_thresh=0.4, providers=_CPU
-            )
-        else:
-            self.detector = create_detector("yolo-v9-t-384-license-plate-end2end", conf_thresh=0.4, providers=_CPU)
         if local_ocr.exists():
             self.ocr = LicensePlateRecognizer(
                 onnx_model_path=str(local_ocr), plate_config_path=str(m / "cct_xs_v2_global_plate_config.yaml"),
@@ -64,25 +106,49 @@ class PlateReader:
             self.ocr = LicensePlateRecognizer("cct-xs-v2-global-model", providers=_CPU)
         self.lock = threading.Lock()
 
-    def read(self, image: np.ndarray) -> list[PlateRead]:
+    # ------------------------------------------------------------------ detecção
+    def _detect(self, detector, image: np.ndarray, ox: int = 0, oy: int = 0):
+        out = []
+        for d in detector.predict(image):
+            b = d.bounding_box
+            out.append((b.x1 + ox, b.y1 + oy, b.x2 + ox, b.y2 + oy, float(getattr(d, "confidence", 0.5))))
+        return out
+
+    def detect(self, image: np.ndarray, scan: bool = False):
+        """Caixas das placas (x1, y1, x2, y2, score). scan=True varre imagens grandes em partes."""
+        h, w = image.shape[:2]
+        big = self.detector_big or self.detector
+        if not scan or max(h, w) <= TILE * 1.15:
+            # Recorte de veículo ou imagem pequena: uma passada só
+            det = big if max(h, w) > 520 else self.detector
+            return _nms(self._detect(det, image))
+        boxes = self._detect(big, image)  # placas grandes (perto da câmera)
+        for y in _positions(h):
+            for x in _positions(w):
+                boxes += self._detect(big, image[y:y + TILE, x:x + TILE], x, y)
+        return _nms(boxes)
+
+    # ------------------------------------------------------------------ leitura
+    def read(self, image: np.ndarray, scan: bool = False) -> list[PlateRead]:
         results: list[PlateRead] = []
+        h, w = image.shape[:2]
         with self.lock:
-            dets = self.detector.predict(image)
-            for d in dets:
-                b = d.bounding_box
-                x1, y1, x2, y2 = max(0, b.x1), max(0, b.y1), b.x2, b.y2
-                crop = image[y1:y2, x1:x2]
-                if crop.size == 0 or (x2 - x1) < 20:
+            for x1, y1, x2, y2, score in self.detect(image, scan):
+                x1, y1 = max(0, int(x1)), max(0, int(y1))
+                x2, y2 = min(w, int(x2)), min(h, int(y2))
+                if (x2 - x1) < 14 or (y2 - y1) < 5:
                     continue
-                pred = self.ocr.run(crop, return_confidence=True)
-                text, conf = _parse_ocr(pred)
+                # Pequena margem: caixa justa demais corta a borda dos caracteres e confunde o OCR
+                dx, dy = int((x2 - x1) * 0.05), int((y2 - y1) * 0.15) + 1
+                crop = image[max(0, y1 - dy):min(h, y2 + dy), max(0, x1 - dx):min(w, x2 + dx)]
+                text, conf = _parse_ocr(self.ocr.run(crop, return_confidence=True))
                 if not text:
                     continue
                 if config.PLATE_COUNTRY == "BR":
                     text, valid = normalize_br(text)
                 else:
                     valid = False
-                results.append(PlateRead(text, conf, np.array([x1, y1, x2, y2], float), valid))
+                results.append(PlateRead(text, conf, np.array([x1, y1, x2, y2], float), valid, score))
         return results
 
 

@@ -390,7 +390,18 @@ routes["analiticos"] = async (params) => {
       ctx.lineTo(mx - nx * s * 0.5 - dx / len * s * 0.4, my - ny * s * 0.5 - dy / len * s * 0.4); ctx.stroke();
       ctx.fillStyle = "#fff"; ctx.fillText(`${l.name} (seta = entrada)`, ax, ay - 6);
     }
-    if (drawing?.points?.length) {
+    const roi = cfg.lpr?.enabled && cfg.lpr.roi;
+    if (roi) {
+      const [rx1, ry1] = px([roi[0], roi[1]]), [rx2, ry2] = px([roi[2], roi[3]]);
+      ctx.save(); ctx.setLineDash([lw * 4, lw * 3]); ctx.strokeStyle = "#f2c200";
+      ctx.strokeRect(rx1, ry1, rx2 - rx1, ry2 - ry1); ctx.restore();
+      ctx.fillStyle = "#f2c200"; ctx.fillText("Área de leitura de placas", rx1 + 4, ry1 + Math.max(16, cv.width / 55));
+    }
+    if (drawing?.points?.length && tool === "roi") {
+      const a = px(drawing.points[0]);
+      for (const p of drawing.points) { ctx.fillStyle = "#f2c200"; ctx.fillRect(px(p)[0] - 5, px(p)[1] - 5, 10, 10); }
+      ctx.fillStyle = "#f2c200"; ctx.fillText("Agora clique no canto oposto", a[0] + 8, a[1] - 8);
+    } else if (drawing?.points?.length) {
       ctx.strokeStyle = "#2ea043"; ctx.beginPath();
       drawing.points.forEach((p, i) => (i ? ctx.lineTo(...px(p)) : ctx.moveTo(...px(p))));
       ctx.stroke();
@@ -404,12 +415,17 @@ routes["analiticos"] = async (params) => {
   cv.addEventListener("click", (e) => {
     if (!tool) return;
     drawing.points.push(pos(e));
-    if (tool === "line" && drawing.points.length === 2) finish();
+    if ((tool === "line" || tool === "roi") && drawing.points.length === 2) finish();
     draw();
   });
   cv.addEventListener("dblclick", (e) => { e.preventDefault(); if (tool === "zone") finish(); });
   function finish() {
-    if (tool === "zone") {
+    if (tool === "roi") {
+      const [a, b] = drawing.points;
+      const r = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
+      if (r[2] - r[0] < 0.03 || r[3] - r[1] < 0.03) toast("Área muito pequena: clique em dois cantos opostos");
+      else { cfg.lpr.roi = r; cfg.lpr.enabled = true; }
+    } else if (tool === "zone") {
       const pts = drawing.points.filter((p, i, a) => i === 0 || Math.hypot(p[0] - a[i - 1][0], p[1] - a[i - 1][1]) > 0.005);
       if (pts.length >= 3) {
         const z = { id: uid(), name: `Área ${cfg.zones.length + 1}`, points: pts, classes: ["pessoa"], mode: "intrusao", dwell_seconds: 10, max_objects: 0, schedule: null };
@@ -459,6 +475,26 @@ routes["analiticos"] = async (params) => {
     return w;
   }
 
+  async function lprTest(btn) {
+    btn.disabled = true; const label = btn.textContent; btn.textContent = "Lendo…";
+    try {
+      // Aplica a área e a confiança atuais antes do teste
+      const saved = await api(`/api/cameras/${cam.id}/analytics`, { method: "PUT", body: cfg });
+      cam.analytics = saved; cfg = structuredClone(saved); renderList();
+      const r = await api(`/api/cameras/${cam.id}/lpr/test`, { method: "POST" });
+      const rows = r.plates.map((p) => `<tr><td><b class="plate-text">${esc(p.text)}</b></td><td>${Math.round(p.confidence * 100)}%</td>
+        <td>${p.valid_br ? "sim" : "não"}</td><td>${p.width_px} px</td><td>${p.accepted ? '<span class="badge ok">seria registrada</span>' : '<span class="badge warn">ignorada</span>'}</td></tr>`).join("");
+      openModal(`<h3>Teste de leitura de placas: ${esc(cam.name)}</h3>
+        <p class="muted">Imagem do fluxo ${esc(r.source)} (${r.resolution[0]}×${r.resolution[1]}), lida em ${r.ms} ms${r.roi ? ", só na área de leitura" : ""}.</p>
+        ${r.note ? `<p class="warn-text">${esc(r.note)}</p>` : ""}
+        ${r.image ? `<img src="${r.image}" alt="Imagem analisada" style="width:100%;border-radius:6px;margin:6px 0">` : ""}
+        ${r.plates.length ? `<table><thead><tr><th>Placa</th><th>Confiança</th><th>Padrão BR</th><th>Largura</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : ""}
+        ${r.tips.map((t) => `<p class="muted" style="margin:6px 0">• ${esc(t)}</p>`).join("")}
+        <div class="row" style="justify-content:flex-end"><button class="modal-close auto">Fechar</button></div>`);
+    } catch (e) { showError(e); }
+    finally { btn.disabled = false; btn.textContent = label; renderSide(); draw(); }
+  }
+
   function renderSide() {
     const side = $("#side", el);
     side.innerHTML = "";
@@ -473,10 +509,21 @@ routes["analiticos"] = async (params) => {
 
     const lpr = h(`<div class="card stack"><h3>Leitura de placas (LPR)</h3>
       <label class="inline"><input type="checkbox" data-k="enabled" ${cfg.lpr.enabled ? "checked" : ""}> Ler placas</label>
-      <label>Modo<select data-k="mode"><option value="veiculos" ${cfg.lpr.mode === "veiculos" ? "selected" : ""}>Nos veículos detectados (câmera de visão geral)</option>
-        <option value="quadro_inteiro" ${cfg.lpr.mode === "quadro_inteiro" ? "selected" : ""}>Na imagem inteira (câmera dedicada de portaria)</option></select></label>
-      <label>Confiança mínima<input type="number" step="0.05" min="0.3" max="1" data-k="min_confidence" value="${cfg.lpr.min_confidence}"></label></div>`);
+      <label>Onde procurar as placas<select data-k="mode"><option value="veiculos" ${cfg.lpr.mode === "veiculos" ? "selected" : ""}>Nos veículos detectados (câmera de visão geral)</option>
+        <option value="quadro_inteiro" ${cfg.lpr.mode === "quadro_inteiro" ? "selected" : ""}>Na área de leitura / imagem inteira (portaria, câmera dedicada)</option></select></label>
+      <label>Confiança mínima (0,6 recomendado)<input type="number" step="0.05" min="0.3" max="1" data-k="min_confidence" value="${cfg.lpr.min_confidence}"></label>
+      <div class="row"><button class="auto" id="lpr-roi">${cfg.lpr.roi ? "Redesenhar área de leitura" : "Desenhar área de leitura"}</button>
+        ${cfg.lpr.roi ? '<button class="auto" id="lpr-roi-del">Usar imagem inteira</button>' : ""}
+        <button class="auto primary" id="lpr-test">Testar leitura agora</button></div>
+      <p class="muted" style="font-size:12px;margin:0">As placas são lidas no <b>fluxo principal</b> (alta resolução), mesmo que a detecção use o fluxo extra.
+        Para boa leitura a placa deve ter ~100 px de largura na imagem. A área de leitura (ex.: faixa do portão) deixa a leitura mais precisa e leve.</p></div>`);
     bind(lpr, cfg.lpr, "enabled"); bind(lpr, cfg.lpr, "mode"); bind(lpr, cfg.lpr, "min_confidence", Number);
+    $("#lpr-roi", lpr).addEventListener("click", () => {
+      tool = "roi"; drawing = { points: [] };
+      $("#hint", el).textContent = "Área de leitura: clique em um canto e depois no canto oposto do retângulo.";
+    });
+    $("#lpr-roi-del", lpr)?.addEventListener("click", () => { cfg.lpr.roi = null; renderSide(); draw(); });
+    $("#lpr-test", lpr).addEventListener("click", (e) => lprTest(e.target));
     side.append(lpr);
 
     const face = h(`<div class="card stack"><h3>Reconhecimento facial</h3>
@@ -485,6 +532,16 @@ routes["analiticos"] = async (params) => {
       <label class="inline"><input type="checkbox" data-k="alert_unknown" ${cfg.face.alert_unknown ? "checked" : ""}> Gerar evento para rosto desconhecido</label></div>`);
     bind(face, cfg.face, "enabled"); bind(face, cfg.face, "threshold", Number); bind(face, cfg.face, "alert_unknown");
     side.append(face);
+    // Ligar placas ou rostos liga também os analíticos da câmera (sem isso nada é processado)
+    for (const card of [lpr, face]) {
+      $('[data-k="enabled"]', card).addEventListener("change", (e) => {
+        if (e.target.checked && !cfg.enabled) {
+          cfg.enabled = true;
+          $('[data-k="enabled"]', g).checked = true;
+          toast("Analíticos desta câmera ligados. Clique em Salvar para aplicar.");
+        }
+      });
+    }
 
     for (const z of cfg.zones) {
       const r = h(`<div class="card rule ${z.id === selected ? "selected" : ""}">

@@ -14,6 +14,7 @@ get face_detection_yunet.onnx https://raw.githubusercontent.com/ShiqiYu/libfaced
 get edgeface_xs_gamma_06.onnx https://github.com/yakhyo/edgeface-onnx/releases/download/weights/edgeface_xs_gamma_06.onnx
 # Placas: detector e OCR (projetos open-image-models e fast-plate-ocr)
 get yolo-v9-t-384-license-plates-end2end.onnx https://github.com/ankandrew/open-image-models/releases/download/assets/yolo-v9-t-384-license-plates-end2end.onnx
+get yolo-v9-t-640-license-plates-end2end.onnx https://github.com/ankandrew/open-image-models/releases/download/assets/yolo-v9-t-640-license-plates-end2end.onnx
 get cct_xs_v2_global.onnx https://github.com/ankandrew/cnn-ocr-lp/releases/download/arg-plates/cct_xs_v2_global.onnx
 get cct_xs_v2_global_plate_config.yaml https://github.com/ankandrew/cnn-ocr-lp/releases/download/arg-plates/cct_xs_v2_global_plate_config.yaml
 echo "Modelos prontos."

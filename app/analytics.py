@@ -10,7 +10,7 @@ from datetime import datetime
 import cv2
 import numpy as np
 
-from . import db, events
+from . import config, db, events
 from .ai.detector import VEHICLES, Detector
 from .ai.tracker import Track, Tracker
 
@@ -23,14 +23,28 @@ DEFAULT_CONFIG = {
     "classes": ["pessoa", "carro", "moto", "onibus", "caminhao", "bicicleta"],
     "zones": [],
     "lines": [],
-    "lpr": {"enabled": False, "mode": "veiculos", "min_confidence": 0.8},
+    # roi: área de leitura [x1, y1, x2, y2] em frações da imagem (None = imagem inteira)
+    "lpr": {"enabled": False, "mode": "veiculos", "min_confidence": 0.6, "roi": None},
     "face": {"enabled": False, "threshold": 0.45, "alert_unknown": False},
 }
 
 
 def merged_config(cfg: dict | None) -> dict:
     out = {**DEFAULT_CONFIG, **(cfg or {})}
-    out["lpr"] = {**DEFAULT_CONFIG["lpr"], **(cfg or {}).get("lpr", {})}
+    old_lpr = (cfg or {}).get("lpr", {})
+    out["lpr"] = {**DEFAULT_CONFIG["lpr"], **old_lpr}
+    # Configurações antigas (sem área de leitura) usavam 0,8 como padrão: rigoroso demais para placas reais
+    if old_lpr and "roi" not in old_lpr and float(old_lpr.get("min_confidence", 0.8)) == 0.8:
+        out["lpr"]["min_confidence"] = 0.6
+    roi = out["lpr"].get("roi")
+    if roi is not None:
+        try:
+            x1, y1, x2, y2 = (min(1.0, max(0.0, float(v))) for v in roi)
+            out["lpr"]["roi"] = [min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)]
+            if out["lpr"]["roi"][2] - out["lpr"]["roi"][0] < 0.02 or out["lpr"]["roi"][3] - out["lpr"]["roi"][1] < 0.02:
+                out["lpr"]["roi"] = None
+        except (TypeError, ValueError):
+            out["lpr"]["roi"] = None
     out["face"] = {**DEFAULT_CONFIG["face"], **(cfg or {}).get("face", {})}
     return out
 
@@ -96,6 +110,24 @@ def _segments_cross(p1, p2, a, b) -> bool:
     return d1 * d2 < 0 and d3 * d4 < 0
 
 
+def roi_pixels(roi, w: int, h: int) -> tuple[int, int, int, int]:
+    """Área de leitura (frações) em pixels da imagem; sem área = imagem inteira."""
+    if not roi:
+        return 0, 0, w, h
+    return int(roi[0] * w), int(roi[1] * h), max(int(roi[0] * w) + 1, int(roi[2] * w)), max(int(roi[1] * h) + 1, int(roi[3] * h))
+
+
+def _cut(box, area, margin: int = 3) -> bool:
+    """A placa encosta na borda da área analisada (provavelmente cortada)."""
+    return (box[0] <= area[0] + margin or box[1] <= area[1] + margin
+            or box[2] >= area[2] - margin or box[3] >= area[3] - margin)
+
+
+def _similar(a: str, b: str) -> bool:
+    """Leituras da mesma placa que diferem em no máximo um caractere."""
+    return len(a) == len(b) and sum(x != y for x, y in zip(a, b)) <= 1
+
+
 def _in_schedule(rule: dict) -> bool:
     sch = rule.get("schedule")
     if not sch or not sch.get("start") or not sch.get("end"):
@@ -120,6 +152,13 @@ class CameraAnalytics:
         self.plate_votes: dict[int, dict[str, float]] = defaultdict(dict)
         self.zone_counts: dict[str, int] = {}
         self.stats = {"last_ms": 0.0, "frames": 0}
+        # Imagem em alta resolução (fluxo principal) para ler placas; definida pela câmera
+        self.hd_source = None
+        self.frame_votes: dict[str, list] = {}  # modo imagem inteira: texto -> [pontos, vezes, último]
+        self.plate_overlay: list[tuple[float, dict]] = []
+        self.lpr_scan_t = 0.0
+        self.lpr_prev: np.ndarray | None = None
+        self.lpr_info = {"source": "", "resolution": [0, 0], "last_ms": 0.0, "last_plate": "", "last_ts": 0.0}
 
     def update_config(self, cfg: dict):
         self.cfg = merged_config(cfg)
@@ -140,6 +179,9 @@ class CameraAnalytics:
         if cfg["face"]["enabled"]:
             self._faces(frame, tracks)
 
+        now = time.time()
+        self.plate_overlay = [(ts, o) for ts, o in self.plate_overlay if now - ts < 2]
+        overlay.extend(o for _, o in self.plate_overlay)
         for t in tracks:
             text = t.label
             color = (0, 200, 255) if t.label in VEHICLES else (0, 255, 0)
@@ -228,37 +270,110 @@ class CameraAnalytics:
                                    "direction": direction}, frame, t.box)
 
     # ------------------------------------------------------------------ placas
+    def _lpr_source(self, frame):
+        """Imagem para ler placas: a do fluxo principal (alta resolução) quando disponível."""
+        hd = None
+        if self.hd_source:
+            try:
+                hd = self.hd_source()
+            except Exception:  # noqa: BLE001
+                hd = None
+        src = hd if hd is not None else frame
+        self.lpr_info["source"] = "principal" if hd is not None else "analisado"
+        self.lpr_info["resolution"] = [src.shape[1], src.shape[0]]
+        return src
+
     def _lpr(self, frame, tracks: list[Track]):
         reader = AIService.plates()
-        min_conf = float(self.cfg["lpr"].get("min_confidence", 0.8))
+        lcfg = self.cfg["lpr"]
+        min_conf = float(lcfg.get("min_confidence", 0.6))
         h, w = frame.shape[:2]
-        if self.cfg["lpr"].get("mode") == "quadro_inteiro":
-            for p in reader.read(frame):
-                if p.confidence >= min_conf and (p.valid_br or len(p.text) >= 5):
-                    self._log_plate(frame, p.text, p.confidence, p.box)
-                    self._report_plate(frame, p.text, p.confidence, p.box, None)
+        src = self._lpr_source(frame)
+        sh, sw = src.shape[:2]
+        sx, sy = sw / w, sh / h
+        rx1, ry1, rx2, ry2 = roi_pixels(lcfg.get("roi"), sw, sh)
+        t0 = time.time()
+        if lcfg.get("mode") == "quadro_inteiro":
+            if not self._lpr_should_scan(src[ry1:ry2, rx1:rx2]):
+                return
+            for p in reader.read(src[ry1:ry2, rx1:rx2], scan=True):
+                box = p.box + np.array([rx1, ry1, rx1, ry1])
+                self._show_plate(box, p.text, sx, sy)
+                if p.confidence < min_conf * 0.75 or _cut(box, (rx1, ry1, rx2, ry2)) or not self._plausible(p):
+                    continue
+                best, score, count = self._frame_vote(p.text, p.confidence, p.valid_br)
+                if (count >= 2 and score >= 1.5) or (p.valid_br and p.confidence >= max(min_conf, 0.9)):
+                    self._log_plate(src, best, p.confidence, box)
+                    self._report_plate(src, best, p.confidence, box, None)
+            self.lpr_info["last_ms"] = round((time.time() - t0) * 1000, 1)
             return
         for t in tracks:
             if t.label not in VEHICLES or t.plate_reported:
                 continue
-            x1, y1, x2, y2 = t.box.astype(int)
-            if (x2 - x1) < 60:
+            x1, y1, x2, y2 = t.box * np.array([sx, sy, sx, sy])
+            cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+            if (x2 - x1) < 80 or not (rx1 <= cx <= rx2 and ry1 <= cy <= ry2):
                 continue
-            pad = int((x2 - x1) * 0.1)
-            cx1, cy1 = max(0, x1 - pad), max(0, y1 - pad)
-            crop = frame[cy1: min(h, y2 + pad), cx1: min(w, x2 + pad)]
+            # Margem generosa: o fluxo principal e o analisado não chegam exatamente no mesmo instante
+            px, py = (x2 - x1) * 0.25, (y2 - y1) * 0.25
+            cx1, cy1 = int(max(0, x1 - px)), int(max(0, y1 - py))
+            crop = src[cy1: int(min(sh, y2 + py)), cx1: int(min(sw, x2 + px))]
+            if crop.size == 0:
+                continue
             for p in reader.read(crop):
-                if p.confidence < min_conf * 0.75:
+                box = p.box + np.array([cx1, cy1, cx1, cy1])
+                self._show_plate(box, p.text, sx, sy)
+                # Placa cortada na borda da imagem (veículo entrando) gera leitura parcial: ignora
+                if p.confidence < min_conf * 0.75 or _cut(box, (0, 0, sw, sh)) or not self._plausible(p):
                     continue
                 votes = self.plate_votes[t.id]
                 votes[p.text] = votes.get(p.text, 0) + p.confidence + (0.5 if p.valid_br else 0)
                 best, score = max(votes.items(), key=lambda kv: kv[1])
                 t.plate, t.plate_conf = best, p.confidence
-                if score >= 2.0 or (p.valid_br and p.confidence >= min_conf):
+                # Duas leituras concordando, ou uma única muito confiável
+                if (score >= 2.0 and best == p.text) or (p.valid_br and p.confidence >= max(min_conf, 0.9)):
                     t.plate_reported = True
-                    box = p.box + np.array([cx1, cy1, cx1, cy1])
-                    self._log_plate(frame, best, p.confidence, box)
-                    self._report_plate(frame, best, p.confidence, box, t)
+                    self._log_plate(src, best, p.confidence, box)
+                    self._report_plate(src, best, p.confidence, box, t)
+        self.lpr_info["last_ms"] = round((time.time() - t0) * 1000, 1)
+
+    @staticmethod
+    def _plausible(p) -> bool:
+        """No Brasil só aceita o padrão de placa (antiga ou Mercosul); em outros países, 5 a 8 caracteres."""
+        if config.PLATE_COUNTRY == "BR":
+            return p.valid_br
+        return 5 <= len(p.text) <= 8
+
+    def _lpr_should_scan(self, region) -> bool:
+        """Varre a imagem no máximo 2x por segundo, e só quando algo se move (ou a cada 5 s)."""
+        now = time.time()
+        if now - self.lpr_scan_t < 0.5:
+            return False
+        small = cv2.cvtColor(cv2.resize(region, (160, 90), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+        moved = self.lpr_prev is None or float(cv2.absdiff(small, self.lpr_prev).mean()) > 1.5
+        self.lpr_prev = small
+        if not moved and now - self.lpr_scan_t < 5:
+            return False
+        self.lpr_scan_t = now
+        return True
+
+    def _frame_vote(self, text: str, conf: float, valid: bool):
+        """Junta leituras parecidas da mesma placa em poucos segundos e devolve a mais votada."""
+        now = time.time()
+        self.frame_votes = {k: v for k, v in self.frame_votes.items() if now - v[2] < 4}
+        key = next((k for k in self.frame_votes if _similar(k, text)), text)
+        v = self.frame_votes.setdefault(key, [0.0, 0, now, {}])
+        v[0] += conf + (0.5 if valid else 0)
+        v[1] += 1
+        v[2] = now
+        v[3][text] = v[3].get(text, 0) + conf + (0.5 if valid else 0)
+        best = max(v[3].items(), key=lambda kv: kv[1])[0]
+        return best, v[0], v[1]
+
+    def _show_plate(self, box, text: str, sx: float, sy: float):
+        b = (np.asarray(box, float) / np.array([sx, sy, sx, sy])).tolist()
+        self.plate_overlay.append((time.time(), {"box": b, "text": f"placa {text}", "color": (0, 255, 255)}))
+        self.lpr_info["last_plate"], self.lpr_info["last_ts"] = text, time.time()
 
     def _log_plate(self, frame, text: str, conf: float, box):
         """Registro diário de placas (uma linha por placa por dia, atualizada)."""
