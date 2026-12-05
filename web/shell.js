@@ -19,6 +19,19 @@ const ICONS = {
   info: '<circle cx="12" cy="12" r="9.5"/><path d="M12 11v6"/><circle cx="12" cy="7.6" r=".9" fill="currentColor"/>',
   home: '<path d="M3 11l9-7 9 7"/><path d="M5.5 9.5V20h13V9.5"/>',
   folder: '<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/>',
+  grid: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="4.5" rx="1.5"/><rect x="13.5" y="11" width="7" height="9.5" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/>',
+  pulse: '<path d="M3 12h4l2.5-6 4 12 2.5-6H21"/>',
+  report: '<path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/><path d="M9 17v-3M12 17v-6M15 17v-4"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.9-3.6 3.4-5.5 6.5-5.5s5.6 1.9 6.5 5.5"/><path d="M15.5 4.8a3.3 3.3 0 0 1 0 6.4M18 14.8c1.8.7 3 2.4 3.5 5.2"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  expand: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+  power: '<path d="M12 3v8"/><path d="M6.6 6.6a8 8 0 1 0 10.8 0"/>',
+  alert: '<path d="M12 3.5L2.5 20h19z"/><path d="M12 10v4.5"/><circle cx="12" cy="17.3" r=".8" fill="currentColor"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
+  car: '<path d="M4 16v-4l2-5h12l2 5v4"/><path d="M3 16h18v3h-3v-1.5H6V19H3z"/><circle cx="7.5" cy="13.5" r="1"/><circle cx="16.5" cy="13.5" r="1"/>',
+  person: '<circle cx="12" cy="5.5" r="2.5"/><path d="M8 21l1.2-7L7 13l1.5-4.5h7L17 13l-2.2 1 1.2 7"/>',
+  flame: '<path d="M12 21c-4 0-6.5-2.6-6.5-6.2 0-3.4 2.4-5.4 4-8 .4 2 1.4 3.2 2.8 3.8.2-2.6 1.4-4.8 3.2-6.6.2 3 3 5.2 3 9.6 0 4.1-2.7 7.4-6.5 7.4z"/>',
+  timeline: '<path d="M3 12h18"/><circle cx="7" cy="12" r="2"/><circle cx="14" cy="12" r="2"/><path d="M7 6v4M14 14v4M19 8v8"/>',
 };
 function icon(name) {
   return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ""}</svg>`;
@@ -147,23 +160,36 @@ if (EXTRA_WINDOW) {
 
 // ------------------------------------------------------------------ módulos e abas
 const MODULES = {
-  inicio: { title: "Início", icon: "home", fixed: true },
-  visualizacao: { title: "Visualização", icon: "eye", full: true },
-  gravacoes: { title: "Reprodução", icon: "play" },
-  eventos: { title: "Eventos", icon: "bell" },
-  contagem: { title: "Contagem de fluxo", icon: "chart" },
-  placas: { title: "Leitura de placas (LPR)", icon: "plate" },
-  pessoas: { title: "Reconhecimento facial", icon: "face" },
-  cameras: { title: "Dispositivos", icon: "camera" },
-  analiticos: { title: "Cercas virtuais e analíticos", icon: "zone" },
-  sistema: { title: "Sistema e usuários", icon: "gear" },
-  ajuda: { title: "Ajuda", icon: "help" },
+  painel: { title: "Painel principal", icon: "grid", fixed: true, sub: "Visão geral da operação" },
+  inicio: { title: "Atalhos", icon: "home", sub: "Todos os módulos" },
+  visualizacao: { title: "Câmeras ao vivo", icon: "eye", full: true, sub: "Mosaicos, PTZ e status das câmeras" },
+  gravacoes: { title: "Reprodução", icon: "play", sub: "Gravações locais e do DVR/NVR" },
+  eventos: { title: "Eventos", icon: "bell", sub: "Movimentações e ocorrências identificadas" },
+  analytics: { title: "Analytics", icon: "pulse", sub: "Movimentação, comportamento e mapa de calor" },
+  contagem: { title: "Contagem de fluxo", icon: "chart", sub: "Entradas e saídas pelas linhas de contagem" },
+  placas: { title: "Leitura de placas", icon: "plate", sub: "Histórico diário e placas cadastradas" },
+  pessoas: { title: "Reconhecimento facial", icon: "face", sub: "Pessoas cadastradas e listas" },
+  relatorios: { title: "Relatórios", icon: "report", sub: "Histórico e indicadores" },
+  cameras: { title: "Dispositivos", icon: "camera", sub: "Câmeras, DVRs e NVRs" },
+  analiticos: { title: "Cercas e analíticos", icon: "zone", sub: "Áreas, linhas, placas e rostos por câmera" },
+  sistema: { title: "Configurações", icon: "gear", sub: "Desempenho, armazenamento e alertas" },
+  usuarios: { title: "Usuários", icon: "users", sub: "Controle de acesso" },
+  ajuda: { title: "Ajuda", icon: "help", sub: "Guia rápido" },
   sobre: { title: "Sobre o Vision IA", icon: "info", action: () => showAbout() },
 };
-const ALIASES = { "ao-vivo": "visualizacao" };
+const ALIASES = { "ao-vivo": "visualizacao", cameras_ao_vivo: "visualizacao" };
+// Menu lateral fixo
+const NAV = [
+  [null, ["painel"]],
+  ["Monitoramento", ["visualizacao", "gravacoes", "eventos"]],
+  ["Inteligência", ["analytics", "contagem", "placas", "pessoas"]],
+  ["Gestão", ["relatorios", "cameras", "analiticos", "sistema", "usuarios"]],
+  ["Suporte", ["ajuda", "sobre"]],
+];
 const HOME_GROUPS = [
-  ["Monitoramento", ["visualizacao", "gravacoes", "eventos", "contagem", "placas", "pessoas"], ""],
-  ["Configurações", ["cameras", "analiticos", "sistema"], "dark"],
+  ["Monitoramento", ["painel", "visualizacao", "gravacoes", "eventos"], ""],
+  ["Inteligência", ["analytics", "contagem", "placas", "pessoas", "relatorios"], ""],
+  ["Configurações", ["cameras", "analiticos", "sistema", "usuarios"], "dark"],
   ["Suporte", ["ajuda", "sobre"], "dark"],
 ];
 
@@ -196,7 +222,8 @@ function renderTab(tab) {
 
 function openModule(name, params = new URLSearchParams(), forceRender = false) {
   name = ALIASES[name] || name;
-  if (!MODULES[name] || (!routes[name] && !MODULES[name].action)) name = "inicio";
+  if (!MODULES[name] || (!routes[name] && !MODULES[name].action)) name = "painel";
+  closeMenu();
   if (MODULES[name].action) { MODULES[name].action(); return; }
   let tab = state.tabs.find((t) => t.name === name);
   const hasParams = [...params.keys()].length > 0;
@@ -224,10 +251,47 @@ function activate(tab) {
   const qs = tab.params.toString();
   const hash = `#/${tab.name}${qs ? "?" + qs : ""}`;
   if (location.hash !== hash) history.replaceState(null, "", hash);
+  const m = MODULES[tab.name];
+  $("#page-title").textContent = m.title;
+  $("#page-sub").textContent = tab.name === "painel" ? greeting() : (m.sub || "");
+  if (tab.name === "eventos") { state.unread = 0; updateBadge(); }
   renderTabs();
+  renderNav();
+}
+
+// ------------------------------------------------------------------ menu lateral
+function greeting() {
+  const hr = new Date().getHours();
+  const g = hr < 12 ? "Bom dia" : hr < 18 ? "Boa tarde" : "Boa noite";
+  return `${g}, ${state.user?.username || ""} · ${new Date().toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" })}`;
+}
+function renderNav() {
+  const nav = $("#sidenav");
+  if (!nav) return;
+  if (!nav.childElementCount) {
+    for (const [title, items] of NAV) {
+      if (title) nav.append(h(`<div class="nav-sec">${esc(title)}</div>`));
+      for (const name of items) {
+        const m = MODULES[name];
+        const b = h(`<button class="nav-item" data-mod="${name}" title="${esc(m.title)}"><span class="ico" data-icon="${m.icon}"></span><span>${esc(m.title)}</span>${name === "eventos" ? '<span class="nav-badge hidden" id="nav-badge"></span>' : ""}</button>`);
+        b.addEventListener("click", () => openModule(name, new URLSearchParams(), name === "painel"));
+        nav.append(b);
+      }
+    }
+    paintIcons(nav);
+  }
+  $$(".nav-item", nav).forEach((b) => b.classList.toggle("on", b.dataset.mod === state.active?.name));
+}
+function closeMenu() { $("#shell")?.classList.remove("menu-open"); }
+function tickClock() {
+  const c = $("#top-clock");
+  if (!c) return;
+  const d = new Date();
+  c.innerHTML = `<b>${d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</b>${d.toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" })}`;
 }
 
 function closeTab(tab) {
+  if (!tab) return;
   if (MODULES[tab.name].fixed) return;
   tab.closed = true;
   try { tab.cleanup?.(); } catch { /* ignora */ }
@@ -261,8 +325,8 @@ function renderTabs() {
 function route() { if (state.active) renderTab(state.active); }
 
 function routeFromHash() {
-  const [path, qs] = (location.hash.slice(2) || "inicio").split("?");
-  openModule(path || "inicio", new URLSearchParams(qs || ""), true);
+  const [path, qs] = (location.hash.slice(2) || "painel").split("?");
+  openModule(path || "painel", new URLSearchParams(qs || ""), true);
 }
 window.addEventListener("hashchange", routeFromHash);
 
@@ -272,17 +336,19 @@ function initTabs() {
     if (!state.tabs.length) openModule("visualizacao");
     return;
   }
-  // Lê o endereço antes de abrir o Início (que reescreve o endereço)
-  const [path, qs] = (location.hash.slice(2) || "inicio").split("?");
-  if (!state.tabs.length) openModule("inicio");
-  if (path && path !== "inicio") openModule(path, new URLSearchParams(qs || ""), true);
+  // Lê o endereço antes de abrir o Painel (que reescreve o endereço)
+  const [path, qs] = (location.hash.slice(2) || "painel").split("?");
+  if (!state.tabs.length) openModule("painel");
+  if (path && path !== "painel") openModule(path, new URLSearchParams(qs || ""), true);
   else activate(state.tabs[0]);
 }
 
 function updateBadge() {
-  const b = $("#event-badge");
-  b.textContent = state.unread > 99 ? "99+" : String(state.unread);
-  b.classList.toggle("hidden", !state.unread);
+  for (const b of [$("#event-badge"), $("#nav-badge")]) {
+    if (!b) continue;
+    b.textContent = state.unread > 99 ? "99+" : String(state.unread);
+    b.classList.toggle("hidden", !state.unread);
+  }
 }
 document.addEventListener("vms-event", () => {
   if (state.active?.name !== "eventos") { state.unread++; updateBadge(); }
@@ -324,7 +390,7 @@ routes["ajuda"] = async () => {
       <li>Câmeras ligadas a DVR/NVR: use o IP do gravador e mude <code>channel=1</code>, <code>channel=2</code>…</li>
       <li>Clique em <strong>Testar conexão</strong> e depois em <strong>Salvar</strong>.</li></ol></div>
     <div class="card"><h3>Montar mosaicos</h3><ul>
-      <li>Em <strong>Visualização</strong>, escolha o formato do mosaico na barra inferior (há formatos com uma câmera grande e várias pequenas).</li>
+      <li>Em <strong>Câmeras ao vivo</strong>, escolha o formato do mosaico na barra inferior (há formatos com uma câmera grande e várias pequenas).</li>
       <li>Arraste uma câmera da lista para o quadro, ou selecione o quadro e dê duplo clique na câmera.</li>
       <li>Arraste um quadro sobre outro para trocá-los de lugar. Duplo clique no quadro amplia ou restaura.</li>
       <li>Em <strong>Favoritos</strong>, salve o mosaico montado. Na aba <strong>Tour</strong>, os favoritos se alternam sozinhos.</li></ul></div>
@@ -332,6 +398,15 @@ routes["ajuda"] = async () => {
       <li>Selecione o quadro da câmera e use as setas e o zoom do painel PTZ. Segure o botão para mover; solte para parar.</li>
       <li>O PTZ usa o padrão ONVIF: ative o ONVIF na câmera e confira a <em>porta ONVIF</em> no cadastro (Intelbras: normalmente 80).</li>
       <li>Usuário e senha do PTZ são os mesmos do endereço RTSP.</li></ul></div>
+    <div class="card"><h3>Leitura de placas</h3><ul>
+      <li>Em <strong>Cercas e analíticos</strong>, escolha a câmera, marque <strong>Ler placas</strong> e clique em <strong>Salvar</strong>.</li>
+      <li>As placas são lidas no fluxo principal (alta resolução). A placa deve ter cerca de 100 pixels de largura na imagem: use zoom óptico apontado para o portão.</li>
+      <li>Câmera dedicada de portaria: escolha <em>Na área de leitura</em> e desenhe o retângulo sobre a faixa onde os carros param.</li>
+      <li>Use <strong>Testar leitura agora</strong> com um veículo na frente da câmera para conferir o resultado na hora.</li></ul></div>
+    <div class="card"><h3>Painel principal</h3><ul>
+      <li>Mostra câmeras ativas, eventos do dia, alertas pendentes, tempo médio de resposta, movimentação por hora, mapa de calor e a linha do tempo.</li>
+      <li>Clique em <strong>Reconhecer</strong> nos alertas para registrar o atendimento (é o que mede o tempo de resposta).</li>
+      <li>Movimentação e mapa de calor vêm das câmeras com analíticos ligados.</li></ul></div>
     <div class="card"><h3>Problemas comuns</h3><ul>
       <li><strong>Sem sinal:</strong> o motivo aparece em Dispositivos, abaixo do status da câmera.</li>
       <li><strong>Gravação não reproduz:</strong> configure a câmera em H.264 (a reprodução de H.265 depende do navegador).</li>
@@ -763,13 +838,26 @@ routes["visualizacao"] = async () => {
 };
 
 // ------------------------------------------------------------------ barra superior
-$("#brand").addEventListener("click", () => { if (!EXTRA_WINDOW) openModule("inicio"); });
-$("#new-tab").addEventListener("click", () => openModule("inicio"));
+$("#brand").addEventListener("click", () => { if (!EXTRA_WINDOW) openModule("painel", new URLSearchParams(), true); });
+$("#new-tab").addEventListener("click", () => openModule("painel"));
 $("#top-events").addEventListener("click", () => { state.unread = 0; updateBadge(); openModule("eventos", new URLSearchParams(), true); });
 $("#top-settings").addEventListener("click", () => openModule("sistema"));
-$("#top-stats").addEventListener("click", () => openModule("contagem"));
+$("#top-stats").addEventListener("click", () => openModule("analytics"));
+$("#top-full").addEventListener("click", () => {
+  if (document.fullscreenElement) document.exitFullscreen?.(); else document.documentElement.requestFullscreen?.().catch(() => {});
+});
+$("#menu-btn").addEventListener("click", () => $("#shell").classList.toggle("menu-open"));
+$("#side-scrim").addEventListener("click", closeMenu);
+$("#side-collapse").addEventListener("click", () => {
+  const c = $("#shell").classList.toggle("collapsed");
+  $("#side-collapse").textContent = c ? "»" : "«";
+  saveLocal("vision.menu.collapsed", c);
+});
+if (loadLocal("vision.menu.collapsed")) { $("#shell").classList.add("collapsed"); $("#side-collapse").textContent = "»"; }
+tickClock();
+setInterval(tickClock, 15000);
 paintIcons(document);
 
 // ------------------------------------------------------------------ início
-api("/api/info").then((i) => { $$(".app-name").forEach((el) => (el.textContent = i.app_name)); document.title = EXTRA_WINDOW ? `${i.app_name} — Monitor ${EXTRA_WINDOW}` : i.app_name; }).catch(() => {});
+api("/api/info").then((i) => { $$(".app-name").forEach((el) => (el.textContent = i.app_name)); $("#side-version").textContent = `versão ${i.version}`; document.title = EXTRA_WINDOW ? `${i.app_name} — Monitor ${EXTRA_WINDOW}` : i.app_name; }).catch(() => {});
 fetch("/api/me").then((r) => (r.ok ? boot() : showLogin()));

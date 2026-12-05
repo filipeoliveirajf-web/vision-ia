@@ -33,6 +33,9 @@ class Track:
     face_score: float = 0.0
     face_attempts: int = 0
     face_reported: bool = False
+    # Estatísticas do painel (contagem por hora e mapa de calor)
+    stat_counted: bool = False
+    heat_cell: tuple[int, int] | None = None
 
     @property
     def confirmed(self) -> bool:

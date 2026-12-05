@@ -22,22 +22,33 @@
   </div>
 
   <div id="shell" class="shell hidden">
-    <header class="topbar">
-      <button class="brand" id="brand" title="Início">
+    <aside class="sidebar" id="sidebar">
+      <button class="brand" id="brand" title="Painel principal">
         <span class="logo-mark"></span>
         <span class="brand-text"><span class="logo-name app-name">Vision IA</span><span class="logo-sub">Monitoramento inteligente</span></span>
       </button>
-      <nav id="tabs" class="tabs" aria-label="Abas abertas"></nav>
-      <button id="new-tab" class="tab-new" title="Nova aba (Início)" aria-label="Nova aba"></button>
-      <div class="top-actions">
-        <button class="top-btn" id="top-events" title="Eventos" aria-label="Eventos"><span class="ico" data-icon="bell"></span><span class="dot-badge hidden" id="event-badge"></span></button>
-        <button class="top-btn" id="top-settings" title="Sistema" aria-label="Sistema"><span class="ico" data-icon="gear"></span></button>
-        <button class="top-btn" id="top-stats" title="Contagem de fluxo" aria-label="Contagem"><span class="ico" data-icon="chart"></span></button>
-        <button class="top-btn" id="logout" title="Bloquear (sair)" aria-label="Bloquear"><span class="ico" data-icon="lock"></span></button>
-        <span class="top-user" title="Usuário conectado"><span class="ico" data-icon="user"></span><span id="user-name"></span></span>
-      </div>
-    </header>
-    <main id="page" class="page"></main>
+      <nav id="sidenav" class="sidenav" aria-label="Menu principal"></nav>
+      <div class="side-foot"><button id="side-collapse" class="side-collapse" title="Recolher menu" aria-label="Recolher menu">«</button><span id="side-version"></span></div>
+    </aside>
+    <div class="side-scrim" id="side-scrim"></div>
+    <div class="main-col">
+      <header class="topbar">
+        <button class="top-btn menu-btn" id="menu-btn" title="Menu" aria-label="Abrir menu"><span class="ico" data-icon="menu"></span></button>
+        <div class="page-head"><h1 id="page-title">Painel principal</h1><span class="page-sub" id="page-sub"></span></div>
+        <nav id="tabs" class="tabs" aria-label="Telas abertas"></nav>
+        <button id="new-tab" class="tab-new" aria-label="Painel principal"></button>
+        <div class="top-actions">
+          <span class="top-clock" id="top-clock"></span>
+          <button class="top-btn" id="top-full" title="Tela cheia (F11)" aria-label="Tela cheia"><span class="ico" data-icon="expand"></span></button>
+          <button class="top-btn" id="top-events" title="Eventos" aria-label="Eventos"><span class="ico" data-icon="bell"></span><span class="dot-badge hidden" id="event-badge"></span></button>
+          <button class="top-btn" id="top-settings" title="Configurações" aria-label="Configurações"><span class="ico" data-icon="gear"></span></button>
+          <button class="top-btn hidden" id="top-stats" aria-label="Analytics"></button>
+          <span class="top-user" title="Usuário conectado"><span class="avatar" id="user-avatar">A</span><span class="top-user-text"><b id="user-name"></b><small id="user-role"></small></span></span>
+          <button class="top-btn" id="logout" title="Sair (bloquear)" aria-label="Sair"><span class="ico" data-icon="power"></span></button>
+        </div>
+      </header>
+      <main id="page" class="page"></main>
+    </div>
   </div>
 
   <div id="toasts" class="toasts"></div>
@@ -50,5 +61,6 @@
   <script src="/static/shell.js"></script>
   <script src="/static/layouts.js"></script>
   <script src="/static/alerts.js"></script>
+  <script src="/static/dashboard.js"></script>
 </body>
 </html>

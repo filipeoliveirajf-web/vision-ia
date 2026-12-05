@@ -10,7 +10,7 @@ import subprocess
 import threading
 import time
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import cv2
 import numpy as np
@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import auth, config, db, events, recorder
+from . import auth, config, db, events, recorder, stats
 from .analytics import AIService, merged_config
 from .ai.runtime import providers
 from .camera import manager
@@ -35,6 +35,7 @@ async def lifespan(app: FastAPI):
     db.init()
     from . import plates_log
     plates_log.init()
+    stats.init()
     auth.ensure_admin()
     config.forget_admin_password()
     events.bus.loop = asyncio.get_running_loop()
@@ -43,6 +44,10 @@ async def lifespan(app: FastAPI):
     yield
     _stop.set()
     manager.stop_all()
+    try:
+        stats.flush()
+    except Exception:  # noqa: BLE001
+        log.exception("estatísticas")
 
 
 app = FastAPI(title=config.APP_NAME, lifespan=lifespan)
@@ -435,9 +440,217 @@ def event_types(_=User):
 
 
 @app.post("/api/events/{eid}/ack")
-def ack_event(eid: int, _=User):
-    db.execute("UPDATE events SET acknowledged = 1 WHERE id = ?", (eid,))
+def ack_event(eid: int, user=User):
+    db.execute("UPDATE events SET acknowledged = 1, ack_ts = COALESCE(ack_ts, ?), ack_by = COALESCE(ack_by, ?) "
+               "WHERE id = ?", (time.time(), user["username"], eid))
     return {"ok": True}
+
+
+@app.post("/api/events/ack-all")
+def ack_all_alerts(user=User):
+    """Reconhece todos os alertas pendentes de hoje."""
+    d0 = _day_start()
+    db.execute(f"UPDATE events SET acknowledged = 1, ack_ts = ?, ack_by = ? WHERE acknowledged = 0 AND ts >= ? "
+                   f"AND type IN ({','.join('?' * len(events.ALERT_TYPES))})",
+                   (time.time(), user["username"], d0, *events.ALERT_TYPES))
+    return {"ok": True}
+
+
+# ====================================================================== painel principal
+def _day_start(ts: float | None = None) -> float:
+    d = datetime.fromtimestamp(ts or time.time())
+    return d.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+
+@app.get("/api/dashboard")
+def dashboard(_=User):
+    from .ai.detector import VEHICLES
+
+    now = time.time()
+    d0 = _day_start(now)
+    day = datetime.fromtimestamp(now).strftime("%Y-%m-%d")
+    cams = db.query("SELECT id, name, enabled, record, analytics FROM cameras")
+    status = {c["id"]: (manager.get(c["id"]).status() if manager.get(c["id"]) else None) for c in cams}
+    online = sum(1 for st in status.values() if st and st["online"])
+    recording = sum(1 for st in status.values() if st and st["recording"])
+    with_ai = sum(1 for c in cams if c["enabled"] and json.loads(c["analytics"] or "{}").get("enabled"))
+    q1 = lambda sql, args=(): (db.one(sql, args) or {}).get("n") or 0  # noqa: E731
+    alert_in = f"type IN ({','.join('?' * len(events.ALERT_TYPES))})"
+    ev_today = q1("SELECT COUNT(*) AS n FROM events WHERE ts >= ?", (d0,))
+    ev_yday = q1("SELECT COUNT(*) AS n FROM events WHERE ts >= ? AND ts < ?", (d0 - 86400, now - 86400))
+    alerts_today = q1(f"SELECT COUNT(*) AS n FROM events WHERE ts >= ? AND {alert_in}", (d0, *events.ALERT_TYPES))
+    alerts_open = q1(f"SELECT COUNT(*) AS n FROM events WHERE ts >= ? AND acknowledged = 0 AND {alert_in}",
+                     (d0, *events.ALERT_TYPES))
+    resp = db.one(f"SELECT AVG(ack_ts - ts) AS s, COUNT(*) AS n FROM events WHERE ack_ts IS NOT NULL AND ts >= ? "
+                  f"AND {alert_in}", (now - 7 * 86400, *events.ALERT_TYPES)) or {}
+    by_type = {r["type"]: r["n"] for r in db.query(
+        "SELECT type, COUNT(*) AS n FROM events WHERE ts >= ? GROUP BY type", (d0,))}
+    ev_hour = [0] * 24
+    for r in db.query("SELECT ts FROM events WHERE ts >= ?", (d0,)):
+        ev_hour[min(23, datetime.fromtimestamp(r["ts"]).hour)] += 1
+    act = stats.activity_by_hour(day)
+    people = act.get("pessoa", [0] * 24)
+    vehicles = [sum(act.get(lb, [0] * 24)[h] for lb in VEHICLES) for h in range(24)]
+    plates_today = q1("SELECT COUNT(*) AS n FROM plate_reads WHERE day = ?", (day,))
+    timeline = db.query("SELECT id, ts, camera_id, type, title, snapshot, acknowledged, data FROM events "
+                        "WHERE ts >= ? ORDER BY ts DESC LIMIT 500", (d0,))
+    for r in timeline:
+        r["data"] = json.loads(r["data"] or "{}")
+    return {
+        "now": now, "day_start": d0,
+        "cameras": {"total": len(cams), "enabled": sum(1 for c in cams if c["enabled"]), "online": online,
+                    "recording": recording, "analytics": with_ai,
+                    "list": [{"id": c["id"], "name": c["name"], "online": bool(status[c["id"]] and status[c["id"]]["online"])}
+                             for c in cams if c["enabled"]]},
+        "events": {"today": ev_today, "yesterday_same_time": ev_yday, "by_type": by_type, "by_hour": ev_hour},
+        "alerts": {"today": alerts_today, "open": alerts_open,
+                   "avg_response_s": round(resp.get("s") or 0, 1) if resp.get("n") else None,
+                   "responded": resp.get("n") or 0},
+        "activity": {"pessoas": people, "veiculos": vehicles, "by_label": act},
+        "identification": {
+            "pessoas": sum(people), "veiculos": sum(vehicles), "placas": plates_today,
+            "rostos_conhecidos": by_type.get("rosto_conhecido", 0) + by_type.get("rosto_bloqueado", 0),
+            "rostos_desconhecidos": by_type.get("rosto_desconhecido", 0),
+            "placas_bloqueadas": by_type.get("placa_bloqueada", 0),
+        },
+        "heat_cameras": stats.heat_cameras([day]),
+        "timeline": timeline,
+    }
+
+
+@app.get("/api/analytics")
+def analytics_summary(day: str | None = None, camera_id: int | None = None, _=User):
+    """Movimentação por hora e por tipo, eventos e tendência dos últimos 7 dias."""
+    try:
+        d = datetime.strptime(day, "%Y-%m-%d") if day else datetime.now()
+    except ValueError:
+        raise HTTPException(400, "Data inválida (use AAAA-MM-DD)")
+    day = d.strftime("%Y-%m-%d")
+    t0 = d.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    sql, args = "SELECT ts, type FROM events WHERE ts >= ? AND ts < ?", [t0, t0 + 86400]
+    if camera_id:
+        sql += " AND camera_id = ?"; args.append(camera_id)
+    ev_hour, by_type = [0] * 24, {}
+    for r in db.query(sql, tuple(args)):
+        ev_hour[min(23, datetime.fromtimestamp(r["ts"]).hour)] += 1
+        by_type[r["type"]] = by_type.get(r["type"], 0) + 1
+    week_from = (d - timedelta(days=6)).strftime("%Y-%m-%d")
+    totals = stats.activity_totals(week_from, day, camera_id)
+    week = [{"day": (d - timedelta(days=i)).strftime("%Y-%m-%d"),
+             "labels": totals.get((d - timedelta(days=i)).strftime("%Y-%m-%d"), {})} for i in range(6, -1, -1)]
+    return {"day": day, "by_hour": stats.activity_by_hour(day, camera_id), "events_by_hour": ev_hour,
+            "events_by_type": by_type, "week": week}
+
+
+def _days_back(n: int) -> list[str]:
+    today = datetime.now()
+    return [(today - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(max(1, min(n, 90)))]
+
+
+@app.get("/api/heatmap/cameras")
+def heatmap_cameras(days: int = 1, _=User):
+    return stats.heat_cameras(_days_back(days))
+
+
+@app.get("/api/cameras/{cid}/heatmap.jpg")
+def heatmap_image(cid: int, days: int = 1, _=User):
+    w = manager.get(cid)
+    live = w.frame if w and w.frame is not None and time.time() - w.frame_ts < 10 else None
+    return Response(stats.render_heatmap(cid, _days_back(days), live), media_type="image/jpeg",
+                    headers={"Cache-Control": "no-store"})
+
+
+# ====================================================================== relatórios
+def _report_rows(start: str, end: str) -> list[dict]:
+    from .ai.detector import VEHICLES
+
+    try:
+        d1, d2 = datetime.strptime(start, "%Y-%m-%d"), datetime.strptime(end, "%Y-%m-%d")
+    except ValueError:
+        raise HTTPException(400, "Datas inválidas (use AAAA-MM-DD)")
+    if d2 < d1:
+        d1, d2 = d2, d1
+    if (d2 - d1).days > 366:
+        raise HTTPException(400, "Período máximo: 1 ano")
+    t1, t2 = d1.timestamp(), (d2 + timedelta(days=1)).timestamp()
+    rows: dict[str, dict] = {}
+    d = d1
+    while d <= d2:
+        k = d.strftime("%Y-%m-%d")
+        rows[k] = {"dia": k, "eventos": 0, "alertas": 0, "reconhecidos": 0, "tempo_resposta_s": None,
+                   "intrusoes": 0, "linha": 0, "permanencia": 0, "lotacao": 0, "placas_lidas": 0,
+                   "placas_distintas": 0, "placas_bloqueadas": 0, "rostos_conhecidos": 0, "rostos_desconhecidos": 0,
+                   "pessoas": 0, "veiculos": 0, "entradas": 0, "saidas": 0, "quedas_camera": 0}
+        d += timedelta(days=1)
+    tmap = {"intrusao": "intrusoes", "linha": "linha", "permanencia": "permanencia", "lotacao": "lotacao",
+            "placa_bloqueada": "placas_bloqueadas", "rosto_conhecido": "rostos_conhecidos",
+            "rosto_bloqueado": "rostos_conhecidos", "rosto_desconhecido": "rostos_desconhecidos",
+            "camera_offline": "quedas_camera"}
+    resp: dict[str, list[float]] = {}
+    for r in db.query("SELECT ts, type, acknowledged, ack_ts FROM events WHERE ts >= ? AND ts < ?", (t1, t2)):
+        k = datetime.fromtimestamp(r["ts"]).strftime("%Y-%m-%d")
+        row = rows.get(k)
+        if not row:
+            continue
+        row["eventos"] += 1
+        if r["type"] in events.ALERT_TYPES:
+            row["alertas"] += 1
+            if r["acknowledged"]:
+                row["reconhecidos"] += 1
+            if r["ack_ts"]:
+                resp.setdefault(k, []).append(r["ack_ts"] - r["ts"])
+        if r["type"] in tmap:
+            row[tmap[r["type"]]] += 1
+    for k, v in resp.items():
+        rows[k]["tempo_resposta_s"] = round(sum(v) / len(v), 1)
+    for r in db.query("SELECT day, COUNT(*) AS n, SUM(count) AS total FROM plate_reads WHERE day BETWEEN ? AND ? "
+                      "GROUP BY day", (d1.strftime("%Y-%m-%d"), d2.strftime("%Y-%m-%d"))):
+        if r["day"] in rows:
+            rows[r["day"]]["placas_distintas"] = r["n"]
+            rows[r["day"]]["placas_lidas"] = r["total"] or 0
+    for k, labels in stats.activity_totals(d1.strftime("%Y-%m-%d"), d2.strftime("%Y-%m-%d")).items():
+        if k in rows:
+            rows[k]["pessoas"] = labels.get("pessoa", 0)
+            rows[k]["veiculos"] = sum(labels.get(lb, 0) for lb in VEHICLES)
+    for r in db.query("SELECT bucket, direction, SUM(value) AS n FROM counts WHERE bucket >= ? AND bucket < ? "
+                      "GROUP BY bucket, direction", (t1, t2)):
+        k = datetime.fromtimestamp(r["bucket"]).strftime("%Y-%m-%d")
+        if k in rows:
+            rows[k]["entradas" if r["direction"] == "entrada" else "saidas"] += r["n"]
+    return list(rows.values())
+
+
+@app.get("/api/reports")
+def reports(start: str, end: str, _=User):
+    rows = _report_rows(start, end)
+    keys = [k for k in rows[0] if k != "dia"] if rows else []
+    totals = {k: sum(r[k] for r in rows if isinstance(r[k], (int, float)) and k != "tempo_resposta_s") for k in keys}
+    resp = [r["tempo_resposta_s"] for r in rows if r["tempo_resposta_s"] is not None]
+    totals["tempo_resposta_s"] = round(sum(resp) / len(resp), 1) if resp else None
+    top = db.query("SELECT plate, SUM(count) AS n, COUNT(*) AS dias FROM plate_reads WHERE day BETWEEN ? AND ? "
+                   "GROUP BY plate ORDER BY n DESC LIMIT 10", (min(start, end), max(start, end)))
+    cams = db.query("SELECT camera_id, COUNT(*) AS n FROM events WHERE ts >= ? AND ts < ? AND camera_id IS NOT NULL "
+                    "GROUP BY camera_id ORDER BY n DESC LIMIT 10",
+                    (datetime.strptime(min(start, end), "%Y-%m-%d").timestamp(),
+                     (datetime.strptime(max(start, end), "%Y-%m-%d") + timedelta(days=1)).timestamp()))
+    return {"rows": rows, "totals": totals, "top_plates": top, "top_cameras": cams}
+
+
+@app.get("/api/reports.csv")
+def reports_csv(start: str, end: str, _=User):
+    import csv
+    import io
+
+    rows = _report_rows(start, end)
+    buf = io.StringIO()
+    if rows:
+        wr = csv.DictWriter(buf, fieldnames=list(rows[0]), delimiter=";")
+        wr.writeheader()
+        for r in rows:
+            wr.writerow({k: ("" if v is None else str(v).replace(".", ",") if isinstance(v, float) else v)
+                         for k, v in r.items()})
+    return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="relatorio_{start}_{end}.csv"'})
 
 
 @app.get("/api/events/stream")

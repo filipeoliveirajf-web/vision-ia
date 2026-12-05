@@ -83,6 +83,9 @@ async function boot() {
   $$(".app-name").forEach((el) => (el.textContent = state.user.app_name));
   document.title = typeof EXTRA_WINDOW !== "undefined" && EXTRA_WINDOW ? `${state.user.app_name} — Monitor ${EXTRA_WINDOW}` : state.user.app_name;
   $("#user-name").textContent = state.user.username;
+  $("#user-role").textContent = state.user.role === "admin" ? "Administrador" : "Operador";
+  $("#user-avatar").textContent = (state.user.username || "?").slice(0, 1).toUpperCase();
+  $("#sidenav").innerHTML = ""; // o menu depende do perfil do usuário
   $("#login").classList.add("hidden");
   $("#shell").classList.remove("hidden");
   state.eventTypes = await api("/api/event-types");
@@ -127,10 +130,19 @@ function showEvent(ev) {
     ${ev.snapshot ? `<img class="full" src="/media/snapshots/${ev.snapshot}" alt="">` : ""}
     <table>${data}</table>
     <div class="toolbar" style="margin-top:12px">
+      ${SEVERITY[ev.type] === "alta" ? (ev.acknowledged ? `<span class="badge ok">Alerta reconhecido</span>` : `<button class="primary" id="ev-ack">Reconhecer alerta</button>`) : ""}
       ${ev.camera_id ? `<button id="ev-rec">Ver gravação deste momento</button>` : ""}
       ${faceTypes.includes(ev.type) && state.user.role === "admin" ? `<button id="ev-enroll">Cadastrar esta pessoa</button>` : ""}
       ${ev.type.startsWith("placa") && state.user.role === "admin" ? `<button id="ev-plate">Cadastrar esta placa</button>` : ""}
     </div>`);
+  $("#ev-ack", body)?.addEventListener("click", async (e) => {
+    try {
+      await api(`/api/events/${ev.id}/ack`, { method: "POST" });
+      ev.acknowledged = 1;
+      e.target.replaceWith(h(`<span class="badge ok">Alerta reconhecido</span>`));
+      document.dispatchEvent(new CustomEvent("vms-ack", { detail: ev }));
+    } catch (err) { showError(err); }
+  });
   $("#ev-rec", body)?.addEventListener("click", () => {
     closeModal();
     const d = new Date(ev.ts * 1000);
@@ -662,7 +674,7 @@ routes["sistema"] = async () => {
   const isAdmin = state.user.role === "admin";
   const st = s.storage;
   const el = h(`<div>
-    <div class="toolbar"><h2>Sistema</h2></div>
+    <div class="toolbar"><h2>Configurações do sistema</h2><button class="auto" id="go-users">Usuários e senha</button></div>
     <div class="grid-2">
       <div class="card stack"><h3>Desempenho</h3>
         <div>Processadores: ${s.cpu_count} · carga: ${s.load.map((x) => x.toFixed(2)).join(" / ")}</div>
@@ -680,13 +692,8 @@ routes["sistema"] = async () => {
         <label class="inline"><input type="checkbox" id="as-on"> Abrir automaticamente</label>
         <label class="inline"><input type="checkbox" id="as-full"> Em tela cheia (monitor de vigilância)</label>
         <div class="toolbar" style="margin:0"><button class="primary" id="as-save">Salvar</button><span class="muted" id="as-msg"></span></div></div>
-      <div class="card stack"><h3>Minha senha</h3>
-        <form id="pw" class="stack"><label>Senha atual<input type="password" name="current" required></label>
-        <label>Nova senha (mín. 8)<input type="password" name="new" required minlength="8"></label><button class="primary">Alterar</button></form></div>
-      ${isAdmin ? `<div class="card stack"><h3>Usuários</h3><table><tbody id="users"></tbody></table>
-        <form id="uf" class="row"><label>Usuário<input name="username" required></label><label>Senha<input name="password" type="password" required minlength="8"></label>
-        <label>Perfil<select name="role"><option value="operador">Operador</option><option value="admin">Administrador</option></select></label><button>Criar</button></form></div>` : ""}
     </div></div>`);
+  $("#go-users", el).addEventListener("click", () => openModule("usuarios"));
   page().append(el);
   const as = await api("/api/system/autostart");
   $("#as-on", el).checked = as.enabled;
@@ -701,22 +708,6 @@ routes["sistema"] = async () => {
       $("#as-msg", el).textContent = r.enabled ? `Ativado${r.fullscreen ? " (tela cheia)" : ""}. Vale a partir do próximo login no Windows.` : "Desativado.";
     } catch (err) { showError(err); }
   });
-  $("#pw", el).addEventListener("submit", async (e) => {
-    e.preventDefault();
-    try { await api("/api/me/password", { method: "POST", body: Object.fromEntries(new FormData(e.target)) }); toast("Senha alterada"); e.target.reset(); } catch (err) { showError(err); }
-  });
-  if (isAdmin) {
-    const users = await api("/api/users");
-    for (const u of users) {
-      const tr = h(`<tr><td>${esc(u.username)}</td><td>${u.role === "admin" ? "Administrador" : "Operador"}</td><td>${u.id !== state.user.id ? `<button class="danger del">Excluir</button>` : ""}</td></tr>`);
-      $(".del", tr)?.addEventListener("click", async () => { await api(`/api/users/${u.id}`, { method: "DELETE" }).catch(showError); route(); });
-      $("#users", el).append(tr);
-    }
-    $("#uf", el).addEventListener("submit", async (e) => {
-      e.preventDefault();
-      try { await api("/api/users", { method: "POST", body: Object.fromEntries(new FormData(e.target)) }); route(); } catch (err) { showError(err); }
-    });
-  }
 };
 
 // ------------------------------------------------------------------ início

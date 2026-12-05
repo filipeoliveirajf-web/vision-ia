@@ -10,7 +10,7 @@ from datetime import datetime
 import cv2
 import numpy as np
 
-from . import config, db, events
+from . import config, db, events, stats
 from .ai.detector import VEHICLES, Detector
 from .ai.tracker import Track, Tracker
 
@@ -172,6 +172,10 @@ class CameraAnalytics:
         tracks = [t for t in self.tracker.update(dets, w, h) if t.confirmed]
         overlay: list[dict] = []
 
+        try:
+            stats.observe(self.camera_id, tracks, w, h, frame)
+        except Exception:  # noqa: BLE001
+            log.exception("estatísticas")
         self._zones(frame, tracks, w, h, overlay)
         self._lines(frame, tracks)
         if cfg["lpr"]["enabled"]:
@@ -384,8 +388,18 @@ class CameraAnalytics:
             return
         self.plate_log_t[text] = now
         try:
-            snap = events.save_snapshot(frame, self.camera_id, np.asarray(box), "placa") \
-                if plates_log.needs_snapshot(text, conf) else None
+            snap = None
+            if plates_log.needs_snapshot(text, conf):
+                # Foto recortada em volta da placa (na imagem inteira a placa fica minúscula)
+                b = np.asarray(box, float)
+                fh, fw = frame.shape[:2]
+                cw = min(fw, max(480, (b[2] - b[0]) * 6))
+                ch = min(fh, cw * 9 / 16)
+                cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+                x1 = int(min(max(0, cx - cw / 2), fw - cw))
+                y1 = int(min(max(0, cy - ch * 0.6), fh - ch))
+                crop = frame[y1:y1 + int(ch), x1:x1 + int(cw)]
+                snap = events.save_snapshot(crop, self.camera_id, b - np.array([x1, y1, x1, y1]), "placa")
             plates_log.record(text, self.camera_id, conf, snap)
         except Exception:
             log.exception("falha ao registrar a placa %s", text)

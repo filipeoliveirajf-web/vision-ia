@@ -119,6 +119,8 @@ MIGRATIONS = [
     ("cameras", "channel", "INTEGER"),
     ("cameras", "live_stream", "TEXT NOT NULL DEFAULT 'auto'"),       # auto / main / sub
     ("cameras", "analytics_stream", "TEXT NOT NULL DEFAULT 'sub'"),   # sub / main
+    ("events", "ack_ts", "REAL"),                                     # quando o alerta foi reconhecido
+    ("events", "ack_by", "TEXT"),
 ]
 
 

@@ -152,6 +152,7 @@ function renderPopup() {
       <p class="muted">${esc(camName(ev.camera_id))} · ${fmtTime(ev.ts)}</p>
       ${details ? `<p>${details}</p>` : ""}</div>
     <div class="apop-actions">
+      ${ev.id && sev === "alta" ? `<button data-a="ack" title="Marca o alerta como atendido (conta no tempo de resposta)">Reconhecer</button>` : ""}
       ${ev.camera_id ? `<button data-a="live">Ver ao vivo</button><button data-a="rec">Ver gravação</button>` : ""}
       <button data-a="mute" title="Não abrir pop-ups por 5 minutos">Silenciar 5 min</button>
       <button class="primary" data-a="close">${popup.queue.length > 1 ? "Fechar todos" : "Fechar"}</button>
@@ -161,6 +162,14 @@ function renderPopup() {
 
 function popupAction(a, ev, box) {
   if (a === "close") closePopup();
+  if (a === "ack") {
+    api(`/api/events/${ev.id}/ack`, { method: "POST" }).then(() => {
+      ev.acknowledged = 1;
+      document.dispatchEvent(new CustomEvent("vms-ack", { detail: ev }));
+      toast("Alerta reconhecido");
+      if (popup.queue.length > 1) { popup.queue.splice(popup.idx, 1); popup.idx = Math.min(popup.idx, popup.queue.length - 1); renderPopup(); } else closePopup();
+    }).catch(showError);
+  }
   if (a === "prev") { popup.idx = Math.max(0, popup.idx - 1); renderPopup(); }
   if (a === "next") { popup.idx = Math.min(popup.queue.length - 1, popup.idx + 1); renderPopup(); }
   if (a === "mute") { alertMutedUntil = Date.now() + 5 * 60000; closePopup(); toast("Pop-ups silenciados por 5 minutos"); }

@@ -26,6 +26,14 @@ EVENT_TYPES = {
     "camera_online": "Câmera reconectada",
 }
 
+# Gravidade (a mesma usada na interface): "alta" conta como alerta no Painel Principal
+SEVERITY = {
+    "intrusao": "alta", "placa_bloqueada": "alta", "rosto_bloqueado": "alta", "camera_offline": "alta",
+    "lotacao": "media", "permanencia": "media", "rosto_desconhecido": "media",
+    "linha": "baixa", "placa": "baixa", "rosto_conhecido": "baixa", "camera_online": "baixa",
+}
+ALERT_TYPES = [k for k, v in SEVERITY.items() if v == "alta"]
+
 
 class EventBus:
     """Fila de eventos para os navegadores conectados (Server-Sent Events)."""
