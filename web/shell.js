@@ -65,7 +65,18 @@ const liveHub = {
       this.sync();
     };
   },
+  // Imagem parada há alguns segundos: avisa "Reconectando…" em vez de deixar a imagem congelada
+  watch() {
+    if (this.watching) return;
+    this.watching = setInterval(() => {
+      const now = Date.now();
+      for (const set of this.targets.values()) for (const t of set) {
+        if (t.last && !t.stalled && now - t.last > 7000) { t.stalled = true; t.img.parentElement?.classList.add("live-stalled"); }
+      }
+    }, 2000);
+  },
   sync() {
+    this.watch();
     if (this.pending) return;
     this.pending = true;
     queueMicrotask(() => {
@@ -94,6 +105,8 @@ const liveHub = {
       if (!set) return;
       const blob = new Blob([new Uint8Array(e.data, 5)], { type: "image/jpeg" });
       for (const t of set) {
+        t.last = Date.now();
+        if (t.stalled) { t.stalled = false; t.img.parentElement?.classList.remove("live-stalled"); }
         const old = t.img.dataset.url;
         const url = URL.createObjectURL(blob);
         t.img.src = url;
@@ -550,7 +563,7 @@ routes["visualizacao"] = async () => {
         const fps = w > 1 || L.t.length <= 4 ? 12 : L.t.length > 9 ? 5 : 8;
         tile.innerHTML = `<img alt=""><span class="vlabel">${esc(cam.name)}</span>
           <div class="vtools"><button data-a="hd">SD</button><button data-a="snap" title="Salvar foto">Foto</button><button data-a="max" title="Ampliar ou restaurar (duplo clique)">⤢</button><button data-a="close" title="Fechar câmera neste quadro">✕</button></div>
-          ${!cam.enabled ? `<div class="voff">Câmera desativada</div>` : !cam.status?.online ? `<div class="voff">Sem sinal${cam.status?.live_error ? ": " + esc(cam.status.live_error) : ""}</div>` : ""}`;
+          ${!cam.enabled ? `<div class="voff">Câmera desativada</div>` : !cam.status?.online ? `<div class="voff">Sem sinal${cam.status?.live_error ? ": " + esc(cam.status.live_error) : ""}<small>tentando reconectar…</small></div>` : `<div class="voff wait">Conectando…</div>`}`;
         tile.draggable = true;
         const img = $("img", tile);
         // Qualidade: escolha do quadro (botão HD/SD) ou da câmera; no automático, HD nos quadros grandes

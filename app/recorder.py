@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import logging
-import os
 import shutil
 import subprocess
 import threading
@@ -30,83 +29,6 @@ def _ffmpeg_input_args(url: str) -> list[str]:
     else:  # arquivo local (útil para demonstrações)
         args += ["-re", "-stream_loop", "-1"]
     return args + ["-fflags", "+genpts", "-i", url]
-
-
-class Recorder:
-    def __init__(self, camera_id: int, url: str):
-        self.camera_id = camera_id
-        self.url = url
-        self.proc: subprocess.Popen | None = None
-        self.stop_event = threading.Event()
-        self.thread = threading.Thread(target=self._run, name=f"rec-{camera_id}", daemon=True)
-        self.folder = config.RECORDINGS_DIR / str(camera_id)
-        self.last_error = ""
-
-    def start(self):
-        self.folder.mkdir(parents=True, exist_ok=True)
-        self.thread.start()
-
-    def stop(self):
-        self.stop_event.set()
-        if self.proc and self.proc.poll() is None:
-            try:  # "q" pede ao FFmpeg para fechar o arquivo corretamente (funciona também no Windows)
-                self.proc.stdin.write(b"q")
-                self.proc.stdin.flush()
-                self.proc.wait(5)
-            except Exception:
-                self.proc.terminate()
-                try:
-                    self.proc.wait(5)
-                except subprocess.TimeoutExpired:
-                    self.proc.kill()
-
-    @property
-    def running(self) -> bool:
-        return self.proc is not None and self.proc.poll() is None
-
-    def _command(self) -> list[str]:
-        pattern = str(self.folder / "%Y%m%d" / "%H%M%S.mp4")
-        return [
-            config.FFMPEG, *_ffmpeg_input_args(self.url),
-            "-map", "0:v:0", "-c:v", "copy",
-            "-map", "0:a:0?", "-c:a", "aac", "-b:a", "64k",
-            "-f", "segment", "-segment_time", str(config.SEGMENT_SECONDS),
-            "-segment_atclocktime", "1", "-reset_timestamps", "1", "-strftime", "1",
-            "-segment_format", "mp4",
-            # MP4 fragmentado: o arquivo continua reproduzível mesmo se a gravação for interrompida
-            "-segment_format_options", "movflags=+frag_keyframe+empty_moov+default_base_moof",
-            pattern,
-        ]
-
-    def _run(self):
-        backoff = 2
-        while not self.stop_event.is_set():
-            # Pastas dos próximos dias precisam existir antes do FFmpeg abrir o arquivo
-            for delta in (0, 86400):
-                (self.folder / datetime.fromtimestamp(time.time() + delta).strftime("%Y%m%d")).mkdir(
-                    parents=True, exist_ok=True)
-            started = time.time()
-            try:
-                self.proc = subprocess.Popen(self._command(), stdin=subprocess.PIPE,
-                                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                                             creationflags=NO_WINDOW)
-                _assign_to_job(self.proc)
-            except FileNotFoundError:
-                self.last_error = "FFmpeg não encontrado"
-                log.error(self.last_error)
-                return
-            while self.proc.poll() is None and not self.stop_event.is_set():
-                # Cria a pasta do dia seguinte perto da meia-noite
-                (self.folder / datetime.fromtimestamp(time.time() + 120).strftime("%Y%m%d")).mkdir(
-                    parents=True, exist_ok=True)
-                self.stop_event.wait(5)
-            if self.stop_event.is_set():
-                break
-            err = (self.proc.stderr.read() or b"").decode(errors="ignore").strip().splitlines()
-            self.last_error = err[-1] if err else f"FFmpeg encerrou (código {self.proc.returncode})"
-            log.warning("camera %s: gravação parou: %s", self.camera_id, self.last_error)
-            backoff = 2 if time.time() - started > 60 else min(backoff * 2, 60)
-            self.stop_event.wait(backoff)
 
 
 def index_recordings():

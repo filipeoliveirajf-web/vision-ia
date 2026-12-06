@@ -343,7 +343,7 @@ async def live(cid: int, overlay: bool = True, fps: float = 10, _=User):
             if w.stop_event.is_set():
                 break
             w.touch()
-            if w.frame_seq != last:
+            if w.frame_seq != last and w.fresh():
                 last = w.frame_seq
                 data = await asyncio.to_thread(w.jpeg, overlay)
                 if data:
@@ -394,6 +394,8 @@ async def live_ws(ws: WebSocket):
                 w.touch()
                 if hd:
                     w.request_hd()
+                if not w.fresh(hd):
+                    continue
                 seq = w.seq(hd)
                 if seq == st["seq"] or now - st["t"] < 1 / st["fps"]:
                     continue
@@ -1153,14 +1155,15 @@ async def dvr_play(ws: WebSocket, cid: int, start: float):
         if not await asyncio.to_thread(reader.open):
             await ws.send_json({"error": reader.error or "o gravador não enviou o vídeo"})
             return
-        await ws.send_json({"started": start, "width": reader.width, "height": reader.height})
         t0 = None
         last_t = 0.0
         while True:
             frame = await asyncio.to_thread(reader.read)
             if frame is None:
-                await ws.send_json({"end": True, "error": reader.error})
+                await ws.send_json({"end": True, "error": reader.error or "o gravador não enviou o vídeo"})
                 break
+            if t0 is None:
+                await ws.send_json({"started": start, "width": reader.width, "height": reader.height})
             t0 = t0 or time.monotonic()
             ok, buf = await asyncio.to_thread(cv2.imencode, ".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
             if ok:

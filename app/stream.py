@@ -1,0 +1,341 @@
+"""Uma única conexão com o fluxo principal de cada câmera.
+
+Muitas câmeras e DVRs aceitam poucas conexões ao mesmo tempo (2 a 4) e derrubam as outras quando
+passam do limite. Por isso o fluxo principal é aberto UMA vez: o mesmo FFmpeg grava os arquivos e
+repassa o vídeo (sem recodificar, em MPEG-TS) para os decodificadores locais da imagem em HD e da
+leitura de placas, que abrem e fecham à vontade sem tocar na câmera.
+
+O último trecho desde o quadro-chave fica guardado: quem começa a assistir recebe imagem na hora,
+sem esperar o próximo quadro-chave da câmera.
+"""
+from __future__ import annotations
+
+import logging
+import queue
+import subprocess
+import threading
+import time
+from collections import deque
+from datetime import datetime
+
+import numpy as np
+
+from . import config
+from .recorder import NO_WINDOW, _assign_to_job, _ffmpeg_input_args
+from .video import FFmpegReader, friendly_error
+
+log = logging.getLogger("vms.stream")
+
+TS = 188
+VIDEO_PID = 0x100   # PIDs padrão do FFmpeg ao gerar MPEG-TS
+PMT_PID = 0x1000
+GOP_LIMIT = 24 << 20  # guarda no máximo 24 MB do trecho atual
+IDLE_STOP = 15        # sem gravação e sem ninguém usando: fecha a conexão após esse tempo
+
+
+class _Consumer:
+    def __init__(self):
+        self.q: queue.Queue[bytes | None] = queue.Queue(maxsize=400)
+        self.resync = False  # ficou para trás: descarta até o próximo quadro-chave
+
+
+class MainStream:
+    def __init__(self, camera_id: int, url: str, record: bool):
+        self.camera_id = camera_id
+        self.url = url
+        self.record = record
+        self.folder = config.RECORDINGS_DIR / str(camera_id)
+        self.proc: subprocess.Popen | None = None
+        self.last_error = ""
+        self.last_data = 0.0
+        self.started = 0.0
+        self.stop_event = threading.Event()
+        self.lock = threading.Lock()
+        self.consumers: set[_Consumer] = set()
+        self.used_until = 0.0
+        self._psi = b""             # PAT + PMT (descrição do fluxo)
+        self._gop: list[bytes] = []  # do último quadro-chave até agora
+        self._gop_size = 0
+        self._stderr: deque[str] = deque(maxlen=30)
+        self.thread = threading.Thread(target=self._run, name=f"main-{camera_id}", daemon=True)
+
+    # ------------------------------------------------------------------ estado
+    def start(self):
+        if self.record:
+            self.folder.mkdir(parents=True, exist_ok=True)
+        self.thread.start()
+
+    def stop(self):
+        self.stop_event.set()
+        self._end_process()
+
+    @property
+    def running(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+    @property
+    def alive(self) -> bool:
+        """Recebendo vídeo da câmera agora."""
+        return self.running and time.time() - self.last_data < 5
+
+    @property
+    def recording(self) -> bool:
+        return self.record and self.alive
+
+    def _wanted(self) -> bool:
+        return self.record or bool(self.consumers) or time.time() < self.used_until
+
+    # ------------------------------------------------------------------ processo
+    def _command(self) -> list[str]:
+        cmd = [config.FFMPEG, *_ffmpeg_input_args(self.url)]
+        if self.record:
+            pattern = str(self.folder / "%Y%m%d" / "%H%M%S.mp4")
+            cmd += [
+                "-map", "0:v:0", "-c:v", "copy",
+                "-map", "0:a:0?", "-c:a", "aac", "-b:a", "64k",
+                "-f", "segment", "-segment_time", str(config.SEGMENT_SECONDS),
+                "-segment_atclocktime", "1", "-reset_timestamps", "1", "-strftime", "1",
+                "-segment_format", "mp4",
+                # MP4 fragmentado: o arquivo continua reproduzível mesmo se a gravação for interrompida
+                "-segment_format_options", "movflags=+frag_keyframe+empty_moov+default_base_moof",
+                pattern,
+            ]
+        # Cópia do vídeo para os decodificadores locais (com as configurações do vídeo em todo quadro-chave)
+        cmd += ["-map", "0:v:0", "-c:v", "copy", "-bsf:v", "dump_extra=freq=keyframe",
+                "-f", "mpegts", "-muxdelay", "0", "-muxpreload", "0", "-flush_packets", "1", "pipe:1"]
+        return cmd
+
+    def _make_folders(self):
+        if self.record:
+            for delta in (0, 86400):
+                (self.folder / datetime.fromtimestamp(time.time() + delta).strftime("%Y%m%d")).mkdir(
+                    parents=True, exist_ok=True)
+
+    def _run(self):
+        backoff = 2
+        while not self.stop_event.is_set():
+            if not self._wanted():
+                self.stop_event.wait(0.5)
+                continue
+            self._make_folders()
+            self._stderr.clear()
+            try:
+                self.proc = subprocess.Popen(self._command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                             stderr=subprocess.PIPE, bufsize=0, creationflags=NO_WINDOW)
+            except FileNotFoundError:
+                self.last_error = "FFmpeg não encontrado"
+                log.error(self.last_error)
+                return
+            _assign_to_job(self.proc)
+            self.started = time.time()
+            threading.Thread(target=self._drain_stderr, args=(self.proc,), daemon=True).start()
+            threading.Thread(target=self._housekeeping, args=(self.proc,), daemon=True).start()
+            self._pump(self.proc)
+            self._end_process()
+            with self.lock:
+                self._psi, self._gop, self._gop_size = b"", [], 0
+                for c in self.consumers:
+                    c.resync = True
+            if self.stop_event.is_set():
+                break
+            if not self._wanted():
+                continue  # fechou por falta de uso
+            err = [ln for ln in self._stderr if ln]
+            self.last_error = friendly_error(err[-1]) if err else f"FFmpeg encerrou (código {self.proc.returncode})"
+            log.warning("câmera %s: fluxo principal caiu: %s", self.camera_id, self.last_error)
+            backoff = 2 if time.time() - self.started > 60 else min(backoff * 2, 8)
+            self.stop_event.wait(backoff)
+
+    def _drain_stderr(self, proc):
+        for line in iter(proc.stderr.readline, b""):
+            text = line.decode(errors="ignore").strip()
+            if text:
+                self._stderr.append(text)
+
+    def _housekeeping(self, proc):
+        """Pastas do dia seguinte, câmera muda (sem dados) e fechamento por falta de uso."""
+        idle_since = None
+        while proc.poll() is None and not self.stop_event.is_set():
+            self.stop_event.wait(2)
+            if self.record:
+                (self.folder / datetime.fromtimestamp(time.time() + 120).strftime("%Y%m%d")).mkdir(
+                    parents=True, exist_ok=True)
+            ref = self.last_data if self.last_data > self.started else self.started
+            if time.time() - ref > 25:
+                self._stderr.append("a câmera parou de enviar vídeo")
+                self._end_process()
+                return
+            if not self._wanted():
+                idle_since = idle_since or time.time()
+                if time.time() - idle_since > IDLE_STOP:
+                    self._end_process()
+                    return
+            else:
+                idle_since = None
+
+    def _end_process(self):
+        proc = self.proc
+        if not proc or proc.poll() is not None:
+            return
+        try:  # "q" pede ao FFmpeg para fechar o arquivo e a sessão corretamente
+            proc.stdin.write(b"q")
+            proc.stdin.flush()
+            proc.wait(5)
+        except Exception:  # noqa: BLE001
+            proc.kill()
+            try:
+                proc.wait(5)
+            except subprocess.TimeoutExpired:
+                pass
+
+    # ------------------------------------------------------------------ distribuição
+    def _pump(self, proc):
+        out = proc.stdout
+        rest = b""
+        parts: list[bytes] = []
+        size, t_flush = 0, time.monotonic()
+        while True:
+            try:
+                chunk = out.read(TS * 512)
+            except (OSError, ValueError):
+                break
+            if not chunk:
+                break
+            # O FFmpeg entrega pacote a pacote: junta uns 40 ms (ou 64 KB) antes de repassar
+            parts.append(chunk)
+            size += len(chunk)
+            now = time.monotonic()
+            if size < 65536 and now - t_flush < 0.04:
+                continue
+            data = rest + b"".join(parts)
+            parts, size, t_flush = [], 0, now
+            n = len(data) // TS * TS
+            data, rest = data[:n], data[n:]
+            if not n:
+                continue
+            arr = np.frombuffer(data, np.uint8).reshape(-1, TS)
+            if arr[0, 0] != 0x47:  # perdeu o alinhamento: procura o próximo início de pacote
+                i = data.find(b"\x47")
+                rest = data[i:] if i >= 0 else b""
+                continue
+            self.last_data = time.time()
+            self.last_error = ""
+            self._dispatch(data, arr)
+
+    def _dispatch(self, data: bytes, arr: np.ndarray):
+        pid = ((arr[:, 1].astype(np.int32) & 0x1F) << 8) | arr[:, 2]
+        afc = (arr[:, 3] >> 4) & 3
+        key = (pid == VIDEO_PID) & ((afc & 2) != 0) & (arr[:, 4] > 0) & ((arr[:, 5] & 0x40) != 0)
+        keys = np.flatnonzero(key)
+        k = int(keys[-1]) * TS if keys.size else -1
+        with self.lock:
+            if not self._psi:
+                psi = [i for i in np.flatnonzero((pid == 0) | (pid == PMT_PID))[:4]]
+                pat = [i for i in psi if pid[i] == 0][:1]
+                pmt = [i for i in psi if pid[i] == PMT_PID][:1]
+                if pat and pmt:
+                    self._psi = data[pat[0] * TS:(pat[0] + 1) * TS] + data[pmt[0] * TS:(pmt[0] + 1) * TS]
+            if k >= 0:
+                self._gop, self._gop_size = [data[k:]], len(data) - k
+            elif self._gop:
+                self._gop.append(data)
+                self._gop_size += len(data)
+                if self._gop_size > GOP_LIMIT:
+                    self._gop, self._gop_size = [], 0
+            for c in self.consumers:
+                if c.resync:
+                    if k < 0 or not self._psi:
+                        continue
+                    piece = self._psi + data[k:]
+                    c.resync = False
+                else:
+                    piece = data
+                try:
+                    c.q.put_nowait(piece)
+                except queue.Full:
+                    c.resync = True  # decodificador lento: retoma no próximo quadro-chave
+                    _clear(c.q)
+
+    def subscribe(self) -> _Consumer:
+        c = _Consumer()
+        with self.lock:
+            if self._psi and self._gop and len(self._gop) < c.q.maxsize - 20:
+                for piece in [self._psi, *self._gop]:
+                    c.q.put_nowait(piece)
+            else:
+                c.resync = True
+            self.consumers.add(c)
+        return c
+
+    def unsubscribe(self, c: _Consumer):
+        with self.lock:
+            self.consumers.discard(c)
+        self.used_until = time.time() + 5
+        try:
+            c.q.put_nowait(None)
+        except queue.Full:
+            _clear(c.q)
+            c.q.put_nowait(None)
+
+
+def _clear(q: queue.Queue):
+    try:
+        while True:
+            q.get_nowait()
+    except queue.Empty:
+        pass
+
+
+class StreamReader(FFmpegReader):
+    """Decodificador local que recebe o fluxo principal já aberto (não abre outra conexão com a câmera)."""
+
+    def __init__(self, stream: MainStream, max_width: int = 1920, max_fps: int = 15):
+        super().__init__(stream.url, max_width, max_fps)
+        self.stream = stream
+        self.consumer: _Consumer | None = None
+
+    def _input_args(self) -> list[str]:
+        return ["-hide_banner", "-loglevel", "error", "-fflags", "nobuffer", "-flags", "low_delay",
+                "-probesize", "2000000", "-analyzeduration", "1000000", "-f", "mpegts", "-i", "pipe:0"]
+
+    def _stdin(self):
+        return subprocess.PIPE
+
+    def open(self) -> bool:
+        self.consumer = self.stream.subscribe()
+        if not super().open():
+            self.stream.unsubscribe(self.consumer)
+            return False
+        threading.Thread(target=self._feed, args=(self.proc, self.consumer), daemon=True).start()
+        return True
+
+    def _feed(self, proc, consumer: _Consumer):
+        while True:
+            try:
+                piece = consumer.q.get(timeout=1)
+            except queue.Empty:
+                if proc.poll() is not None:
+                    break
+                continue
+            if piece is None:
+                break
+            try:
+                proc.stdin.write(piece)
+                proc.stdin.flush()
+            except (OSError, ValueError):
+                break
+        try:
+            proc.stdin.close()
+        except OSError:
+            pass
+
+    def _fail(self) -> None:
+        super()._fail()
+        if self.stream.last_error and not self.stream.alive:
+            self.error = self.stream.last_error
+
+    def close(self):
+        if self.consumer:
+            self.stream.unsubscribe(self.consumer)
+            self.consumer = None
+        super().close()

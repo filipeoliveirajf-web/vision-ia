@@ -1,23 +1,33 @@
 """Leitura de vídeo das câmeras com o FFmpeg (o mesmo programa usado na gravação).
 
-O FFmpeg entrega as imagens já decodificadas por um "cano" (pipe), em formato BGR.
+O FFmpeg entrega as imagens já decodificadas por um "cano" (pipe), em PPM: cada imagem traz o próprio
+tamanho, então não é preciso consultar a câmera antes (uma conexão a menos e a imagem abre mais rápido).
 """
 from __future__ import annotations
 
 import json
+import logging
 import subprocess
 import threading
+import time
 from collections import deque
 
+import cv2
 import numpy as np
 
 from . import config
 from .recorder import NO_WINDOW, _ffmpeg_input_args
 from .winjob import kill_on_close_job
 
+log = logging.getLogger("vms.video")
+
 MAX_WIDTH = 1280  # imagens maiores são reduzidas (ao vivo e analíticos não precisam de mais)
 MAX_FPS = 15
+STALL_SECONDS = 20  # sem imagem por esse tempo: encerra e reconecta
 _assign_to_job = kill_on_close_job()
+
+# Endereços em que a decodificação pela placa de vídeo falhou: passam a usar o processador
+_HW_FAILED: set[str] = set()
 
 
 def _probe_args(url: str) -> list[str]:
@@ -53,53 +63,72 @@ def friendly_error(msg: str) -> str:
         return "usuário ou senha incorretos (401)"
     if "404" in m or "not found" in m:
         return "endereço não encontrado na câmera (404): confira o caminho e o canal"
+    if "453" in m or "503" in m or "5xx" in m or "not enough bandwidth" in m or "service unavailable" in m:
+        return "a câmera recusou mais uma conexão (limite de conexões ou de banda do aparelho)"
     if "connection refused" in m:
         return "conexão recusada: confira o IP e a porta (554)"
     if "timed out" in m or "timeout" in m:
         return "tempo esgotado: a câmera não respondeu"
     if "no route" in m or "unreachable" in m:
         return "câmera inacessível nesta rede"
+    if "connection reset" in m or "end of file" in m or "broken pipe" in m:
+        return "a câmera encerrou a conexão"
     return msg
 
 
+def is_network_error(msg: str) -> bool:
+    """Erro de rede/aparelho fora do ar (não é problema do endereço do fluxo)."""
+    m = msg.lower()
+    return any(k in m for k in ("tempo esgotado", "não respondeu", "recusada", "inacessível", "recusou",
+                                "encerrou a conexão", "parou de enviar"))
+
+
 class FFmpegReader:
+    """Decodifica um fluxo (endereço RTSP/HTTP/arquivo) e entrega imagens BGR."""
+
     def __init__(self, url: str, max_width: int = MAX_WIDTH, max_fps: int = MAX_FPS):
         self.url = url
         self.max_width = max_width
         self.max_fps = max_fps
         self.proc: subprocess.Popen | None = None
         self.width = self.height = 0
-        self.codec = ""
         self.error = ""
-        self._stderr: deque[str] = deque(maxlen=20)
+        self.frames = 0
+        self.started = 0.0
+        self.last_frame = 0.0
+        self.hw = bool(config.HWACCEL and config.HWACCEL != "none") and url not in _HW_FAILED
+        self._stderr: deque[str] = deque(maxlen=30)
+        self._closing = False
+
+    # entrada do FFmpeg (substituída no leitor que recebe o vídeo por pipe)
+    def _input_args(self) -> list[str]:
+        # Análise curta do fluxo: a imagem aparece ~1 s mais cedo (só o vídeo interessa aqui)
+        quick = ["-analyzeduration", "1000000", "-probesize", "500000"] if self.url.startswith("rtsp") else []
+        return [*quick, *_ffmpeg_input_args(self.url)]
+
+    def _stdin(self):
+        return subprocess.DEVNULL
+
+    def command(self) -> list[str]:
+        dec = ["-threads", str(config.DECODE_THREADS)]
+        if self.hw:
+            dec += ["-hwaccel", config.HWACCEL]
+        vf = f"fps={self.max_fps},scale='min({self.max_width},iw)':-2"
+        return [config.FFMPEG, *dec, *self._input_args(),
+                "-map", "0:v:0", "-an", "-sn", "-dn", "-filter_threads", "1", "-vf", vf,
+                "-f", "image2pipe", "-c:v", "ppm", "-"]
 
     def open(self) -> bool:
-        info, err = probe(self.url)
-        if not info:
-            self.error = err
-            return False
-        w, h = int(info["width"]), int(info["height"])
-        self.codec = info.get("codec_name", "")
-        if w > self.max_width:
-            h = int(round(h * self.max_width / w / 2) * 2)
-            w = self.max_width
-        self.width, self.height = w, h
-        low_delay = ["-fflags", "nobuffer", "-flags", "low_delay"] if self.url.startswith("rtsp") else []
-        # decodificação: poucos núcleos por câmera e, se houver, pela placa de vídeo (com volta automática ao CPU)
-        dec = ["-threads", str(config.DECODE_THREADS)]
-        if config.HWACCEL and config.HWACCEL != "none":
-            dec += ["-hwaccel", config.HWACCEL]
-        cmd = [config.FFMPEG, *low_delay, *dec, *_ffmpeg_input_args(self.url),
-               "-map", "0:v:0", "-an", "-filter_threads", "1", "-vf", f"fps={self.max_fps},scale={w}:{h}",
-               "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
         try:
-            self.proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                         stderr=subprocess.PIPE, bufsize=0, creationflags=NO_WINDOW)
+            self.proc = subprocess.Popen(self.command(), stdin=self._stdin(), stdout=subprocess.PIPE,
+                                         stderr=subprocess.PIPE, bufsize=1 << 20, creationflags=NO_WINDOW)
         except FileNotFoundError:
             self.error = "FFmpeg não encontrado"
             return False
         _assign_to_job(self.proc)
+        self.started = self.last_frame = time.time()
         threading.Thread(target=self._drain_stderr, daemon=True).start()
+        threading.Thread(target=self._watchdog, daemon=True).start()
         return True
 
     def _drain_stderr(self):
@@ -108,24 +137,63 @@ class FFmpegReader:
             if text:
                 self._stderr.append(text)
 
+    def _watchdog(self):
+        """Câmera que para de mandar imagem sem fechar a conexão: encerra para reconectar."""
+        proc = self.proc
+        while proc.poll() is None and not self._closing:
+            time.sleep(1)
+            if time.time() - self.last_frame > STALL_SECONDS:
+                self._stderr.append("a câmera parou de enviar vídeo")
+                proc.kill()
+                return
+
+    def _fail(self) -> None:
+        last = self._stderr[-1] if self._stderr else "a câmera parou de enviar vídeo"
+        self.error = friendly_error(last)
+        # Placa de vídeo não deu conta deste fluxo (sem imagem ou caiu logo): da próxima vez, usa o processador
+        if self.hw and not self._closing and (self.frames == 0 or time.time() - self.started < 20) \
+                and not is_network_error(self.error):
+            _HW_FAILED.add(self.url)
+            log.warning("decodificação pela placa de vídeo falhou (%s); usando o processador", self.error)
+
     def read(self) -> np.ndarray | None:
-        size = self.width * self.height * 3
-        buf = bytearray(size)
-        view = memoryview(buf)
-        got = 0
-        while got < size:
-            n = self.proc.stdout.readinto(view[got:])
-            if not n:
-                last = self._stderr[-1] if self._stderr else "a câmera parou de enviar vídeo"
-                self.error = friendly_error(last)
+        out = self.proc.stdout
+        try:
+            magic = out.readline()
+            if magic.strip() != b"P6":
+                self._fail()
                 return None
-            got += n
-        return np.frombuffer(buf, np.uint8).reshape(self.height, self.width, 3)
+            size = out.readline().split()
+            out.readline()  # valor máximo (255)
+            w, h = int(size[0]), int(size[1])
+            need = w * h * 3
+            data = out.read(need)
+        except (ValueError, IndexError, OSError):
+            self._fail()
+            return None
+        if not data or len(data) < need:
+            self._fail()
+            return None
+        self.width, self.height = w, h
+        self.frames += 1
+        self.last_frame = time.time()
+        return cv2.cvtColor(np.frombuffer(data, np.uint8).reshape(h, w, 3), cv2.COLOR_RGB2BGR)
 
     def close(self):
-        if self.proc and self.proc.poll() is None:
-            self.proc.kill()
+        """Fecha com calma: o FFmpeg encerra a sessão na câmera (TEARDOWN) e não deixa conexão presa."""
+        self._closing = True
+        proc = self.proc
+        if not proc or proc.poll() is not None:
+            return
+        try:
+            proc.stdout.close()  # o FFmpeg percebe que ninguém mais lê e termina sozinho
+        except OSError:
+            pass
+        try:
+            proc.wait(3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
             try:
-                self.proc.wait(5)
+                proc.wait(5)
             except subprocess.TimeoutExpired:
                 pass

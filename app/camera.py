@@ -11,12 +11,13 @@ import numpy as np
 
 from . import config, db, events
 from .analytics import CameraAnalytics
-from .recorder import Recorder
-from .video import FFmpegReader, probe
+from .stream import MainStream, StreamReader
+from .video import FFmpegReader, is_network_error, probe
 
 log = logging.getLogger("vms.camera")
 
-OFFLINE_AFTER = 10  # segundos sem imagem para considerar a câmera offline
+OFFLINE_AFTER = 15  # segundos sem imagem para considerar a câmera offline
+SUB_RETRY = 300     # depois de cair para o fluxo principal, tenta o extra de novo após esse tempo
 
 
 class CameraWorker:
@@ -28,6 +29,7 @@ class CameraWorker:
         # Fluxo usado pelos analíticos e pelos quadros pequenos: o extra (mais leve), se configurado e existente
         self.analytics_stream = cam.get("analytics_stream") or "sub"
         self.view_url = self.sub_url if (self.analytics_stream == "sub" and self.sub_url) else self.main_url
+        self.sub_fallback_until = 0.0  # usando o principal porque o extra falhou (temporário)
         # Fluxo principal em alta qualidade, aberto só enquanto alguém assiste em HD
         self.hd_frame: np.ndarray | None = None
         self.hd_ts = 0.0
@@ -48,6 +50,7 @@ class CameraWorker:
 
         self.frame: np.ndarray | None = None
         self.frame_ts = 0.0
+        self.seen_ts = 0.0  # última vez que a câmera respondeu (imagem ou verificação)
         self.frame_seq = 0
         self.online = False
         self.offline_reported = False
@@ -60,19 +63,18 @@ class CameraWorker:
 
         self.reader = threading.Thread(target=self._read_loop, name=f"cam-{self.id}", daemon=True)
         self.ai_thread = threading.Thread(target=self._ai_loop, name=f"ai-{self.id}", daemon=True)
-        self.recorder = Recorder(self.id, self.main_url) if self.record_enabled else None
+        # Fluxo principal: uma conexão só, para gravação, HD e leitura de placas
+        self.main = MainStream(self.id, self.main_url, self.record_enabled)
 
     # ------------------------------------------------------------------ ciclo de vida
     def start(self):
         self.reader.start()
         self.ai_thread.start()
-        if self.recorder:
-            self.recorder.start()
+        self.main.start()
 
     def stop(self):
         self.stop_event.set()
-        if self.recorder:
-            self.recorder.stop()
+        threading.Thread(target=self.main.stop, daemon=True).start()
         with self.cond:
             self.cond.notify_all()
 
@@ -86,17 +88,32 @@ class CameraWorker:
 
     def _standby_check(self):
         """Em espera: só confere de tempos em tempos se a câmera responde (sem decodificar vídeo)."""
+        if self.main.alive:  # a gravação está recebendo vídeo: a câmera está no ar
+            self.live_error = ""
+            self.seen_ts = time.time()
+            self._mark_online()
+            return
+        if self.main.running and self.record_enabled:
+            return  # gravação reconectando: não abre outra conexão só para conferir
         if time.time() - self.last_check < 60:
+            if self.record_enabled and self.main.last_error and time.time() - self.seen_ts > OFFLINE_AFTER:
+                self._fail(self.main.last_error)
             return
         self.last_check = time.time()
         info, err = probe(self.view_url)
         if info:
             self.live_error = ""
             self.resolution = (int(info.get("width") or 0), int(info.get("height") or 0)) if not self.resolution[0] else self.resolution
-            self.frame_ts = time.time()
+            self.seen_ts = time.time()
             self._mark_online()
         else:
             self._fail(err)
+
+    def _open_view(self) -> FFmpegReader:
+        if self.view_url == self.main_url:
+            # Sem fluxo extra: a imagem vem da mesma conexão da gravação
+            return StreamReader(self.main, max_width=1920)
+        return FFmpegReader(self.view_url, max_width=1280)
 
     def _read_loop(self):
         backoff = 1
@@ -109,22 +126,16 @@ class CameraWorker:
                 self.stop_event.wait(1)
                 continue
             self.decoding = True
-            # No fluxo principal, mantém mais resolução (serve também como HD)
-            reader = FFmpegReader(self.view_url, max_width=1920 if self.view_url == self.main_url else 1280)
+            # Voltou a hora de tentar o fluxo extra de novo
+            if self.sub_fallback_until and time.time() > self.sub_fallback_until:
+                self.sub_fallback_until = 0.0
+                self.view_url, self.live_note = self.sub_url, ""
+            reader = self._open_view()
             if not reader.open():
                 self._fail(reader.error)
-                failures += 1
-                # Fluxo secundário com problema: usa o principal para não ficar sem imagem
-                if self.view_url == self.sub_url and self.sub_url != self.main_url and failures >= 2:
-                    self.live_note = f"fluxo secundário indisponível ({reader.error}); usando o principal"
-                    log.warning("câmera %s: %s", self.id, self.live_note)
-                    self.view_url = self.main_url
-                    failures = 0
-                    continue
                 self.stop_event.wait(backoff)
-                backoff = min(backoff * 2, 30)
+                backoff = min(backoff * 2, 4)
                 continue
-            backoff, failures = 1, 0
             count, t_count = 0, time.time()
             while not self.stop_event.is_set() and self.needs_video():
                 frame = reader.read()
@@ -136,6 +147,7 @@ class CameraWorker:
                     self.frame_seq += 1
                     self.cond.notify_all()
                 self.resolution = (frame.shape[1], frame.shape[0])
+                self.seen_ts = self.frame_ts
                 self.live_error = ""
                 self._mark_online()
                 count += 1
@@ -146,9 +158,24 @@ class CameraWorker:
             if not self.needs_video():
                 self.last_check = time.time()  # acabou de ver vídeo: está online
                 continue
-            if not self.stop_event.is_set():
-                self._fail(reader.error)
-                self.stop_event.wait(1)
+            if self.stop_event.is_set():
+                break
+            if reader.frames:
+                backoff, failures = 1, 0
+            else:
+                failures += 1
+                # Fluxo extra não funciona, mas a câmera responde: usa o principal por um tempo
+                if (self.view_url == self.sub_url and self.sub_url != self.main_url and failures >= 3
+                        and not is_network_error(reader.error) and (self.main.alive or not self.record_enabled)):
+                    self.live_note = f"fluxo extra indisponível ({reader.error}); usando o principal por enquanto"
+                    log.warning("câmera %s: %s", self.id, self.live_note)
+                    self.view_url = self.main_url
+                    self.sub_fallback_until = time.time() + SUB_RETRY
+                    failures = 0
+                    continue
+            self._fail(reader.error)
+            self.stop_event.wait(backoff)
+            backoff = min(backoff * 2, 4)
 
     def _fail(self, error: str):
         if error and error != self.live_error:
@@ -165,7 +192,7 @@ class CameraWorker:
 
     def _mark_offline(self):
         self.online = False
-        if not self.offline_reported and time.time() - self.frame_ts > OFFLINE_AFTER:
+        if not self.offline_reported and time.time() - max(self.frame_ts, self.seen_ts) > OFFLINE_AFTER:
             self.offline_reported = True
             events.record(self.id, "camera_offline", f"{self.name}: sem sinal")
 
@@ -210,8 +237,9 @@ class CameraWorker:
     def _hd_loop(self):
         while not self.stop_event.is_set() and time.time() < self.hd_wanted_until:
             fps = self._hd_fps()
+            # Decodificador local sobre a conexão da gravação (não abre outra conexão com a câmera).
             # Só para a leitura de placas: resolução total (placas pequenas) e poucos quadros por segundo
-            reader = FFmpegReader(self.main_url, max_width=1920 if fps > 8 else 2688, max_fps=fps)
+            reader = StreamReader(self.main, max_width=1920 if fps > 8 else 2688, max_fps=fps)
             if not reader.open():
                 self.hd_error = reader.error
                 self.stop_event.wait(3)
@@ -225,6 +253,9 @@ class CameraWorker:
                 self.hd_frame, self.hd_ts = frame, time.time()
                 self.hd_seq += 1
             reader.close()
+            if not reader.frames and not self.stop_event.is_set():
+                self.hd_error = reader.error
+                self.stop_event.wait(3)
         self.hd_frame = None
 
     def _hd_for_plates(self):
@@ -238,6 +269,12 @@ class CameraWorker:
         if self.view_url == self.main_url:
             return self.frame is not None
         return self.hd_frame is not None and time.time() - self.hd_ts < 3
+
+    def fresh(self, hd: bool = False) -> bool:
+        """Há imagem recente para mostrar (não manda imagem velha de quando a câmera estava em espera)."""
+        if hd and self.view_url != self.main_url and self.hd_ready():
+            return True
+        return self.frame is not None and self.decoding and time.time() - self.frame_ts < 4
 
     def seq(self, hd: bool) -> int:
         return self.hd_seq if hd and self.view_url != self.main_url and self.hd_ready() else self.frame_seq
@@ -296,8 +333,8 @@ class CameraWorker:
         return {
             "id": self.id, "online": self.online, "fps": round(self.fps, 1),
             "resolution": list(self.resolution), "last_frame": self.frame_ts,
-            "recording": bool(self.recorder and self.recorder.running),
-            "record_error": self.recorder.last_error if self.recorder else "",
+            "recording": self.main.recording,
+            "record_error": self.main.last_error if self.record_enabled and not self.main.recording else "",
             "live_error": self.live_error,
             "live_note": self.live_note,
             "live_source": "secundário" if self.view_url == self.sub_url and self.sub_url else "principal",

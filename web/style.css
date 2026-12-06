@@ -306,6 +306,11 @@ button:disabled { opacity: .5; cursor: default; }
 .vtile .vtools button:hover { background: var(--accent); }
 .vtile .vempty { position: absolute; inset: 0; display: grid; place-items: center; color: #4d5f7c; font-size: 12px; text-align: center; padding: 6px; }
 .vtile .voff { position: absolute; inset: 0; display: grid; place-items: center; color: #f0a0a0; font-size: 12px; background: rgba(0,0,0,.5); text-align: center; padding: 8px; }
+.vtile .voff { align-content: center; gap: 4px; }
+.vtile .voff small { display: block; color: var(--muted, #8a97ad); font-size: 11px; }
+.vtile .voff.wait { color: var(--muted, #8a97ad); background: rgba(0,0,0,.35); }
+.live-stalled { position: relative; }
+.live-stalled::after { content: "Reconectando…"; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 6px 12px; border-radius: 6px; background: rgba(10,17,30,.85); color: #ffcf7a; font-size: 12px; pointer-events: none; z-index: 3; }
 .stage-bar { display: flex; align-items: center; gap: 4px; padding: 6px 8px; background: var(--panel); border-top: 1px solid var(--border); flex-wrap: wrap; }
 .lay-btn { padding: 4px; width: 34px; height: 30px; display: grid; place-items: center; background: var(--bg-2); color: #8fb8ff; }
 .lay-btn.on { border-color: var(--accent); background: var(--accent-soft); }
