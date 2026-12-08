@@ -22,5 +22,7 @@ Start-Sleep -Seconds 2
 if (-not $KeepFirewall) {
     Get-NetFirewallRule -DisplayName $TaskName | Remove-NetFirewallRule
     & netsh.exe advfirewall firewall delete rule name="$TaskName" 2>&1 | Out-Null
+    Get-NetFirewallRule -DisplayName "$TaskName (busca na rede)" | Remove-NetFirewallRule
+    & netsh.exe advfirewall firewall delete rule name="$TaskName (busca na rede)" 2>&1 | Out-Null
 }
 exit 0

@@ -1,0 +1,178 @@
+; Instalador do Vision IA Cliente (Windows 10/11)
+; Gerado por installer/build_client.sh. Defina VERSION, STAGE e OUTFILE ao chamar o makensis.
+;
+; Instalação silenciosa (vários computadores):
+;   VisionIA-Cliente-Setup.exe /S /SERVIDOR=192.168.0.10:8080 /AUTOABRIR=1 /TELACHEIA=1
+
+Unicode true
+ManifestDPIAware true
+SetCompressor /SOLID lzma
+
+!ifndef VERSION
+  !define VERSION "0.0.0"
+!endif
+!ifndef STAGE
+  !error "Defina STAGE (pasta com os arquivos do cliente)"
+!endif
+!ifndef OUTFILE
+  !define OUTFILE "VisionIA-Cliente-Setup-${VERSION}.exe"
+!endif
+
+!define APP "Vision IA Cliente"
+!define EXE "VisionIA-Cliente.exe"
+!define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\VisionIACliente"
+
+!include "MUI2.nsh"
+!include "LogicLib.nsh"
+!include "x64.nsh"
+!include "WinVer.nsh"
+!include "FileFunc.nsh"
+!include "WordFunc.nsh"
+
+Name "${APP}"
+OutFile "${OUTFILE}"
+InstallDir "$PROGRAMFILES64\${APP}"
+InstallDirRegKey HKLM "${UNINST_KEY}" "InstallLocation"
+RequestExecutionLevel admin
+BrandingText "${APP} ${VERSION}"
+
+VIProductVersion "${VERSION}.0"
+VIAddVersionKey "ProductName" "${APP}"
+VIAddVersionKey "ProductVersion" "${VERSION}"
+VIAddVersionKey "FileVersion" "${VERSION}"
+VIAddVersionKey "FileDescription" "Instalador do ${APP}"
+VIAddVersionKey "LegalCopyright" "Vision IA"
+
+!define MUI_ICON "${STAGE}\vision-ia.ico"
+!define MUI_UNICON "${STAGE}\vision-ia.ico"
+!define MUI_ABORTWARNING
+!define MUI_WELCOMEPAGE_TITLE "Instalação do ${APP}"
+!define MUI_WELCOMEPAGE_TEXT "Este assistente vai instalar o ${APP} ${VERSION}.$\r$\n$\r$\nO Cliente é para os computadores dos operadores: ele se conecta a um ou mais computadores com o Vision IA Servidor (que grava e analisa as câmeras) e abre o monitoramento numa janela própria.$\r$\n$\r$\nEste computador não grava nem processa vídeo: tudo fica no servidor.$\r$\n$\r$\nClique em Avançar para continuar."
+!define MUI_FINISHPAGE_TITLE "${APP} instalado"
+!define MUI_FINISHPAGE_TEXT "Abra o ${APP} e clique em $\"Procurar na rede$\" para encontrar os servidores, ou em $\"Adicionar$\" para informar o IP e a porta mostrados no servidor (Configurações → Servidor e estações)."
+!define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_TEXT "Abrir o ${APP} agora"
+!define MUI_FINISHPAGE_RUN_FUNCTION OpenApp
+
+Var Server
+Var AutoOpen
+Var FullScreen
+
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_LICENSE "${STAGE}\LICENCAS.txt"
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+
+!insertmacro MUI_LANGUAGE "PortugueseBR"
+
+Function .onInit
+  ${IfNot} ${RunningX64}
+    MessageBox MB_ICONSTOP "O ${APP} requer Windows de 64 bits."
+    Abort
+  ${EndIf}
+  ${IfNot} ${AtLeastWin10}
+    MessageBox MB_ICONSTOP "O ${APP} requer Windows 10 ou 11."
+    Abort
+  ${EndIf}
+  SetRegView 64
+  SetShellVarContext all
+  ${GetParameters} $R0
+  StrCpy $Server ""
+  ClearErrors
+  ${GetOptions} $R0 "/SERVIDOR=" $R1
+  ${IfNot} ${Errors}
+    StrCpy $Server $R1
+  ${EndIf}
+  StrCpy $AutoOpen "0"
+  ClearErrors
+  ${GetOptions} $R0 "/AUTOABRIR=" $R1
+  ${IfNot} ${Errors}
+    StrCpy $AutoOpen $R1
+  ${EndIf}
+  StrCpy $FullScreen "0"
+  ClearErrors
+  ${GetOptions} $R0 "/TELACHEIA=" $R1
+  ${IfNot} ${Errors}
+    StrCpy $FullScreen $R1
+  ${EndIf}
+FunctionEnd
+
+Section "Vision IA Cliente" SecMain
+  SectionIn RO
+  SetRegView 64
+  SetShellVarContext all
+
+  ; Fecha o programa se estiver aberto (atualização)
+  nsExec::Exec 'taskkill /F /IM ${EXE}'
+  Pop $0
+
+  SetOutPath "$INSTDIR"
+  File "${STAGE}\${EXE}"
+  File "${STAGE}\vision-ia.ico"
+  File "${STAGE}\LICENCAS.txt"
+
+  ; Servidor informado na instalação silenciosa: lista inicial para todos os usuários deste computador
+  ${If} $Server != ""
+    ClearErrors
+    ${WordFind} "$Server" ":" "E+1" $1
+    ${If} ${Errors}
+      StrCpy $1 $Server
+      StrCpy $2 "8080"
+    ${Else}
+      ${WordFind} "$Server" ":" "+2" $2
+    ${EndIf}
+    FileOpen $0 "$INSTDIR\servidores-padrao.txt" w
+    FileWrite $0 "# nome$\tendereco$\tporta$\tabrir ao iniciar$\tcodigo$\r$\n"
+    FileWrite $0 "$\t$1$\t$2$\t$AutoOpen$\t$\r$\n"
+    FileClose $0
+  ${EndIf}
+
+  CreateDirectory "$SMPROGRAMS\${APP}"
+  CreateShortcut "$SMPROGRAMS\${APP}\${APP}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\vision-ia.ico" 0 SW_SHOWNORMAL "" "Conectar aos servidores Vision IA"
+  CreateShortcut "$SMPROGRAMS\${APP}\Desinstalar ${APP}.lnk" "$INSTDIR\Desinstalar.exe"
+  CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\vision-ia.ico" 0 SW_SHOWNORMAL "" "Conectar aos servidores Vision IA"
+
+  ; Abrir ao entrar no Windows (todos os usuários) quando pedido na instalação silenciosa
+  ${If} $AutoOpen == "1"
+    CreateShortcut "$SMSTARTUP\${APP}.lnk" "$INSTDIR\${EXE}" "--auto" "$INSTDIR\vision-ia.ico"
+  ${EndIf}
+  ${If} $FullScreen == "1"
+    FileOpen $0 "$INSTDIR\tela-cheia-padrao.txt" w
+    FileWrite $0 "telacheia=1$\r$\n"
+    FileClose $0
+  ${EndIf}
+
+  WriteUninstaller "$INSTDIR\Desinstalar.exe"
+  WriteRegStr HKLM "${UNINST_KEY}" "DisplayName" "${APP}"
+  WriteRegStr HKLM "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKLM "${UNINST_KEY}" "Publisher" "Vision IA"
+  WriteRegStr HKLM "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\vision-ia.ico"
+  WriteRegStr HKLM "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKLM "${UNINST_KEY}" "UninstallString" '"$INSTDIR\Desinstalar.exe"'
+  WriteRegDWORD HKLM "${UNINST_KEY}" "EstimatedSize" 200
+  WriteRegDWORD HKLM "${UNINST_KEY}" "NoModify" 1
+  WriteRegDWORD HKLM "${UNINST_KEY}" "NoRepair" 1
+SectionEnd
+
+Function OpenApp
+  ; Abre pelo Explorer para o programa não rodar como administrador
+  Exec '"$WINDIR\explorer.exe" "$INSTDIR\${EXE}"'
+FunctionEnd
+
+Section "Uninstall"
+  SetRegView 64
+  SetShellVarContext all
+  nsExec::Exec 'taskkill /F /IM ${EXE}'
+  Pop $0
+  RMDir /r "$SMPROGRAMS\${APP}"
+  Delete "$DESKTOP\${APP}.lnk"
+  Delete "$SMSTARTUP\${APP}.lnk"
+  ; Remove o "abrir ao entrar no Windows" do usuário atual
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP}"
+  RMDir /r "$INSTDIR"
+  DeleteRegKey HKLM "${UNINST_KEY}"
+SectionEnd

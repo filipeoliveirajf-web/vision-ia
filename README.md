@@ -26,14 +26,43 @@ genéricas ONVIF…), mesmo câmeras simples sem inteligência embarcada.
 | Câmeras | Busca automática na rede (ONVIF e portas típicas), cadastro por IP, usuário e senha com o endereço RTSP montado sozinho (Intelbras/Dahua, Hikvision, Uniview, Axis) ou detectado pelo ONVIF |
 | Usuários | Login, perfis administrador e operador |
 
-## Instalação no Windows
+## Servidor e Cliente
 
-Baixe `VisionIA-Setup-<versão>.exe` e execute (Windows 10 ou 11, 64 bits). O instalador:
+São dois instaladores:
+
+| | Vision IA Servidor | Vision IA Cliente |
+|---|---|---|
+| Onde instalar | No computador que fica ligado com as câmeras (um por local) | Nos computadores dos operadores (quantos quiser) |
+| O que faz | Grava, roda a IA, guarda eventos, usuários e cadastros | Conecta a um ou mais servidores e abre o monitoramento numa janela própria |
+| Tamanho | ~180 MB (Python, FFmpeg e modelos de IA embutidos) | ~230 KB (usa o .NET e o Edge que já vêm no Windows) |
+| Arquivo | `VisionIA-Servidor-Setup-<versão>.exe` | `VisionIA-Cliente-Setup-<versão>.exe` |
+
+O Cliente:
+
+- **Procurar na rede**: encontra sozinho os servidores Vision IA da rede local (UDP 37020). Se o servidor
+  mudar de IP, o Cliente atualiza o endereço na próxima busca;
+- **Adicionar**: informa IP (ou nome do computador) e porta, para servidores em outra rede ou VPN;
+- mostra quais servidores estão no ar e a versão de cada um;
+- abre cada servidor numa janela própria (Edge/Chrome em modo aplicativo), com login separado por servidor;
+- **tela cheia** para monitores de vigilância e **abrir ao entrar no Windows** os servidores marcados
+  (espera o servidor responder por até 3 minutos, caso ele ainda esteja ligando);
+- a tela vem do servidor: ao atualizar o servidor, os clientes já recebem a interface nova, sem reinstalar.
+
+No servidor, **Configurações → Servidor e estações** mostra o nome do servidor (editável), os endereços para
+os clientes e as estações conectadas (computador, usuário, IP, desde quando).
+
+Instalação silenciosa do Cliente em vários computadores:
+`VisionIA-Cliente-Setup-<versão>.exe /S /SERVIDOR=192.168.0.10:8080 /AUTOABRIR=1 /TELACHEIA=1`.
+
+## Instalação do Servidor no Windows
+
+Baixe `VisionIA-Servidor-Setup-<versão>.exe` e execute (Windows 10 ou 11, 64 bits). Se já houver uma versão
+anterior do Vision IA, ela é atualizada mantendo câmeras, usuários e gravações. O instalador:
 
 - traz tudo embutido (Python, bibliotecas, FFmpeg e modelos de IA): não precisa instalar mais nada;
 - pede a porta de acesso (padrão 8080) e a senha do usuário `admin`;
 - registra o Vision IA como serviço: inicia junto com o Windows, sem janela, e reinicia sozinho em caso de falha;
-- libera a porta no firewall só para redes privadas e de domínio;
+- libera a porta (TCP) e a busca pelos clientes (UDP 37020) no firewall, só para redes privadas e de domínio;
 - cria atalhos no menu Iniciar e na área de trabalho.
 
 Acesse pelo navegador em `http://localhost:8080` ou, de outro computador da rede, `http://IP-DO-SERVIDOR:8080`.
@@ -53,13 +82,14 @@ Atalhos no menu Iniciar → Vision IA:
 Logs em `C:\ProgramData\Vision IA\logs`: `instalacao.log` (registro do serviço), `supervisor.log`,
 `servidor-console.log` e `vision-ia.log` (funcionamento).
 
-Instalação silenciosa (vários computadores): `VisionIA-Setup-<versão>.exe /S /PASSWORD=SenhaForte123 /PORT=8080`.
+Instalação silenciosa: `VisionIA-Servidor-Setup-<versão>.exe /S /PASSWORD=SenhaForte123 /PORT=8080`.
 Sem `/PASSWORD`, uma senha é gerada e registrada em `C:\ProgramData\Vision IA\logs\vision-ia.log`.
 
 No Windows a IA usa **DirectML**, que acelera com placas de vídeo NVIDIA, AMD ou Intel sem instalar drivers extras.
 
-Para gerar o instalador (a partir do Linux): `./installer/build_windows.sh` (requer `nsis`). O workflow
-`.github/workflows/windows-installer.yml` gera o instalador e o testa num Windows de verdade a cada envio.
+Para gerar os instaladores (a partir do Linux): `./installer/build_windows.sh` (requer `nsis`; para o Cliente,
+também `mono-mcs` e as bibliotecas Windows Forms do Mono). Só o Cliente: `./installer/build_client.sh`. O workflow
+`.github/workflows/windows-installer.yml` gera os dois e os testa num Windows de verdade a cada envio.
 
 ## Como rodar no Linux (desenvolvimento)
 

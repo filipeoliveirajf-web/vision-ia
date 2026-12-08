@@ -148,6 +148,17 @@ try {
     Run 'netsh.exe' @('advfirewall', 'firewall', 'add', 'rule', "name=$TaskName", 'dir=in', 'action=allow',
         'protocol=TCP', "localport=$Port", 'profile=private,domain') | Out-Null
 }
+# Busca automática pelo Vision IA Cliente (UDP 37020)
+$DiscoveryRule = "$TaskName (busca na rede)"
+try {
+    Get-NetFirewallRule -DisplayName $DiscoveryRule -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+    New-NetFirewallRule -DisplayName $DiscoveryRule -Direction Inbound -Protocol UDP -LocalPort 37020 `
+        -Action Allow -Profile Domain, Private | Out-Null
+    Log "Regra de firewall criada (busca pelos clientes, UDP 37020)."
+} catch {
+    Run 'netsh.exe' @('advfirewall', 'firewall', 'add', 'rule', "name=$DiscoveryRule", 'dir=in', 'action=allow',
+        'protocol=UDP', 'localport=37020', 'profile=private,domain') | Out-Null
+}
 
 # 5) Inicia e espera responder
 try {

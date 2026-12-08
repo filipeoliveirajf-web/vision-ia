@@ -26,6 +26,7 @@ const ICONS = {
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
   expand: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
   power: '<path d="M12 3v8"/><path d="M6.6 6.6a8 8 0 1 0 10.8 0"/>',
+  server: '<rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01M11 7.5h6M11 16.5h6"/>',
   alert: '<path d="M12 3.5L2.5 20h19z"/><path d="M12 10v4.5"/><circle cx="12" cy="17.3" r=".8" fill="currentColor"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
   car: '<path d="M4 16v-4l2-5h12l2 5v4"/><path d="M3 16h18v3h-3v-1.5H6V19H3z"/><circle cx="7.5" cy="13.5" r="1"/><circle cx="16.5" cy="13.5" r="1"/>',
@@ -872,5 +873,39 @@ setInterval(tickClock, 15000);
 paintIcons(document);
 
 // ------------------------------------------------------------------ início
-api("/api/info").then((i) => { $$(".app-name").forEach((el) => (el.textContent = i.app_name)); $("#side-version").textContent = `versão ${i.version}`; document.title = EXTRA_WINDOW ? `${i.app_name} — Monitor ${EXTRA_WINDOW}` : i.app_name; }).catch(() => {});
+api("/api/info").then((i) => {
+  $$(".app-name").forEach((el) => (el.textContent = i.app_name));
+  $("#side-version").textContent = `versão ${i.version}`;
+  SERVER_NAME = i.server_name || "";
+  windowTitle(i.app_name);
+  const ts = $("#top-server");
+  if (ts && i.server_name) {
+    ts.innerHTML = `<span class="ico" data-icon="server"></span><span>${esc(i.server_name)}</span>`;
+    ts.title = `Conectado ao servidor ${i.server_name}`;
+    paintIcons(ts);
+    ts.classList.remove("hidden");
+  }
+}).catch(() => {});
+
+// Título da janela com o nome do servidor (o Cliente pode ter vários servidores abertos)
+let SERVER_NAME = "";
+function windowTitle(app) {
+  const srv = SERVER_NAME ? ` — ${SERVER_NAME}` : "";
+  document.title = EXTRA_WINDOW ? `${app}${srv} — Monitor ${EXTRA_WINDOW}` : `${app}${srv}`;
+}
+
+// ------------------------------------------------------------------ estação (Vision IA Cliente)
+// O Cliente abre o servidor com ?estacao=NOME-DO-COMPUTADOR; o servidor lista quem está conectado.
+const STATION = (() => {
+  const q = new URLSearchParams(location.search).get("estacao");
+  if (q) saveLocal("vision.station", q);
+  return q || loadLocal("vision.station") || "";
+})();
+function pingServer() {
+  if (!state.user) return;
+  fetch("/api/clients/ping", { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ station: STATION, window: EXTRA_WINDOW ? `Monitor ${EXTRA_WINDOW}` : "" }) }).catch(() => {});
+}
+setTimeout(pingServer, 3000);
+setInterval(pingServer, 30000);
 fetch("/api/me").then((r) => (r.ok ? boot() : showLogin()));

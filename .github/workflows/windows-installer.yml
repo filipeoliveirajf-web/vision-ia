@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Dependências
         run: |
-          sudo apt-get update -q && sudo apt-get install -y -q nsis unzip
+          sudo apt-get update -q && sudo apt-get install -y -q nsis unzip mono-mcs libmono-system-windows-forms4.0-cil libmono-system-web-extensions4.0-cil
           python3 -m venv .venv
           .venv/bin/pip install -q -r requirements.txt pillow
       - name: Montar instalador
@@ -35,7 +35,7 @@ jobs:
       - name: Instalar (silencioso)
         shell: pwsh
         run: |
-          $setup = Get-ChildItem dist\VisionIA-Setup-*.exe | Select-Object -First 1
+          $setup = Get-ChildItem dist\VisionIA-Servidor-Setup-*.exe | Select-Object -First 1
           Start-Process -Wait -FilePath $setup.FullName -ArgumentList '/S', '/PASSWORD=TesteCI12345'
           Get-ScheduledTask -TaskName 'Vision IA' | Format-List TaskName, State
       - name: Testar o serviço
@@ -76,6 +76,30 @@ jobs:
           $rec = Invoke-RestMethod "$base/api/recordings?camera_id=$($cam.id)" -WebSession $s
           if ($rec.segments.Count -lt 1) { throw 'Nenhum trecho gravado' }
           Write-Host "OK: ao vivo, gravação ($($rec.segments.Count) trecho) e analíticos ($($st.analytics_ms) ms)"
+      - name: Testar o Vision IA Cliente
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem dist\VisionIA-Cliente-Setup-*.exe | Select-Object -First 1
+          Start-Process -Wait -FilePath $setup.FullName -ArgumentList '/S', '/SERVIDOR=127.0.0.1:8080'
+          $exe = 'C:\Program Files\Vision IA Cliente\VisionIA-Cliente.exe'
+          if (-not (Test-Path $exe)) { throw 'Cliente não instalado' }
+          Get-Content 'C:\Program Files\Vision IA Cliente\servidores-padrao.txt' | Out-Host
+          # Busca na rede (o mesmo pacote que o Cliente envia)
+          $udp = New-Object System.Net.Sockets.UdpClient
+          $udp.Client.ReceiveTimeout = 5000
+          $msg = [Text.Encoding]::ASCII.GetBytes('VISIONIA-DESCOBRIR')
+          [void]$udp.Send($msg, $msg.Length, '127.0.0.1', 37020)
+          $from = New-Object System.Net.IPEndPoint([Net.IPAddress]::Any, 0)
+          $reply = [Text.Encoding]::UTF8.GetString($udp.Receive([ref]$from)) | ConvertFrom-Json
+          $reply | Out-Host
+          if (-not $reply.server_id) { throw 'Servidor não respondeu à busca' }
+          # O programa abre (carrega o .NET e o Windows Forms) e continua aberto
+          $p = Start-Process -FilePath $exe -PassThru
+          Start-Sleep 8
+          if ($p.HasExited) { throw "Cliente fechou sozinho (código $($p.ExitCode))" }
+          Stop-Process -Id $p.Id -Force
+          Write-Host 'OK: Cliente instalado, abre e encontra o servidor'
       - name: Log do serviço
         if: always()
         shell: pwsh

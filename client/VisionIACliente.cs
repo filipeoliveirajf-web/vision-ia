@@ -1,0 +1,714 @@
+// Vision IA Cliente: conecta este computador a um ou mais servidores Vision IA.
+//
+// A tela de monitoramento vem do próprio servidor (sempre na versão dele) e abre numa janela
+// própria do Edge/Chrome em "modo aplicativo", com um perfil separado por servidor.
+// Este programa guarda a lista de servidores, procura servidores na rede, mostra quem está no ar,
+// abre as janelas (normal ou tela cheia) e pode conectar sozinho ao entrar no Windows.
+//
+// Compilar: mcs -target:winexe -codepage:utf8 -r:System.Windows.Forms -r:System.Drawing
+//           -r:System.Web.Extensions -win32icon:vision-ia.ico -out:VisionIA-Cliente.exe VisionIACliente.cs
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+[assembly: AssemblyTitle("Vision IA Cliente")]
+[assembly: AssemblyProduct("Vision IA")]
+[assembly: AssemblyDescription("Conecta este computador aos servidores Vision IA")]
+[assembly: AssemblyVersion("0.9.0.0")]
+[assembly: AssemblyFileVersion("0.9.0.0")]
+
+namespace VisionIA
+{
+    public class Server
+    {
+        public string Name = "";
+        public string Host = "";
+        public int Port = 8080;
+        public bool Auto;
+        public string Id = "";
+        // situação (não é salva)
+        public bool Online;
+        public string Version = "";
+        public string Error = "";
+        public DateTime Checked = DateTime.MinValue;
+
+        public string Url { get { return "http://" + (Host.Contains(":") && !Host.StartsWith("[") ? "[" + Host + "]" : Host) + ":" + Port + "/"; } }
+        public string Key { get { return (Host + "_" + Port).ToLowerInvariant(); } }
+        public string Title { get { return string.IsNullOrEmpty(Name) ? Host : Name; } }
+    }
+
+    public static class Store
+    {
+        public static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Vision IA Cliente");
+        static readonly string ServersFile = Path.Combine(Dir, "servidores.txt");
+        static readonly string OptionsFile = Path.Combine(Dir, "opcoes.txt");
+        public static bool FullScreen;
+
+        public static List<Server> Load()
+        {
+            var list = new List<Server>();
+            try
+            {
+                var opts = File.Exists(OptionsFile) ? OptionsFile : Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "tela-cheia-padrao.txt");
+                if (File.Exists(opts))
+                    FullScreen = File.ReadAllText(opts, Encoding.UTF8).Contains("telacheia=1");
+                var file = ServersFile;
+                if (!File.Exists(file)) file = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "servidores-padrao.txt");
+                if (!File.Exists(file)) return list;
+                foreach (var raw in File.ReadAllLines(file, Encoding.UTF8))
+                {
+                    var line = raw.TrimStart('\uFEFF');
+                    var p = line.Split('\t');
+                    if (p.Length < 3 || line.StartsWith("#")) continue;
+                    int port;
+                    if (!int.TryParse(p[2], out port)) port = 8080;
+                    list.Add(new Server { Name = p[0], Host = p[1], Port = port, Auto = p.Length > 3 && p[3] == "1", Id = p.Length > 4 ? p[4] : "" });
+                }
+            }
+            catch (Exception) { }
+            return list;
+        }
+
+        public static void Save(IEnumerable<Server> servers)
+        {
+            Directory.CreateDirectory(Dir);
+            var sb = new StringBuilder("# nome\tendereço\tporta\tabrir ao iniciar\tcódigo do servidor\r\n");
+            foreach (var s in servers)
+                sb.Append(Clean(s.Name)).Append('\t').Append(Clean(s.Host)).Append('\t').Append(s.Port).Append('\t')
+                  .Append(s.Auto ? "1" : "0").Append('\t').Append(Clean(s.Id)).Append("\r\n");
+            var utf8 = new UTF8Encoding(false);
+            File.WriteAllText(ServersFile, sb.ToString(), utf8);
+            File.WriteAllText(OptionsFile, "telacheia=" + (FullScreen ? "1" : "0") + "\r\n", utf8);
+        }
+
+        static string Clean(string s) { return (s ?? "").Replace("\t", " ").Replace("\r", "").Replace("\n", ""); }
+    }
+
+    public static class Net
+    {
+        public const int DiscoveryPort = 37020;
+        static readonly byte[] Magic = Encoding.ASCII.GetBytes("VISIONIA-DESCOBRIR");
+
+        // Consulta /api/info do servidor (rápido; não precisa de login)
+        public static void Check(Server s)
+        {
+            try
+            {
+                var req = (HttpWebRequest)WebRequest.Create(s.Url + "api/info");
+                req.Timeout = 3000;
+                req.ReadWriteTimeout = 3000;
+                req.Proxy = null;
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                using (var r = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                {
+                    var info = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(r.ReadToEnd());
+                    s.Online = true;
+                    s.Error = "";
+                    s.Version = Str(info, "version");
+                    var id = Str(info, "server_id");
+                    if (id != "") s.Id = id;
+                    var name = Str(info, "server_name");
+                    if (s.Name == "" && name != "") s.Name = name;
+                }
+            }
+            catch (WebException e)
+            {
+                s.Online = false;
+                s.Error = e.Status == WebExceptionStatus.Timeout ? "sem resposta" :
+                          e.Status == WebExceptionStatus.ConnectFailure ? "fora do ar ou porta bloqueada" : "não respondeu";
+            }
+            catch (Exception)
+            {
+                s.Online = false;
+                s.Error = "resposta inválida (não é um servidor Vision IA?)";
+            }
+            s.Checked = DateTime.Now;
+        }
+
+        public static bool WaitOnline(Server s, int seconds)
+        {
+            var end = DateTime.Now.AddSeconds(seconds);
+            while (true)
+            {
+                Check(s);
+                if (s.Online || DateTime.Now > end) return s.Online;
+                Thread.Sleep(3000);
+            }
+        }
+
+        static string Str(Dictionary<string, object> d, string k)
+        {
+            object v;
+            return d.TryGetValue(k, out v) && v != null ? v.ToString() : "";
+        }
+
+        // Pergunta na rede quem é servidor Vision IA (difusão UDP em todas as placas de rede)
+        public static List<Server> Discover(int millis)
+        {
+            var found = new Dictionary<string, Server>();
+            using (var udp = new UdpClient(0))
+            {
+                udp.EnableBroadcast = true;
+                foreach (var target in BroadcastAddresses())
+                {
+                    try { udp.Send(Magic, Magic.Length, new IPEndPoint(target, DiscoveryPort)); } catch (Exception) { }
+                }
+                var end = DateTime.Now.AddMilliseconds(millis);
+                while (DateTime.Now < end)
+                {
+                    var left = (int)(end - DateTime.Now).TotalMilliseconds;
+                    if (left <= 0) break;
+                    udp.Client.ReceiveTimeout = left;
+                    try
+                    {
+                        var from = new IPEndPoint(IPAddress.Any, 0);
+                        var data = udp.Receive(ref from);
+                        var info = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(Encoding.UTF8.GetString(data));
+                        int port;
+                        if (!int.TryParse(Str(info, "port"), out port)) port = 8080;
+                        var s = new Server { Name = Str(info, "server_name"), Host = from.Address.ToString(), Port = port, Id = Str(info, "server_id"), Version = Str(info, "version"), Online = true };
+                        found[s.Id != "" ? s.Id : s.Key] = s;
+                    }
+                    catch (SocketException) { break; }
+                    catch (Exception) { }
+                }
+            }
+            return found.Values.OrderBy(x => x.Title).ToList();
+        }
+
+        static List<IPAddress> BroadcastAddresses()
+        {
+            var list = new List<IPAddress> { IPAddress.Broadcast };
+            try
+            {
+                foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (nic.OperationalStatus != OperationalStatus.Up || nic.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                    foreach (var ua in nic.GetIPProperties().UnicastAddresses)
+                    {
+                        if (ua.Address.AddressFamily != AddressFamily.InterNetwork || ua.IPv4Mask == null) continue;
+                        var ip = ua.Address.GetAddressBytes();
+                        var mask = ua.IPv4Mask.GetAddressBytes();
+                        var b = new byte[4];
+                        for (int i = 0; i < 4; i++) b[i] = (byte)(ip[i] | ~mask[i]);
+                        var addr = new IPAddress(b);
+                        if (!list.Contains(addr)) list.Add(addr);
+                    }
+                }
+            }
+            catch (Exception) { }
+            list.Add(IPAddress.Loopback); // servidor no próprio computador
+            return list;
+        }
+    }
+
+    public static class Launcher
+    {
+        static readonly string ProfilesDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Vision IA Cliente", "perfis");
+
+        static string FindBrowser()
+        {
+            var names = new[] { new[] { "Microsoft", "Edge", "msedge.exe" }, new[] { "Google", "Chrome", "chrome.exe" } };
+            var bases = new[] {
+                Environment.GetEnvironmentVariable("ProgramFiles(x86)"), Environment.GetEnvironmentVariable("ProgramFiles"),
+                Environment.GetEnvironmentVariable("LOCALAPPDATA") };
+            foreach (var n in names)
+                foreach (var b in bases)
+                {
+                    if (string.IsNullOrEmpty(b)) continue;
+                    var p = Path.Combine(b, n[0], n[1], "Application", n[2]);
+                    if (File.Exists(p)) return p;
+                }
+            foreach (var n in names)
+                foreach (var hive in new[] { Registry.LocalMachine, Registry.CurrentUser })
+                {
+                    try
+                    {
+                        using (var k = hive.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\" + n[2]))
+                        {
+                            var p = k == null ? null : k.GetValue(null) as string;
+                            if (!string.IsNullOrEmpty(p) && File.Exists(p)) return p;
+                        }
+                    }
+                    catch (Exception) { }
+                }
+            return null;
+        }
+
+        static string Safe(string s)
+        {
+            var sb = new StringBuilder();
+            foreach (var c in s) sb.Append(char.IsLetterOrDigit(c) ? c : '_');
+            return sb.ToString();
+        }
+
+        public static void Open(Server s, bool fullScreen)
+        {
+            var url = s.Url + "?estacao=" + Uri.EscapeDataString(Environment.MachineName);
+            var browser = FindBrowser();
+            if (browser == null)
+            {
+                Process.Start(url); // navegador padrão
+                return;
+            }
+            // Um perfil por servidor: cada um guarda o próprio login e as próprias janelas
+            var profile = Path.Combine(ProfilesDir, Safe(s.Id != "" ? s.Id : s.Key));
+            Directory.CreateDirectory(profile);
+            var args = new List<string> {
+                "--app=\"" + url + "\"", "--user-data-dir=\"" + profile + "\"", "--no-first-run", "--no-default-browser-check",
+                "--disable-features=Translate", "--autoplay-policy=no-user-gesture-required", "--window-size=1440,900" };
+            if (fullScreen) args.Add("--start-fullscreen");
+            Process.Start(new ProcessStartInfo(browser, string.Join(" ", args)) { UseShellExecute = false });
+        }
+    }
+
+    public static class Autostart
+    {
+        const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        const string ValueName = "Vision IA Cliente";
+
+        public static bool Enabled
+        {
+            get
+            {
+                try { using (var k = Registry.CurrentUser.OpenSubKey(RunKey)) return k != null && k.GetValue(ValueName) != null; }
+                catch (Exception) { return false; }
+            }
+            set
+            {
+                using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
+                {
+                    if (value) k.SetValue(ValueName, "\"" + Application.ExecutablePath + "\" --auto");
+                    else if (k.GetValue(ValueName) != null) k.DeleteValue(ValueName);
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ aparência
+    public static class Theme
+    {
+        public static readonly Color Bg = Color.FromArgb(10, 17, 30);
+        public static readonly Color Panel = Color.FromArgb(17, 27, 46);
+        public static readonly Color Border = Color.FromArgb(31, 45, 70);
+        public static readonly Color Text = Color.FromArgb(230, 237, 247);
+        public static readonly Color Muted = Color.FromArgb(138, 151, 173);
+        public static readonly Color Accent = Color.FromArgb(31, 111, 235);
+        public static readonly Color Ok = Color.FromArgb(63, 185, 80);
+        public static readonly Color Bad = Color.FromArgb(240, 120, 120);
+
+        public static Button Btn(string text, bool primary = false)
+        {
+            var b = new Button
+            {
+                Text = text, AutoSize = true, FlatStyle = FlatStyle.Flat, Padding = new Padding(10, 4, 10, 4),
+                BackColor = primary ? Accent : Panel, ForeColor = Text, Cursor = Cursors.Hand, Margin = new Padding(0, 0, 8, 0),
+                Font = new Font("Segoe UI", 9.5f, primary ? FontStyle.Bold : FontStyle.Regular)
+            };
+            b.FlatAppearance.BorderColor = primary ? Accent : Border;
+            return b;
+        }
+    }
+
+    public class ServerDialog : Form
+    {
+        readonly TextBox name = new TextBox(), host = new TextBox();
+        readonly NumericUpDown port = new NumericUpDown { Minimum = 1, Maximum = 65535, Value = 8080 };
+        public Server Result;
+
+        public ServerDialog(Server s)
+        {
+            Text = s == null ? "Adicionar servidor" : "Editar servidor";
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = MinimizeBox = false;
+            StartPosition = FormStartPosition.CenterParent;
+            AutoScaleMode = AutoScaleMode.Dpi;
+            BackColor = Theme.Bg;
+            ForeColor = Theme.Text;
+            Font = new Font("Segoe UI", 9.5f);
+            ClientSize = new Size(420, 250);
+
+            var t = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 1 };
+            Func<string, Label> lbl = x => new Label { Text = x, AutoSize = true, ForeColor = Theme.Muted, Margin = new Padding(0, 6, 0, 2) };
+            foreach (var c in new Control[] { name, host, port }) { c.Dock = DockStyle.Top; c.BackColor = Theme.Panel; c.ForeColor = Theme.Text; }
+            t.Controls.Add(lbl("Nome (opcional, ex.: Portaria)"));
+            t.Controls.Add(name);
+            t.Controls.Add(lbl("Endereço IP ou nome do computador servidor"));
+            t.Controls.Add(host);
+            t.Controls.Add(lbl("Porta"));
+            t.Controls.Add(port);
+            var bar = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Top, AutoSize = true, Margin = new Padding(0, 14, 0, 0) };
+            var ok = Theme.Btn("Salvar", true);
+            var cancel = Theme.Btn("Cancelar");
+            bar.Controls.Add(ok);
+            bar.Controls.Add(cancel);
+            t.Controls.Add(bar);
+            Controls.Add(t);
+            AcceptButton = ok;
+            CancelButton = cancel;
+
+            if (s != null) { name.Text = s.Name; host.Text = s.Host; port.Value = Math.Max(1, Math.Min(65535, s.Port)); }
+            cancel.Click += (o, e) => { DialogResult = DialogResult.Cancel; };
+            ok.Click += (o, e) =>
+            {
+                var h = host.Text.Trim();
+                if (h.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) h = h.Substring(7);
+                h = h.TrimEnd('/');
+                var colon = h.LastIndexOf(':');
+                if (colon > 0 && h.IndexOf(':') == colon)
+                {
+                    int p2;
+                    if (int.TryParse(h.Substring(colon + 1), out p2)) { port.Value = Math.Max(1, Math.Min(65535, p2)); h = h.Substring(0, colon); }
+                }
+                if (h == "") { MessageBox.Show(this, "Informe o endereço do servidor.", "Vision IA Cliente"); return; }
+                Result = s ?? new Server();
+                Result.Name = name.Text.Trim();
+                Result.Host = h;
+                Result.Port = (int)port.Value;
+                DialogResult = DialogResult.OK;
+            };
+        }
+    }
+
+    public class MainForm : Form
+    {
+        readonly List<Server> servers;
+        readonly ListView list = new ListView();
+        readonly CheckBox full = new CheckBox(), auto = new CheckBox();
+        readonly Label status = new Label();
+        readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 10000 };
+        bool checking, loading;
+
+        public MainForm()
+        {
+            servers = Store.Load();
+            Text = "Vision IA Cliente";
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }
+            AutoScaleMode = AutoScaleMode.Dpi;
+            StartPosition = FormStartPosition.CenterScreen;
+            ClientSize = new Size(820, 520);
+            MinimumSize = new Size(640, 420);
+            BackColor = Theme.Bg;
+            ForeColor = Theme.Text;
+            Font = new Font("Segoe UI", 9.5f);
+
+            var root = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 1, RowCount = 5 };
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+            var head = new Label { Text = "Vision IA Cliente", AutoSize = true, Font = new Font("Segoe UI", 16f, FontStyle.Bold), Margin = new Padding(0, 0, 0, 2) };
+            var sub = new Label
+            {
+                Text = "Servidores de monitoramento deste computador. Dê dois cliques (ou Conectar) para abrir. Marque a caixa para abrir sozinho ao entrar no Windows.",
+                AutoSize = true, MaximumSize = new Size(780, 0), ForeColor = Theme.Muted, Margin = new Padding(0, 0, 0, 12)
+            };
+            var top = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true, Margin = new Padding(0) };
+            top.Controls.Add(head);
+            root.Controls.Add(top);
+            root.Controls.Add(sub);
+
+            list.View = View.Details;
+            list.FullRowSelect = true;
+            list.MultiSelect = true;
+            list.CheckBoxes = true;
+            list.HideSelection = false;
+            list.Dock = DockStyle.Fill;
+            list.BackColor = Theme.Panel;
+            list.ForeColor = Theme.Text;
+            list.BorderStyle = BorderStyle.FixedSingle;
+            list.Columns.Add("Servidor", 210);
+            list.Columns.Add("Endereço", 190);
+            list.Columns.Add("Situação", 250);
+            list.Columns.Add("Versão", 80);
+            // Cabeçalho escuro (o padrão do Windows é branco)
+            list.OwnerDraw = true;
+            list.DrawColumnHeader += (o, e) =>
+            {
+                using (var bg = new SolidBrush(Theme.Bg)) e.Graphics.FillRectangle(bg, e.Bounds);
+                using (var pen = new Pen(Theme.Border)) e.Graphics.DrawLine(pen, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
+                TextRenderer.DrawText(e.Graphics, e.Header.Text, list.Font, new Rectangle(e.Bounds.X + 6, e.Bounds.Y, e.Bounds.Width - 6, e.Bounds.Height),
+                    Theme.Muted, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+            };
+            list.DrawItem += (o, e) => { e.DrawDefault = true; };
+            list.DrawSubItem += (o, e) => { e.DrawDefault = true; };
+            list.DoubleClick += (o, e) => ConnectSelected();
+            list.Resize += (o, e) => { if (list.Columns.Count == 4) list.Columns[3].Width = -2; };
+            list.ItemChecked += (o, e) =>
+            {
+                if (loading) return;
+                ((Server)e.Item.Tag).Auto = e.Item.Checked;
+                Save();
+            };
+            list.KeyDown += (o, e) =>
+            {
+                if (e.KeyCode == Keys.Enter) ConnectSelected();
+                if (e.KeyCode == Keys.Delete) RemoveSelected();
+            };
+            root.Controls.Add(list);
+
+            var bar = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true, Margin = new Padding(0, 12, 0, 0) };
+            var bConnect = Theme.Btn("Conectar", true);
+            var bAll = Theme.Btn("Abrir marcados");
+            var bFind = Theme.Btn("Procurar na rede");
+            var bAdd = Theme.Btn("Adicionar");
+            var bEdit = Theme.Btn("Editar");
+            var bDel = Theme.Btn("Remover");
+            bConnect.Click += (o, e) => ConnectSelected();
+            bAll.Click += (o, e) => OpenAuto(false);
+            bFind.Click += (o, e) => Discover(true);
+            bAdd.Click += (o, e) => AddServer();
+            bEdit.Click += (o, e) => EditSelected();
+            bDel.Click += (o, e) => RemoveSelected();
+            foreach (var b in new[] { bConnect, bAll, bFind, bAdd, bEdit, bDel }) bar.Controls.Add(b);
+            root.Controls.Add(bar);
+
+            var opts = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true, Margin = new Padding(0, 12, 0, 0) };
+            full.Text = "Abrir em tela cheia (monitor de vigilância)";
+            full.AutoSize = true;
+            full.Checked = Store.FullScreen;
+            full.CheckedChanged += (o, e) => { Store.FullScreen = full.Checked; Save(); };
+            auto.Text = "Ao entrar no Windows, abrir os servidores marcados";
+            auto.AutoSize = true;
+            auto.Checked = Autostart.Enabled;
+            auto.CheckedChanged += (o, e) =>
+            {
+                try { Autostart.Enabled = auto.Checked; }
+                catch (Exception ex) { MessageBox.Show(this, "Não foi possível alterar: " + ex.Message, "Vision IA Cliente"); }
+                if (auto.Checked && !servers.Any(s => s.Auto))
+                    status.Text = "Marque a caixa ao lado dos servidores que devem abrir sozinhos.";
+            };
+            status.AutoSize = true;
+            status.ForeColor = Theme.Muted;
+            status.Margin = new Padding(0, 8, 0, 0);
+            opts.Controls.Add(full);
+            opts.Controls.Add(auto);
+            opts.SetFlowBreak(auto, true);
+            opts.Controls.Add(status);
+            root.Controls.Add(opts);
+            Controls.Add(root);
+
+            Fill();
+            timer.Tick += (o, e) => CheckAll();
+            Shown += (o, e) =>
+            {
+                CheckAll();
+                timer.Start();
+                if (servers.Count == 0) Discover(false);
+            };
+        }
+
+        void Save()
+        {
+            try { Store.Save(servers); }
+            catch (Exception ex) { status.Text = "Não foi possível salvar: " + ex.Message; }
+        }
+
+        void Fill()
+        {
+            loading = true;
+            var selected = new HashSet<Server>(list.SelectedItems.Cast<ListViewItem>().Select(i => (Server)i.Tag));
+            list.BeginUpdate();
+            list.Items.Clear();
+            foreach (var s in servers)
+            {
+                var state = s.Checked == DateTime.MinValue ? "verificando…" : s.Online ? "● no ar" : "● " + s.Error;
+                var it = new ListViewItem(new[] { s.Title, s.Host + ":" + s.Port, state, s.Version }) { Tag = s, Checked = s.Auto };
+                it.UseItemStyleForSubItems = false;
+                for (int i = 0; i < 4; i++) { it.SubItems[i].BackColor = Theme.Panel; it.SubItems[i].ForeColor = Theme.Text; }
+                it.SubItems[2].ForeColor = s.Checked == DateTime.MinValue ? Theme.Muted : s.Online ? Theme.Ok : Theme.Bad;
+                it.Selected = selected.Contains(s);
+                list.Items.Add(it);
+            }
+            if (list.Items.Count > 0 && list.SelectedItems.Count == 0) list.Items[0].Selected = true;
+            list.EndUpdate();
+            loading = false;
+            if (servers.Count == 0) status.Text = "Nenhum servidor ainda. Use \"Procurar na rede\" ou \"Adicionar\".";
+        }
+
+        void CheckAll()
+        {
+            if (checking || servers.Count == 0) return;
+            checking = true;
+            var snapshot = servers.ToList();
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                var threads = snapshot.Select(s => new Thread(() => Net.Check(s)) { IsBackground = true }).ToList();
+                threads.ForEach(t => t.Start());
+                threads.ForEach(t => t.Join(5000));
+                try
+                {
+                    BeginInvoke((Action)(() => { checking = false; Save(); Fill(); }));
+                }
+                catch (InvalidOperationException) { }
+            });
+        }
+
+        List<Server> Selected() { return list.SelectedItems.Cast<ListViewItem>().Select(i => (Server)i.Tag).ToList(); }
+
+        void ConnectSelected()
+        {
+            var sel = Selected();
+            if (sel.Count == 0) { status.Text = "Selecione um servidor na lista."; return; }
+            foreach (var s in sel) Connect(s);
+        }
+
+        void Connect(Server s)
+        {
+            if (s.Checked != DateTime.MinValue && !s.Online)
+            {
+                Net.Check(s);
+                Fill();
+                if (!s.Online)
+                {
+                    var r = MessageBox.Show(this, s.Title + " (" + s.Host + ":" + s.Port + ") não respondeu: " + s.Error +
+                        ".\n\nConfira se o computador servidor está ligado, na mesma rede, e se a porta está liberada no firewall dele.\n\nAbrir mesmo assim?",
+                        "Vision IA Cliente", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                    if (r != DialogResult.Yes) return;
+                }
+            }
+            try
+            {
+                Launcher.Open(s, Store.FullScreen);
+                status.Text = "Abrindo " + s.Title + "…";
+            }
+            catch (Exception ex) { MessageBox.Show(this, "Não foi possível abrir: " + ex.Message, "Vision IA Cliente"); }
+        }
+
+        void OpenAuto(bool quiet)
+        {
+            var marked = servers.Where(s => s.Auto).ToList();
+            if (marked.Count == 0) { if (!quiet) status.Text = "Nenhum servidor marcado. Marque a caixa ao lado do nome."; return; }
+            foreach (var s in marked) Connect(s);
+        }
+
+        void AddServer()
+        {
+            using (var d = new ServerDialog(null))
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                if (servers.Any(x => x.Key == d.Result.Key)) { status.Text = "Esse servidor já está na lista."; return; }
+                servers.Add(d.Result);
+                Save();
+                Fill();
+                CheckAll();
+            }
+        }
+
+        void EditSelected()
+        {
+            var s = Selected().FirstOrDefault();
+            if (s == null) { status.Text = "Selecione um servidor na lista."; return; }
+            using (var d = new ServerDialog(s))
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                s.Checked = DateTime.MinValue;
+                Save();
+                Fill();
+                CheckAll();
+            }
+        }
+
+        void RemoveSelected()
+        {
+            var sel = Selected();
+            if (sel.Count == 0) return;
+            var names = string.Join(", ", sel.Select(s => s.Title));
+            if (MessageBox.Show(this, "Remover " + names + " da lista deste computador?\n\n(O servidor e as gravações não são afetados.)",
+                    "Vision IA Cliente", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            servers.RemoveAll(sel.Contains);
+            Save();
+            Fill();
+        }
+
+        void Discover(bool manual)
+        {
+            status.Text = "Procurando servidores Vision IA na rede…";
+            Cursor = Cursors.WaitCursor;
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                List<Server> found;
+                try { found = Net.Discover(2500); } catch (Exception) { found = new List<Server>(); }
+                try { BeginInvoke((Action)(() => DiscoveryDone(found, manual))); } catch (InvalidOperationException) { }
+            });
+        }
+
+        void DiscoveryDone(List<Server> found, bool manual)
+        {
+            Cursor = Cursors.Default;
+            int added = 0, updated = 0;
+            foreach (var f in found)
+            {
+                var known = servers.FirstOrDefault(s => (f.Id != "" && s.Id == f.Id) || s.Key == f.Key);
+                if (known == null)
+                {
+                    servers.Add(f);
+                    added++;
+                }
+                else if (known.Host != f.Host || known.Port != f.Port)
+                {
+                    known.Host = f.Host;  // o servidor mudou de IP: atualiza
+                    known.Port = f.Port;
+                    updated++;
+                }
+            }
+            if (added > 0 || updated > 0) Save();
+            Fill();
+            CheckAll();
+            if (found.Count == 0)
+                status.Text = "Nenhum servidor respondeu. Use \"Adicionar\" e informe o IP (o servidor mostra o endereço em Configurações).";
+            else
+                status.Text = found.Count + " servidor(es) encontrado(s): " + added + " novo(s)" + (updated > 0 ? ", " + updated + " com endereço atualizado" : "") + ".";
+            if (manual && found.Count == 0)
+                MessageBox.Show(this, "Nenhum servidor Vision IA respondeu na rede.\n\nSe o servidor estiver em outra rede ou a busca for bloqueada, clique em Adicionar e informe o IP e a porta mostrados no servidor (Configurações → Servidor e estações).",
+                    "Vision IA Cliente", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        // ------------------------------------------------------------------ início
+        [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+
+        [STAThread]
+        static void Main(string[] args)
+        {
+            try { SetProcessDPIAware(); } catch (Exception) { }
+            if (args.Contains("--auto"))
+            {
+                // Ao entrar no Windows: espera cada servidor marcado responder (pode estar ligando) e abre
+                var marked = Store.Load().Where(s => s.Auto).ToList();
+                var threads = marked.Select(s => new Thread(() =>
+                {
+                    try { if (Net.WaitOnline(s, 180)) Launcher.Open(s, Store.FullScreen); }
+                    catch (Exception) { }
+                })).ToList();
+                threads.ForEach(t => t.Start());
+                threads.ForEach(t => t.Join());
+                if (marked.Count > 0) return;
+            }
+            if (args.Contains("--testar-busca"))
+            {
+                foreach (var s in Net.Discover(2500)) Console.WriteLine(s.Title + "\t" + s.Host + ":" + s.Port + "\t" + s.Version + "\t" + s.Id);
+                return;
+            }
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.Run(new MainForm());
+        }
+    }
+}

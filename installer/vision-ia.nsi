@@ -1,4 +1,5 @@
-; Instalador do Vision IA para Windows 10/11 (64 bits)
+; Instalador do Vision IA Servidor para Windows 10/11 (64 bits)
+; (mesma pasta, serviço e registro das versões anteriores: atualiza sem perder câmeras e gravações)
 ; Gerado por installer/build_windows.sh. Defina VERSION e STAGE ao chamar o makensis.
 
 Unicode true
@@ -13,10 +14,11 @@ SetCompressorDictSize 64
   !error "Defina STAGE (pasta com os arquivos montados)"
 !endif
 !ifndef OUTFILE
-  !define OUTFILE "VisionIA-Setup-${VERSION}.exe"
+  !define OUTFILE "VisionIA-Servidor-Setup-${VERSION}.exe"
 !endif
 
 !define APP "Vision IA"
+!define PRODUCT "Vision IA Servidor"
 !define PS '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass'
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\VisionIA"
 
@@ -27,27 +29,27 @@ SetCompressorDictSize 64
 !include "WinVer.nsh"
 !include "FileFunc.nsh"
 
-Name "${APP}"
+Name "${PRODUCT}"
 OutFile "${OUTFILE}"
 InstallDir "$PROGRAMFILES64\${APP}"
 InstallDirRegKey HKLM "${UNINST_KEY}" "InstallLocation"
 RequestExecutionLevel admin
-BrandingText "${APP} ${VERSION}"
+BrandingText "${PRODUCT} ${VERSION}"
 
 VIProductVersion "${VERSION}.0"
-VIAddVersionKey "ProductName" "${APP}"
+VIAddVersionKey "ProductName" "${PRODUCT}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "FileVersion" "${VERSION}"
-VIAddVersionKey "FileDescription" "Instalador do ${APP}"
+VIAddVersionKey "FileDescription" "Instalador do ${PRODUCT}"
 VIAddVersionKey "LegalCopyright" "${APP}"
 
 !define MUI_ICON "${STAGE}\vision-ia.ico"
 !define MUI_UNICON "${STAGE}\vision-ia.ico"
 !define MUI_ABORTWARNING
-!define MUI_WELCOMEPAGE_TITLE "Instalação do ${APP}"
-!define MUI_WELCOMEPAGE_TEXT "Este assistente vai instalar o ${APP} ${VERSION}: monitoramento de câmeras com gravação e analíticos de inteligência artificial (cerca virtual, contagem, placas e reconhecimento facial).$\r$\n$\r$\nO ${APP} roda como serviço: inicia junto com o Windows, mesmo sem ninguém conectado, e é acessado pelo navegador.$\r$\n$\r$\nClique em Avançar para continuar."
-!define MUI_FINISHPAGE_TITLE "${APP} instalado"
-!define MUI_FINISHPAGE_TEXT "O serviço já está em execução.$\r$\n$\r$\nUse o atalho Vision IA na Área de Trabalho. De outro computador da rede, acesse pelo navegador: http://<IP deste computador>:$Port$\r$\n$\r$\nUsuário: admin"
+!define MUI_WELCOMEPAGE_TITLE "Instalação do ${PRODUCT}"
+!define MUI_WELCOMEPAGE_TEXT "Este assistente vai instalar o ${PRODUCT} ${VERSION} no computador que vai gravar e analisar as câmeras (cerca virtual, contagem, placas e reconhecimento facial).$\r$\n$\r$\nO servidor roda como serviço: inicia junto com o Windows, mesmo sem ninguém conectado. Nos computadores dos operadores, instale o Vision IA Cliente.$\r$\n$\r$\nSe já houver uma versão do Vision IA neste computador, ela será atualizada mantendo câmeras, usuários e gravações.$\r$\n$\r$\nClique em Avançar para continuar."
+!define MUI_FINISHPAGE_TITLE "${PRODUCT} instalado"
+!define MUI_FINISHPAGE_TEXT "O serviço já está em execução.$\r$\n$\r$\nNeste computador, use o atalho Vision IA na Área de Trabalho.$\r$\n$\r$\nNos computadores dos operadores, instale o Vision IA Cliente e clique em $\"Procurar na rede$\" (ou informe o IP deste computador e a porta $Port).$\r$\n$\r$\nUsuário: admin"
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "Abrir o ${APP} agora"
 !define MUI_FINISHPAGE_RUN_FUNCTION OpenApp
@@ -293,7 +295,7 @@ Section "Vision IA" SecMain
 
   ; Registro em "Aplicativos instalados"
   WriteUninstaller "$INSTDIR\Desinstalar.exe"
-  WriteRegStr HKLM "${UNINST_KEY}" "DisplayName" "${APP}"
+  WriteRegStr HKLM "${UNINST_KEY}" "DisplayName" "${PRODUCT}"
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKLM "${UNINST_KEY}" "Publisher" "${APP}"
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\vision-ia.ico"

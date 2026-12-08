@@ -79,6 +79,14 @@ cp README.md "$STAGE/LEIA-ME.md"
 
 # 6) Instalador
 { printf '\xEF\xBB\xBF'; cat installer/vision-ia.nsi; } > "$BUILD/vision-ia.nsi"
-makensis -V2 -DVERSION="$VERSION" -DSTAGE="$STAGE" -DOUTFILE="$ROOT/dist/VisionIA-Setup-$VERSION.exe" "$BUILD/vision-ia.nsi"
-ls -la "$ROOT/dist/VisionIA-Setup-$VERSION.exe"
-sha256sum "$ROOT/dist/VisionIA-Setup-$VERSION.exe" | tee "$ROOT/dist/VisionIA-Setup-$VERSION.exe.sha256"
+OUT="$ROOT/dist/VisionIA-Servidor-Setup-$VERSION.exe"
+makensis -V2 -DVERSION="$VERSION" -DSTAGE="$STAGE" -DOUTFILE="$OUT" "$BUILD/vision-ia.nsi"
+ls -la "$OUT"
+sha256sum "$OUT" | tee "$OUT.sha256"
+
+# 7) Instalador do Vision IA Cliente (pequeno)
+if command -v mcs >/dev/null; then
+    "$ROOT/installer/build_client.sh"
+else
+    echo "AVISO: mcs (mono-mcs) não encontrado; instalador do Cliente não gerado."
+fi

@@ -81,7 +81,8 @@ $("#logout").addEventListener("click", async () => { await api("/api/logout", { 
 async function boot() {
   try { state.user = await api("/api/me"); } catch { return; }
   $$(".app-name").forEach((el) => (el.textContent = state.user.app_name));
-  document.title = typeof EXTRA_WINDOW !== "undefined" && EXTRA_WINDOW ? `${state.user.app_name} — Monitor ${EXTRA_WINDOW}` : state.user.app_name;
+  if (typeof windowTitle === "function") windowTitle(state.user.app_name);
+  else document.title = state.user.app_name;
   $("#user-name").textContent = state.user.username;
   $("#user-role").textContent = state.user.role === "admin" ? "Administrador" : "Operador";
   $("#user-avatar").textContent = (state.user.username || "?").slice(0, 1).toUpperCase();
@@ -675,6 +676,12 @@ routes["sistema"] = async () => {
   const st = s.storage;
   const el = h(`<div>
     <div class="toolbar"><h2>Configurações do sistema</h2><button class="auto" id="go-users">Usuários e senha</button></div>
+    <div class="card stack" id="srv-card"><h3>Servidor e estações (Vision IA Cliente)</h3>
+      <p class="muted" style="margin:0">Este computador é o <b>Vision IA Servidor</b>: grava, analisa e guarda tudo. Nos computadores dos operadores, instale o <b>Vision IA Cliente</b> e conecte por um destes endereços (ou clique em "Procurar na rede" no Cliente).</p>
+      <div class="toolbar" style="margin:0;gap:8px;flex-wrap:wrap"><label style="min-width:240px">Nome do servidor<input id="srv-name" maxlength="60"></label><button id="srv-save" class="auto">Salvar nome</button><span class="muted" id="srv-msg"></span></div>
+      <div><div class="muted" style="font-size:12px;margin-bottom:6px">Endereço para o Cliente</div><div class="srv-addr" id="srv-addr"></div></div>
+      <div class="table-wrap"><table><thead><tr><th>Estação</th><th>Usuário</th><th>Endereço IP</th><th>Programa</th><th>Conectado desde</th><th>Situação</th></tr></thead><tbody id="srv-st"></tbody></table></div>
+    </div>
     <div class="grid-2">
       <div class="card stack"><h3>Desempenho</h3>
         <div>Processadores: ${s.cpu_count} · carga: ${s.load.map((x) => x.toFixed(2)).join(" / ")}</div>
@@ -695,6 +702,32 @@ routes["sistema"] = async () => {
     </div></div>`);
   $("#go-users", el).addEventListener("click", () => openModule("usuarios"));
   page().append(el);
+  const fmtTime = (t) => new Date(t * 1000).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const loadServer = async (first) => {
+    if (!el.isConnected) return false;
+    const sv = await api("/api/server");
+    if (first) $("#srv-name", el).value = sv.server_name;
+    $("#srv-addr", el).innerHTML = (sv.addresses.length ? sv.addresses : ["(sem rede)"]).map((ip) => `<code>${esc(ip)}:${sv.port}</code>`).join("");
+    $("#srv-st", el).innerHTML = sv.stations.length ? sv.stations.map((st) => `<tr>
+      <td>${esc(st.station || (st.local ? "Este computador" : "—"))}${st.window ? ` <span class="muted">(${esc(st.window)})</span>` : ""}</td>
+      <td>${esc(st.user)}</td><td>${esc(st.ip)}</td><td>${esc(st.client)}</td><td>${fmtTime(st.since)}</td>
+      <td>${st.online ? '<span class="st-on">● conectado</span>' : `<span class="st-off">desconectado às ${fmtTime(st.last).split(" ").pop()}</span>`}</td></tr>`).join("")
+      : `<tr><td colspan="6" class="muted">Nenhuma estação conectada ainda.</td></tr>`;
+    return true;
+  };
+  await loadServer(true);
+  const srvTimer = setInterval(async () => { if (!(await loadServer(false).catch(() => true))) clearInterval(srvTimer); }, 15000);
+  if (!isAdmin) { $("#srv-name", el).disabled = true; $("#srv-save", el).disabled = true; }
+  $("#srv-save", el).addEventListener("click", async () => {
+    try {
+      const r = await api("/api/server", { method: "PUT", body: { name: $("#srv-name", el).value } });
+      $("#srv-name", el).value = r.name;
+      $("#srv-msg", el).textContent = "Nome salvo. Os clientes passam a mostrar o novo nome.";
+      const ts = $("#top-server span:last-child");
+      if (ts) ts.textContent = r.name;
+      if (typeof windowTitle === "function") { SERVER_NAME = r.name; windowTitle(state.user.app_name); }
+    } catch (err) { showError(err); }
+  });
   const as = await api("/api/system/autostart");
   $("#as-on", el).checked = as.enabled;
   $("#as-full", el).checked = as.fullscreen;

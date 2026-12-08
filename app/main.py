@@ -40,6 +40,8 @@ async def lifespan(app: FastAPI):
     config.forget_admin_password()
     events.bus.loop = asyncio.get_running_loop()
     manager.start_all()
+    from . import server
+    server.start()
     threading.Thread(target=recorder.maintenance_loop, args=(_stop,), daemon=True).start()
     yield
     _stop.set()
@@ -89,7 +91,43 @@ def me(user=User):
 
 @app.get("/api/info")
 def info():
-    return {"app_name": config.APP_NAME, "version": config.VERSION}
+    from . import server
+
+    return server.public_info()
+
+
+# ====================================================================== servidor e estações (Vision IA Cliente)
+class ServerIn(BaseModel):
+    name: str
+
+
+class PingIn(BaseModel):
+    station: str = ""
+    window: str = ""
+
+
+@app.get("/api/server")
+def server_status(_=User):
+    from . import server
+
+    return {**server.public_info(), "addresses": server.addresses(), "discovery_port": server.DISCOVERY_PORT,
+            "stations": server.stations()}
+
+
+@app.put("/api/server")
+def server_rename(body: ServerIn, _=Admin):
+    from . import server
+
+    return server.set_name(body.name)
+
+
+@app.post("/api/clients/ping")
+def client_ping(body: PingIn, request: Request, user=User):
+    from . import server
+
+    ip = request.client.host if request.client else ""
+    server.ping(user, ip, body.station, request.headers.get("user-agent", ""), body.window)
+    return {"ok": True}
 
 
 class PasswordIn(BaseModel):
