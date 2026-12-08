@@ -119,22 +119,50 @@ menor, e a gravação usa o principal. Isso economiza muito processamento.
 | `VMS_RETENTION_DAYS` | 15 | Dias de gravação guardados |
 | `VMS_MAX_STORAGE_GB` | 0 (sem limite) | Apaga as gravações mais antigas ao passar do limite |
 | `VMS_SEGMENT_SECONDS` | 300 | Duração de cada arquivo de gravação |
-| `VMS_DETECTOR_MODEL` | `yolox_s.onnx` | Use `yolox_tiny.onnx` para mais câmeras por servidor |
+| `VMS_MIN_FREE_GB` | 0 (automático: 3% do disco, 2 a 50 GB) | Espaço livre mínimo: abaixo disso apaga as gravações mais antigas |
+| `VMS_DETECTOR_MODEL` | (escolhido na tela) | Força um modelo; normalmente se escolhe em Configurações → Desempenho da IA |
+| `VMS_AI_WORKERS` | 0 (automático) | Sessões do detector em paralelo (2 por placa de vídeo; no processador, 1 a cada 2 núcleos da IA) |
+| `VMS_AI_BATCH` | 0 (automático) | Imagens por chamada (8 na placa de vídeo, 4 no processador) |
+| `VMS_AI_GPUS` | (só a primeira) | Placas de vídeo usadas pela IA, ex.: `0,1` |
+| `VMS_AI_THREADS` | 0 (metade dos núcleos) | Núcleos do processador reservados para a IA |
+| `VMS_LPR_WORKERS` | 0 (automático) | Leitores de placas em paralelo |
+| `VMS_LPR_GPU` | auto | `0` força a leitura de placas no processador |
 | `VMS_PLATE_COUNTRY` | BR | Correções de placa brasileira |
 | `VMS_PORT` | 8080 | Porta do servidor web |
 
 ## Desempenho e hardware
 
 A IA usa ONNX Runtime e aproveita automaticamente placa de vídeo NVIDIA (CUDA/TensorRT), DirectML no
-Windows, OpenVINO (Intel) ou CoreML (Mac), quando instalados. Sem placa de vídeo, roda no processador.
+Windows (NVIDIA, AMD ou Intel), OpenVINO (Intel) ou CoreML (Mac). Sem placa de vídeo, roda no processador.
 
-Medido no ambiente de desenvolvimento (4 núcleos, sem placa de vídeo): detecção com `yolox_s` em
-~77 ms por imagem, com `yolox_tiny` em ~28 ms, detecção de rosto em ~3 ms e leitura de placa em ~25 ms.
-Com 5 câmeras a 4 análises/s cada, esse processador ficou no limite. Para dimensionar:
+Como o servidor aguenta muitas câmeras (versão 0.10):
 
-- Até ~4 câmeras com analíticos: processador de 4–8 núcleos.
-- Mais câmeras: placa de vídeo NVIDIA (ex.: série RTX), ou `yolox_tiny` e menos análises por segundo.
-- Gravação sem analíticos quase não usa CPU (só copia o vídeo).
+- **Fila única com lotes**: as câmeras entregam as imagens numa fila; cada sessão da IA pega tudo o que
+  estiver esperando (até 8 imagens na placa de vídeo) e roda de uma vez. Várias sessões rodam em paralelo
+  e, com mais de uma placa de vídeo (`VMS_AI_GPUS`), o trabalho é dividido entre elas.
+- **Leitura de placas em paralelo**, também na placa de vídeo (com teste inicial e volta automática ao
+  processador se a placa de vídeo falhar).
+- **Economia por movimento**: imagem parada não passa pelo detector (confere de novo a cada 2 s).
+- **Vídeo decodificado só no ritmo necessário**: sem ninguém assistindo, só os quadros que a IA usa.
+- **No limite, nada trava**: cada câmera passa a ser analisada menos vezes por segundo, por igual.
+  Configurações → **Desempenho da IA** mostra a carga, as análises pedidas e feitas por câmera, e
+  permite trocar para o modelo **Rápido** (3 a 4 vezes mais leve) sem reiniciar.
+- **Disco**: além dos dias de retenção, o servidor mantém um espaço livre mínimo apagando as gravações
+  mais antigas (conferido a cada 30 s, como um DVR/NVR).
+
+Medido no teste de carga (máquina de 4 núcleos Xeon 2,3 GHz, sem placa de vídeo, 100 câmeras simuladas com
+principal 1080p H.264 3 Mbps e extra 640x360):
+
+| Situação | Resultado |
+|---|---|
+| 100 câmeras só gravando | ~1 núcleo no total; ~16 MB de memória por câmera |
+| 100 câmeras com IA a 5 análises/s (detector numa placa de vídeo simulada) | 400 a 440 de 500 análises/s, limitado pelos 4 núcleos; decodificar os 100 fluxos extras usa ~1,2 núcleo; servidor estável em ~1,2 GB |
+| Detector no processador (YOLOX-S, 640 px) | ~10 imagens/s em 2 núcleos, ~18/s em 4 núcleos; YOLOX-Tiny rende 3 a 4 vezes mais |
+| Custo do servidor por análise (fora a IA) | ~0,8 ms de processador |
+
+Para dimensionar: cerca de 35 a 50 câmeras com todos os analíticos por servidor, com uma placa de vídeo
+dedicada; para 100 câmeras, 2 a 3 servidores (o Vision IA Cliente abre vários ao mesmo tempo).
+Gravação sem analíticos quase não usa processador (só copia o vídeo).
 
 ## Licenças dos modelos de IA (verificar antes de vender)
 

@@ -91,13 +91,15 @@ class CameraWorker:
     def _wanted_fps(self) -> int:
         """Quadros por segundo que valem a pena decodificar agora.
 
-        Com alguém assistindo: vídeo fluido. Só com os analíticos: o ritmo da análise.
+        Com alguém assistindo: vídeo fluido. Só com os analíticos: perto do ritmo da análise.
         Com 100 câmeras isso corta mais da metade do trabalho de conversão e de leitura das imagens.
         """
         if time.time() < self.want_until:
             return LIVE_FPS
         fps = float(self.analytics.cfg.get("fps", 5))
-        return int(min(LIVE_FPS, max(2, math.ceil(fps))))
+        # Um pouco acima do ritmo da análise: com exatamente o mesmo ritmo, qualquer atraso na
+        # análise faz perder o quadro seguinte e a câmera acaba analisada na metade do pedido
+        return int(min(LIVE_FPS, max(3, math.ceil(fps) + 2)))
 
     def _standby_check(self):
         """Em espera: só confere de tempos em tempos se a câmera responde (sem decodificar vídeo)."""

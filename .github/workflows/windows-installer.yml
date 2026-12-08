@@ -15,7 +15,7 @@ jobs:
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q nsis unzip mono-mcs libmono-system-windows-forms4.0-cil libmono-system-web-extensions4.0-cil
           python3 -m venv .venv
-          .venv/bin/pip install -q -r requirements.txt pillow
+          .venv/bin/pip install -q -r requirements.txt pillow onnx
       - name: Montar instalador
         run: ./installer/build_windows.sh
       - uses: actions/upload-artifact@v4
@@ -62,7 +62,7 @@ jobs:
           $cam = Invoke-RestMethod "$base/api/cameras" -Method Post -WebSession $s -ContentType 'application/json' `
             -Body (@{ name = 'Teste'; main_url = $video } | ConvertTo-Json)
           Invoke-RestMethod "$base/api/cameras/$($cam.id)/analytics" -Method Put -WebSession $s `
-            -ContentType 'application/json' -Body '{"enabled":true,"fps":2}' | Out-Null
+            -ContentType 'application/json' -Body '{"enabled":true,"fps":2,"lpr":{"enabled":true,"mode":"quadro_inteiro"}}' | Out-Null
           Start-Sleep 45
 
           $snap = Invoke-WebRequest "$base/api/cameras/$($cam.id)/snapshot.jpg" -WebSession $s
@@ -73,6 +73,12 @@ jobs:
           if (-not $st.online) { throw 'Câmera offline' }
           if (-not $st.recording) { throw "Gravação parada: $($st.record_error)" }
           if ($st.analytics_ms -le 0) { throw 'Analíticos não rodaram' }
+          $ai = $sys.ai
+          if (-not $ai.engines.detector) { throw 'Motor de IA não iniciou' }
+          if (-not $ai.engines.detector.batched) { throw 'Detector sem a versão com lote' }
+          if ($st.analytics_fps[0] -le 0) { throw 'Nenhuma análise por segundo' }
+          if (-not $ai.engines.plates) { throw 'Leitura de placas não iniciou' }
+          Write-Host "IA: $($ai.engines.detector.provider), $($ai.plan.workers) sessões, lote até $($ai.engines.detector.max_batch); placas: $($ai.engines.plates.provider)"
           $rec = Invoke-RestMethod "$base/api/recordings?camera_id=$($cam.id)" -WebSession $s
           if ($rec.segments.Count -lt 1) { throw 'Nenhum trecho gravado' }
           Write-Host "OK: ao vivo, gravação ($($rec.segments.Count) trecho) e analíticos ($($st.analytics_ms) ms)"

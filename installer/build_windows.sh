@@ -56,10 +56,16 @@ cp "$CACHE"/ffmpeg/*/LICENSE.txt "$STAGE/ffmpeg/LICENSE.txt" 2>/dev/null || true
 
 # 4) Programa, interface e modelos de IA
 ./scripts/baixar_modelos.sh >/dev/null
+# Detectores que aceitam lote (precisa do pacote "onnx" só aqui na montagem)
+"${PYTHON:-$ROOT/.venv/bin/python}" scripts/modelo_em_lote.py || python3 scripts/modelo_em_lote.py || true
 cp -r app web vision_ia.py abrir_vision_ia.py "$STAGE/"
 find "$STAGE/app" -name "__pycache__" -type d -prune -exec rm -rf {} +
 mkdir -p "$STAGE/models" "$STAGE/scripts"
-cp models/yolox_s.onnx models/yolox_tiny.onnx models/face_detection_yunet.onnx models/edgeface_xs_gamma_06.onnx \
+# Leva a versão com lote do detector quando existir (o sistema usa a sem lote se faltar)
+for m in yolox_s yolox_tiny; do
+    if [ -s "models/${m}_lote.onnx" ]; then cp "models/${m}_lote.onnx" "$STAGE/models/"; else cp "models/$m.onnx" "$STAGE/models/"; fi
+done
+cp models/face_detection_yunet.onnx models/edgeface_xs_gamma_06.onnx \
    models/yolo-v9-t-384-license-plates-end2end.onnx models/yolo-v9-t-640-license-plates-end2end.onnx models/cct_xs_v2_global.onnx \
    models/cct_xs_v2_global_plate_config.yaml "$STAGE/models/"
 

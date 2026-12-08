@@ -113,9 +113,12 @@ class FFmpegReader:
         dec = ["-threads", str(config.DECODE_THREADS)]
         if self.hw:
             dec += ["-hwaccel", config.HWACCEL]
-        vf = f"fps={self.max_fps},scale='min({self.max_width},iw)':-2"
+        vf = f"scale='min({self.max_width},iw)':-2"
+        # -fpsmax só descarta quadros quando a câmera manda mais que o limite. O filtro "fps" usado
+        # antes também DUPLICAVA quadros de câmeras mais lentas (12 fps viravam 15: trabalho à toa).
         return [config.FFMPEG, *dec, *self._input_args(),
                 "-map", "0:v:0", "-an", "-sn", "-dn", "-filter_threads", "1", "-vf", vf,
+                "-fpsmax", str(self.max_fps),
                 "-f", "image2pipe", "-c:v", "ppm", "-"]
 
     def open(self) -> bool:
