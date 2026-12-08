@@ -550,7 +550,7 @@ namespace VisionIA
             var snapshot = servers.ToList();
             ThreadPool.QueueUserWorkItem(_ =>
             {
-                var threads = snapshot.Select(s => new Thread(() => Net.Check(s)) { IsBackground = true }).ToList();
+                var threads = snapshot.Select(s => new Thread(() => { try { Net.Check(s); } catch (Exception ex) { s.Online = false; s.Error = ex.Message; } }) { IsBackground = true }).ToList();
                 threads.ForEach(t => t.Start());
                 threads.ForEach(t => t.Join(5000));
                 try
@@ -684,8 +684,38 @@ namespace VisionIA
         // ------------------------------------------------------------------ início
         [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
 
+        // Erro inesperado: registra em %APPDATA%\Vision IA Cliente\erro.log e avisa (em vez de fechar sem explicação)
+        static readonly bool TestMode = Environment.GetEnvironmentVariable("VISIONIA_CLIENTE_TESTE") == "1";
+
+        static void Fatal(object error)
+        {
+            try
+            {
+                Directory.CreateDirectory(Store.Dir);
+                File.AppendAllText(Path.Combine(Store.Dir, "erro.log"),
+                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + error + "\r\n\r\n", new UTF8Encoding(false));
+            }
+            catch (Exception) { }
+            if (TestMode) Environment.Exit(3);
+            try
+            {
+                MessageBox.Show("O Vision IA Cliente encontrou um erro:\n\n" + (error is Exception ? ((Exception)error).Message : "" + error) +
+                    "\n\nDetalhes em: " + Path.Combine(Store.Dir, "erro.log"), "Vision IA Cliente", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            catch (Exception) { }
+        }
+
         [STAThread]
         static void Main(string[] args)
+        {
+            AppDomain.CurrentDomain.UnhandledException += (o, e) => Fatal(e.ExceptionObject);
+            Application.ThreadException += (o, e) => Fatal(e.Exception);
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            try { Run(args); }
+            catch (Exception ex) { Fatal(ex); }
+        }
+
+        static void Run(string[] args)
         {
             try { SetProcessDPIAware(); } catch (Exception) { }
             if (args.Contains("--auto"))

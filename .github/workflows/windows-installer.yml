@@ -95,9 +95,13 @@ jobs:
           $reply | Out-Host
           if (-not $reply.server_id) { throw 'Servidor não respondeu à busca' }
           # O programa abre (carrega o .NET e o Windows Forms) e continua aberto
+          $env:VISIONIA_CLIENTE_TESTE = '1'
           $p = Start-Process -FilePath $exe -PassThru
-          Start-Sleep 8
+          Start-Sleep 10
+          $log = Join-Path $env:APPDATA 'Vision IA Cliente\erro.log'
+          if (Test-Path $log) { Get-Content $log | Out-Host }
           if ($p.HasExited) { throw "Cliente fechou sozinho (código $($p.ExitCode))" }
+          if (Test-Path $log) { throw 'Cliente registrou erro' }
           Stop-Process -Id $p.Id -Force
           Write-Host 'OK: Cliente instalado, abre e encontra o servidor'
       - name: Log do serviço
