@@ -26,7 +26,7 @@ rm -rf "$CACHE/netfx48-ref" && mkdir -p "$CACHE/netfx48-ref" && unzip -q "$REFPK
 REF="$CACHE/netfx48-ref/build/.NETFramework/v4.8"
 mcs -target:winexe -codepage:utf8 -optimize+ -nologo -nostdlib -noconfig \
     -r:"$REF/mscorlib.dll" -r:"$REF/System.dll" -r:"$REF/System.Core.dll" -r:"$REF/System.Windows.Forms.dll" \
-    -r:"$REF/System.Drawing.dll" -r:"$REF/System.Web.Extensions.dll" \
+    -r:"$REF/System.Drawing.dll" \
     -win32icon:"$STAGE/vision-ia.ico" -out:"$STAGE/VisionIA-Cliente.exe" "$BUILD/VisionIACliente.cs"
 
 { printf '\xEF\xBB\xBF'; sed "s/{VERSION}/$VERSION/" client/LICENCAS.txt; } > "$STAGE/LICENCAS.txt"

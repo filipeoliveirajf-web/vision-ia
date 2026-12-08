@@ -103,7 +103,14 @@ jobs:
           if ($p.HasExited) { throw "Cliente fechou sozinho (código $($p.ExitCode))" }
           if (Test-Path $log) { throw 'Cliente registrou erro' }
           Stop-Process -Id $p.Id -Force
-          Write-Host 'OK: Cliente instalado, abre e encontra o servidor'
+          # O próprio Cliente lê a situação do servidor salvo e o encontra na rede
+          $out = Join-Path $env:TEMP 'cliente-verificar.txt'
+          Start-Process -Wait -FilePath $exe -ArgumentList '--verificar', $out
+          Get-Content $out | Out-Host
+          $txt = Get-Content $out -Raw
+          if ($txt -notmatch 'salvo\t127\.0\.0\.1:8080\tno ar') { throw 'Cliente não leu a situação do servidor' }
+          if ($txt -notmatch 'encontrado\t') { throw 'Cliente não encontrou o servidor na rede' }
+          Write-Host 'OK: Cliente instalado, abre, lê o servidor e o encontra na rede'
       - name: Log do serviço
         if: always()
         shell: pwsh

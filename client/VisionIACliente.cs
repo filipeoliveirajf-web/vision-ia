@@ -6,7 +6,7 @@
 // abre as janelas (normal ou tela cheia) e pode conectar sozinho ao entrar no Windows.
 //
 // Compilar: mcs -target:winexe -codepage:utf8 -r:System.Windows.Forms -r:System.Drawing
-//           -r:System.Web.Extensions -win32icon:vision-ia.ico -out:VisionIA-Cliente.exe VisionIACliente.cs
+//           -win32icon:vision-ia.ico -out:VisionIA-Cliente.exe VisionIACliente.cs
 
 using System;
 using System.Collections.Generic;
@@ -21,7 +21,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
-using System.Web.Script.Serialization;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -115,7 +115,7 @@ namespace VisionIA
                 using (var resp = (HttpWebResponse)req.GetResponse())
                 using (var r = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
                 {
-                    var info = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(r.ReadToEnd());
+                    var info = Json.Parse(r.ReadToEnd());
                     s.Online = true;
                     s.Error = "";
                     s.Version = Str(info, "version");
@@ -150,10 +150,10 @@ namespace VisionIA
             }
         }
 
-        static string Str(Dictionary<string, object> d, string k)
+        static string Str(Dictionary<string, string> d, string k)
         {
-            object v;
-            return d.TryGetValue(k, out v) && v != null ? v.ToString() : "";
+            string v;
+            return d.TryGetValue(k, out v) && v != null ? v : "";
         }
 
         // Pergunta na rede quem é servidor Vision IA (difusão UDP em todas as placas de rede)
@@ -177,7 +177,7 @@ namespace VisionIA
                     {
                         var from = new IPEndPoint(IPAddress.Any, 0);
                         var data = udp.Receive(ref from);
-                        var info = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(Encoding.UTF8.GetString(data));
+                        var info = Json.Parse(Encoding.UTF8.GetString(data));
                         int port;
                         if (!int.TryParse(Str(info, "port"), out port)) port = 8080;
                         var s = new Server { Name = Str(info, "server_name"), Host = from.Address.ToString(), Port = port, Id = Str(info, "server_id"), Version = Str(info, "version"), Online = true };
@@ -213,6 +213,50 @@ namespace VisionIA
             catch (Exception) { }
             list.Add(IPAddress.Loopback); // servidor no próprio computador
             return list;
+        }
+    }
+
+    // Leitura dos campos simples (texto e número) da resposta do servidor, sem bibliotecas extras
+    public static class Json
+    {
+        static readonly Regex Field = new Regex("\"([A-Za-z0-9_]+)\"\\s*:\\s*(\"((?:[^\"\\\\]|\\\\.)*)\"|(-?[0-9.]+)|true|false|null)");
+
+        public static Dictionary<string, string> Parse(string text)
+        {
+            var d = new Dictionary<string, string>();
+            if (string.IsNullOrEmpty(text) || !text.TrimStart().StartsWith("{")) throw new FormatException("resposta não é JSON");
+            foreach (Match m in Field.Matches(text))
+            {
+                var key = m.Groups[1].Value;
+                if (d.ContainsKey(key)) continue;
+                d[key] = m.Groups[3].Success ? Unescape(m.Groups[3].Value) : m.Groups[4].Success ? m.Groups[4].Value : m.Groups[2].Value;
+            }
+            return d;
+        }
+
+        static string Unescape(string s)
+        {
+            if (s.IndexOf('\\') < 0) return s;
+            var sb = new StringBuilder();
+            for (int i = 0; i < s.Length; i++)
+            {
+                var c = s[i];
+                if (c != '\\' || i + 1 >= s.Length) { sb.Append(c); continue; }
+                var n = s[++i];
+                switch (n)
+                {
+                    case 'n': sb.Append('\n'); break;
+                    case 'r': sb.Append('\r'); break;
+                    case 't': sb.Append('\t'); break;
+                    case 'b': sb.Append('\b'); break;
+                    case 'f': sb.Append('\f'); break;
+                    case 'u':
+                        if (i + 4 < s.Length) { sb.Append((char)Convert.ToInt32(s.Substring(i + 1, 4), 16)); i += 4; }
+                        break;
+                    default: sb.Append(n); break;
+                }
+            }
+            return sb.ToString();
         }
     }
 
@@ -731,9 +775,20 @@ namespace VisionIA
                 threads.ForEach(t => t.Join());
                 if (marked.Count > 0) return;
             }
-            if (args.Contains("--testar-busca"))
+            var vi = Array.IndexOf(args, "--verificar");
+            if (vi >= 0 && vi + 1 < args.Length)
             {
-                foreach (var s in Net.Discover(2500)) Console.WriteLine(s.Title + "\t" + s.Host + ":" + s.Port + "\t" + s.Version + "\t" + s.Id);
+                // Testes automáticos: confere os servidores salvos e a busca na rede, e grava o resultado
+                var sb = new StringBuilder();
+                foreach (var s in Store.Load())
+                {
+                    Net.Check(s);
+                    sb.Append("salvo\t").Append(s.Host).Append(':').Append(s.Port).Append('\t')
+                      .Append(s.Online ? "no ar" : "erro: " + s.Error).Append('\t').Append(s.Title).Append('\t').Append(s.Version).Append("\r\n");
+                }
+                foreach (var s in Net.Discover(2500))
+                    sb.Append("encontrado\t").Append(s.Host).Append(':').Append(s.Port).Append('\t').Append(s.Title).Append('\t').Append(s.Version).Append("\r\n");
+                File.WriteAllText(args[vi + 1], sb.ToString(), new UTF8Encoding(false));
                 return;
             }
             Application.EnableVisualStyles();
