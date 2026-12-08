@@ -127,6 +127,12 @@ class PlateReader:
         else:
             self.ocr = LicensePlateRecognizer("cct-xs-v2-global-model", providers=provs, sess_options=opts())
         self.lock = threading.Lock()
+        # O ONNX Runtime volta para o processador sem avisar quando não acha a placa de vídeo:
+        # registra onde a leitura realmente roda
+        try:
+            self.provider = self.detector.model.get_providers()[0]
+        except Exception:  # noqa: BLE001
+            pass
 
     def selftest(self):
         """Roda uma vez cada modelo (na placa de vídeo, um erro aparece aqui e não com câmeras ligadas)."""
@@ -220,7 +226,10 @@ class PlateService:
             try:
                 readers = [PlateReader(devices[i % len(devices)], cpu_only=False) for i in range(p.plate_workers)]
                 readers[0].selftest()
-                self.gpu = True
+                self.gpu = readers[0].provider != "CPUExecutionProvider"
+                if not self.gpu:
+                    log.info("leitura de placas: placa de vídeo indisponível; usando o processador")
+                    readers = []
             except Exception:  # noqa: BLE001
                 log.exception("leitura de placas na placa de vídeo falhou no teste; usando o processador")
                 readers = []
