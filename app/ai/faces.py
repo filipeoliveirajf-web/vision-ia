@@ -8,7 +8,8 @@ import cv2
 import numpy as np
 
 from .. import config
-from .runtime import session
+from .engine import BatchEngine
+from .runtime import plan, session
 
 # Posição padrão dos 5 pontos do rosto (olhos, nariz, cantos da boca) em 112x112
 _REFERENCE = np.array(
@@ -28,11 +29,16 @@ class FaceDetector:
     """YuNet decodificado manualmente (independe da versão do OpenCV)."""
 
     def __init__(self, model_file: str = "face_detection_yunet.onnx"):
-        self.sess = session(model_file)
-        self.size = int(self.sess.get_inputs()[0].shape[2])
-        self.input_name = self.sess.get_inputs()[0].name
-        self.out_names = [o.name for o in self.sess.get_outputs()]
-        self.lock = threading.Lock()
+        p = plan()
+        devices = p.devices or [None]
+        self.engine = BatchEngine(
+            "rostos", lambda i: session(model_file, device=devices[i % len(devices)], threads=p.threads),
+            lambda sess, blob: [dict(zip(self.out_names, sess.run(None, {self.input_name: blob})))],
+            workers=p.face_workers, batched=False)
+        sess = self.engine.sessions[0]
+        self.size = int(sess.get_inputs()[0].shape[2])
+        self.input_name = sess.get_inputs()[0].name
+        self.out_names = [o.name for o in sess.get_outputs()]
 
     def detect(self, image: np.ndarray, conf: float = 0.7) -> list[Face]:
         h, w = image.shape[:2]
@@ -41,8 +47,7 @@ class FaceDetector:
         pad = np.zeros((self.size, self.size, 3), np.uint8)
         pad[: resized.shape[0], : resized.shape[1]] = resized
         blob = np.ascontiguousarray(pad.transpose(2, 0, 1)[None], dtype=np.float32)
-        with self.lock:
-            outs = dict(zip(self.out_names, self.sess.run(None, {self.input_name: blob})))
+        outs = self.engine.infer(blob)
 
         boxes, scores, kpss = [], [], []
         for s in (8, 16, 32):
@@ -80,17 +85,27 @@ def align(image: np.ndarray, landmarks: np.ndarray) -> np.ndarray:
 class FaceEmbedder:
     def __init__(self, model_file: str | None = None):
         self.model_file = model_file or config.FACE_REC_MODEL
-        self.sess = session(self.model_file)
-        self.input_name = self.sess.get_inputs()[0].name
+        p = plan()
+        devices = p.devices or [None]
+        probe = session(self.model_file, device=devices[0], threads=p.threads)
+        self.input_name = probe.get_inputs()[0].name
+        dynamic = not isinstance(probe.get_inputs()[0].shape[0], int)
+        sessions = [probe]
+
+        def make(i: int):
+            return sessions.pop() if sessions else session(self.model_file, device=devices[i % len(devices)],
+                                                           threads=p.threads)
+
+        self.engine = BatchEngine("assinatura_facial", make,
+                                  lambda sess, blob: list(sess.run(None, {self.input_name: blob})[0]),
+                                  workers=p.face_workers, max_batch=8, batched=dynamic)
         # AdaFace trabalha em BGR; os demais modelos em RGB
         self.bgr = "adaface" in self.model_file
-        self.lock = threading.Lock()
 
     def embed(self, aligned: np.ndarray) -> np.ndarray:
         img = aligned if self.bgr else cv2.cvtColor(aligned, cv2.COLOR_BGR2RGB)
         blob = ((img.astype(np.float32) - 127.5) / 127.5).transpose(2, 0, 1)[None]
-        with self.lock:
-            v = self.sess.run(None, {self.input_name: np.ascontiguousarray(blob)})[0][0]
+        v = self.engine.infer(np.ascontiguousarray(blob))
         return v / (np.linalg.norm(v) + 1e-9)
 
 

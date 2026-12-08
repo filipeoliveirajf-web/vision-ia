@@ -682,18 +682,22 @@ routes["sistema"] = async () => {
       <div><div class="muted" style="font-size:12px;margin-bottom:6px">Endereço para o Cliente</div><div class="srv-addr" id="srv-addr"></div></div>
       <div class="table-wrap"><table><thead><tr><th>Estação</th><th>Usuário</th><th>Endereço IP</th><th>Programa</th><th>Conectado desde</th><th>Situação</th></tr></thead><tbody id="srv-st"></tbody></table></div>
     </div>
+    <div class="card stack" id="ai-card"><h3>Desempenho da IA</h3>
+      <div class="ai-head"><div class="ai-load"><div class="ai-load-top"><span>Carga da IA</span><b id="ai-pct">—</b></div><div class="ai-meter"><i id="ai-bar"></i></div><div class="muted" id="ai-state"></div></div>
+        <div class="ai-facts" id="ai-facts"></div></div>
+      <div class="toolbar ai-opts" style="margin:0;gap:14px;flex-wrap:wrap">
+        <label style="min-width:260px">Modelo de detecção<select id="ai-model"><option value="preciso">Preciso (YOLOX-S): melhor alcance</option><option value="rapido">Rápido (YOLOX-Tiny): 3 a 4x mais câmeras</option></select></label>
+        <label class="inline" title="Quando a imagem não muda, a IA reaproveita o último resultado e confere de novo a cada 2 segundos"><input type="checkbox" id="ai-motion"> Economia por movimento (só analisa quando algo muda)</label>
+        <button id="ai-save" class="auto">Salvar</button><span class="muted" id="ai-msg"></span></div>
+      <div class="table-wrap"><table><thead><tr><th>Câmera</th><th>Vídeo</th><th>FPS do vídeo</th><th>Análises/s (feitas / pedidas)</th><th>Detector/s</th><th>Análise (ms)</th></tr></thead><tbody id="ai-cams"></tbody></table></div>
+      <p class="muted" style="font-size:12px;margin:0" id="ai-foot"></p>
+    </div>
     <div class="grid-2">
-      <div class="card stack"><h3>Desempenho</h3>
-        <div>Processadores: ${s.cpu_count} · carga: ${s.load.map((x) => x.toFixed(2)).join(" / ")}</div>
-        <div>Aceleração da IA: ${esc(s.ai_providers.join(", "))}</div>
-        <div>Modelo de detecção: ${esc(s.detector_model)} · reconhecimento facial: ${esc(s.face_model)}</div>
-        <table><thead><tr><th>Câmera</th><th>Vídeo</th><th>FPS</th><th>Análise (ms)</th></tr></thead><tbody>
-        ${Object.values(s.cameras).map((c) => `<tr><td>${esc(camName(c.id))}</td><td>${c.decoding ? "processando" : "em espera"}</td><td>${c.fps}</td><td>${c.analytics_ms}</td></tr>`).join("")}</tbody></table>
-        <p class="muted" style="font-size:12px;margin:0">${Object.values(s.cameras).filter((c) => c.decoding).length} de ${Object.keys(s.cameras).length} câmeras processando vídeo agora. As demais ficam em espera (só gravam) até alguém assistir ou ligar os analíticos.</p></div>
       <div class="card stack"><h3>Armazenamento</h3>
         <div>Gravações: ${fmtBytes(st.recordings_bytes)}</div>
         <div>Disco: ${fmtBytes(st.disk_free)} livres de ${fmtBytes(st.disk_total)}</div>
-        <div>Retenção: ${st.retention_days} dias${st.max_storage_gb ? ` ou ${st.max_storage_gb} GB` : ""}</div></div>
+        <div>Retenção: ${st.retention_days} dias${st.max_storage_gb ? ` ou ${st.max_storage_gb} GB` : ""}</div>
+        <div class="muted" style="font-size:12px">Disco quase cheio (menos de ${fmtBytes(st.min_free_bytes)} livres): as gravações mais antigas são apagadas sozinhas, como num DVR/NVR.</div></div>
       <div class="card stack" id="autostart"><h3>Abrir ao iniciar o Windows</h3>
         <p class="muted">Abre a janela do Vision IA sozinha quando alguém entra no Windows, no computador onde o Vision IA está instalado.</p>
         <label class="inline"><input type="checkbox" id="as-on"> Abrir automaticamente</label>
@@ -716,6 +720,58 @@ routes["sistema"] = async () => {
     return true;
   };
   await loadServer(true);
+  const accelName = (p) => ({ DmlExecutionProvider: "Placa de vídeo (DirectML)", CUDAExecutionProvider: "Placa de vídeo NVIDIA (CUDA)",
+    TensorrtExecutionProvider: "Placa de vídeo NVIDIA (TensorRT)", OpenVINOExecutionProvider: "Intel OpenVINO",
+    CoreMLExecutionProvider: "Apple CoreML", CPUExecutionProvider: "Processador" }[p] || p);
+  const loadAI = (sys) => {
+    const a = sys.ai, d = a.engines.detector, pl = a.engines.plates;
+    const pct = d ? Math.round(d.utilization * 100) : 0;
+    $("#ai-pct", el).textContent = d ? `${pct}%` : "parada";
+    const bar = $("#ai-bar", el);
+    bar.style.width = `${d ? Math.max(2, pct) : 0}%`;
+    bar.className = pct >= 90 ? "hi" : pct >= 70 ? "mid" : "";
+    $("#ai-state", el).innerHTML = !a.cameras ? "Nenhuma câmera com analíticos ligados."
+      : a.behind ? `<span class="st-off">No limite: ${a.behind} câmera(s) recebendo menos análises do que o pedido.</span> Use o modelo rápido, reduza as análises por segundo ou divida as câmeras entre servidores.`
+      : pct >= 85 ? "Perto do limite, mas todas as câmeras estão sendo analisadas no ritmo pedido."
+      : '<span class="st-on">● Com folga: todas as câmeras estão sendo analisadas no ritmo pedido.</span>';
+    const saved = a.done_fps ? Math.max(0, Math.round((1 - a.detect_fps / a.done_fps) * 100)) : 0;
+    const p = a.plan;
+    $("#ai-facts", el).innerHTML = [
+      ["Acelerador", `${accelName(d?.provider || p.accelerator)}${p.devices.length > 1 ? ` · ${p.devices.length} placas` : ""}`],
+      ["Sessões em paralelo", `${p.workers} · lote de até ${d ? d.max_batch : p.max_batch}${d && !d.batched ? " (modelo sem lote)" : ""}`],
+      ["Câmeras com analíticos", `${a.cameras}${a.lpr_cameras ? ` · ${a.lpr_cameras} com placas` : ""}${a.face_cameras ? ` · ${a.face_cameras} com rostos` : ""}`],
+      ["Análises por segundo", `${a.done_fps} de ${a.wanted_fps} pedidas`],
+      ["Detector", d ? `${d.per_second}/s · ${d.avg_ms} ms por lote · espera ${d.wait_ms} ms` : "—"],
+      ["Economia por movimento", a.settings.motion_saver ? `${saved}% das análises sem precisar do detector` : "desligada"],
+      ["Leitura de placas", pl ? `${accelName(pl.provider)} · ${pl.workers} leitor(es) · ${Math.round(pl.utilization * 100)}% de uso` : "—"],
+      ["Processador", `${sys.cpu_count} núcleos · carga ${sys.load.map((x) => x.toFixed(1)).join(" / ")}`],
+    ].map(([k, v]) => `<div><span class="muted">${k}</span><b>${esc(String(v))}</b></div>`).join("");
+    const cams = Object.values(sys.cameras);
+    $("#ai-cams", el).innerHTML = cams.map((c) => {
+      const r = c.analytics_fps;
+      const slow = r && c.online && r[0] < c.analytics_target * 0.7;
+      return `<tr><td>${esc(camName(c.id))}</td><td>${c.decoding ? "processando" : "em espera"}</td><td>${c.fps}</td>
+        <td>${r ? `<span class="${slow ? "st-off" : ""}">${r[0]} / ${c.analytics_target}</span>` : '<span class="muted">desligados</span>'}</td>
+        <td>${r ? r[1] : ""}</td><td>${r ? c.analytics_ms : ""}</td></tr>`;
+    }).join("");
+    $("#ai-foot", el).textContent = `${cams.filter((c) => c.decoding).length} de ${cams.length} câmeras processando vídeo agora. As demais ficam em espera (só gravam) até alguém assistir ou ligar os analíticos.`;
+  };
+  loadAI(s);
+  const aiSet = await api("/api/ai/settings");
+  $("#ai-model", el).value = aiSet.model;
+  $("#ai-motion", el).checked = aiSet.motion_saver;
+  if (aiSet.env_model) { $("#ai-model", el).disabled = true; $("#ai-model", el).title = "Definido por VMS_DETECTOR_MODEL no arquivo de configuração"; }
+  if (!isAdmin) $$(".ai-opts select, .ai-opts input, .ai-opts button", el).forEach((i) => (i.disabled = true));
+  $("#ai-save", el).addEventListener("click", async () => {
+    try {
+      await api("/api/ai/settings", { method: "PUT", body: { model: $("#ai-model", el).value, motion_saver: $("#ai-motion", el).checked } });
+      $("#ai-msg", el).textContent = "Salvo. Vale já para as próximas análises.";
+    } catch (err) { showError(err); }
+  });
+  const aiTimer = setInterval(async () => {
+    if (!el.isConnected) return clearInterval(aiTimer);
+    try { loadAI(await api("/api/system")); } catch { /* tenta de novo */ }
+  }, 5000);
   const srvTimer = setInterval(async () => { if (!(await loadServer(false).catch(() => true))) clearInterval(srvTimer); }, 15000);
   if (!isAdmin) { $("#srv-name", el).disabled = true; $("#srv-save", el).disabled = true; }
   $("#srv-save", el).addEventListener("click", async () => {

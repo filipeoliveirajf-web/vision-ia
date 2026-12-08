@@ -4,17 +4,23 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections import defaultdict
+from collections import defaultdict, deque
 from datetime import datetime
 
 import cv2
 import numpy as np
 
-from . import config, db, events, stats
+from . import config, db, desempenho, events, stats
 from .ai.detector import VEHICLES, Detector
 from .ai.tracker import Track, Tracker
 
 log = logging.getLogger("vms.analytics")
+
+# Economia por movimento: sem mudança na imagem, reaproveita a última detecção e só confere de novo
+# depois deste intervalo (segundos). Pessoa parada numa área continua sendo vista a cada conferida.
+MOTION_REFRESH = 2.0
+MOTION_PIXEL = 14   # diferença de brilho (0-255) que conta como mudança, depois de suavizar
+MOTION_MIN = 6      # pixels mudados (numa miniatura 160x90) para considerar que algo se moveu
 
 DEFAULT_CONFIG = {
     "enabled": False,
@@ -62,9 +68,31 @@ class AIService:
     @classmethod
     def detector(cls) -> Detector:
         with cls._lock:
+            wanted = desempenho.detector_model()
+            if cls._detector is not None and cls._detector.model_file != wanted:
+                # Modelo trocado em Configurações: o antigo termina o que estava fazendo e é descartado
+                cls._detector.close()
+                cls._detector = None
             if cls._detector is None:
-                cls._detector = Detector()
+                cls._detector = Detector(wanted)
+                log.info("detector %s: %s, %d sessão(ões), lote até %d%s", wanted, cls._detector.provider,
+                         cls._detector.plan.workers, cls._detector.engine.max_batch,
+                         "" if cls._detector.batched else " (modelo sem lote)")
             return cls._detector
+
+    @classmethod
+    def metrics(cls) -> dict:
+        """Carga de cada parte da IA (para o painel de desempenho)."""
+        out: dict = {}
+        if cls._detector is not None:
+            out["detector"] = cls._detector.engine.metrics() | {"provider": cls._detector.provider,
+                                                                 "model": cls._detector.model_file,
+                                                                 "batched": cls._detector.batched}
+        if cls._plates is not None:
+            out["plates"] = cls._plates.metrics()
+        if cls._face_det is not None:
+            out["faces"] = cls._face_det.engine.metrics()
+        return out
 
     @classmethod
     def faces(cls):
@@ -94,9 +122,9 @@ class AIService:
     def plates(cls):
         with cls._lock:
             if cls._plates is None:
-                from .ai.plates import PlateReader
+                from .ai.plates import PlateService
 
-                cls._plates = PlateReader()
+                cls._plates = PlateService()
             return cls._plates
 
 
@@ -151,7 +179,11 @@ class CameraAnalytics:
         self.recent_faces: list[tuple[np.ndarray, float]] = []
         self.plate_votes: dict[int, dict[str, float]] = defaultdict(dict)
         self.zone_counts: dict[str, int] = {}
-        self.stats = {"last_ms": 0.0, "frames": 0}
+        self.stats = {"last_ms": 0.0, "frames": 0, "detections": 0}
+        self.recent: deque[tuple[float, bool]] = deque(maxlen=400)  # (momento, rodou o detector)
+        self.motion_ref: np.ndarray | None = None
+        self.last_dets: list | None = None
+        self.last_detect_t = 0.0
         # Imagem em alta resolução (fluxo principal) para ler placas; definida pela câmera
         self.hd_source = None
         self.frame_votes: dict[str, list] = {}  # modo imagem inteira: texto -> [pontos, vezes, último]
@@ -168,7 +200,24 @@ class CameraAnalytics:
         cfg = self.cfg
         t0 = time.time()
         h, w = frame.shape[:2]
-        dets = AIService.detector().detect(frame, cfg["confidence"], set(cfg["classes"]) or None)
+        detected = True
+        if desempenho.motion_saver():
+            gray = self._thumb(frame)
+            ref = self.motion_ref
+            still = (ref is not None and ref.shape == gray.shape and self.last_dets is not None
+                     and t0 - self.last_detect_t < MOTION_REFRESH
+                     and int(np.count_nonzero(cv2.absdiff(gray, ref) > MOTION_PIXEL)) < MOTION_MIN)
+            if still:
+                detected = False
+            else:
+                self.motion_ref = gray
+        if detected:
+            dets = AIService.detector().detect(frame, cfg["confidence"], set(cfg["classes"]) or None)
+            self.last_dets, self.last_detect_t = dets, time.time()
+            self.stats["detections"] += 1
+        else:
+            dets = self.last_dets
+        self.recent.append((time.time(), detected))
         tracks = [t for t in self.tracker.update(dets, w, h) if t.confirmed]
         overlay: list[dict] = []
 
@@ -178,9 +227,11 @@ class CameraAnalytics:
             log.exception("estatísticas")
         self._zones(frame, tracks, w, h, overlay)
         self._lines(frame, tracks)
-        if cfg["lpr"]["enabled"]:
+        # Imagem parada: placas e rostos dariam o mesmo resultado da última vez
+        # (a varredura da imagem inteira tem a sua própria conferência de movimento)
+        if cfg["lpr"]["enabled"] and (detected or cfg["lpr"].get("mode") == "quadro_inteiro"):
             self._lpr(frame, tracks)
-        if cfg["face"]["enabled"]:
+        if cfg["face"]["enabled"] and detected:
             self._faces(frame, tracks)
 
         now = time.time()
@@ -201,6 +252,20 @@ class CameraAnalytics:
         self.stats["last_ms"] = (time.time() - t0) * 1000
         self.stats["frames"] += 1
         self._cleanup()
+
+    @staticmethod
+    def _thumb(frame: np.ndarray) -> np.ndarray:
+        small = cv2.resize(frame, (160, 90), interpolation=cv2.INTER_AREA)
+        return cv2.GaussianBlur(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), (3, 3), 0)
+
+    def rates(self, window: float = 10.0) -> tuple[float, float]:
+        """Análises por segundo e, delas, quantas rodaram o detector (as outras: imagem parada)."""
+        now = time.time()
+        items = [d for t, d in list(self.recent) if now - t <= window]
+        # Câmera analisada há pouco tempo (recém-ligada): divide pelo tempo desde que começou
+        first = self.recent[0][0] if self.recent else now
+        span = min(window, max(1.0, now - first))
+        return round(len(items) / span, 2), round(sum(items) / span, 2)
 
     # ------------------------------------------------------------------ áreas
     def _zones(self, frame, tracks: list[Track], w, h, overlay):

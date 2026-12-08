@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import logging
 import threading
 import time
@@ -17,6 +18,7 @@ from .video import FFmpegReader, is_network_error, probe
 log = logging.getLogger("vms.camera")
 
 OFFLINE_AFTER = 15  # segundos sem imagem para considerar a câmera offline
+LIVE_FPS = 15       # quadros por segundo do vídeo ao vivo (quadros pequenos e mosaicos)
 SUB_RETRY = 300     # depois de cair para o fluxo principal, tenta o extra de novo após esse tempo
 
 
@@ -86,6 +88,17 @@ class CameraWorker:
     def needs_video(self) -> bool:
         return bool(self.analytics.cfg.get("enabled")) or time.time() < self.want_until
 
+    def _wanted_fps(self) -> int:
+        """Quadros por segundo que valem a pena decodificar agora.
+
+        Com alguém assistindo: vídeo fluido. Só com os analíticos: o ritmo da análise.
+        Com 100 câmeras isso corta mais da metade do trabalho de conversão e de leitura das imagens.
+        """
+        if time.time() < self.want_until:
+            return LIVE_FPS
+        fps = float(self.analytics.cfg.get("fps", 5))
+        return int(min(LIVE_FPS, max(2, math.ceil(fps))))
+
     def _standby_check(self):
         """Em espera: só confere de tempos em tempos se a câmera responde (sem decodificar vídeo)."""
         if self.main.alive:  # a gravação está recebendo vídeo: a câmera está no ar
@@ -109,11 +122,11 @@ class CameraWorker:
         else:
             self._fail(err)
 
-    def _open_view(self) -> FFmpegReader:
+    def _open_view(self, fps: int) -> FFmpegReader:
         if self.view_url == self.main_url:
             # Sem fluxo extra: a imagem vem da mesma conexão da gravação
-            return StreamReader(self.main, max_width=1920)
-        return FFmpegReader(self.view_url, max_width=1280)
+            return StreamReader(self.main, max_width=1920, max_fps=fps)
+        return FFmpegReader(self.view_url, max_width=1280, max_fps=fps)
 
     def _read_loop(self):
         backoff = 1
@@ -130,14 +143,19 @@ class CameraWorker:
             if self.sub_fallback_until and time.time() > self.sub_fallback_until:
                 self.sub_fallback_until = 0.0
                 self.view_url, self.live_note = self.sub_url, ""
-            reader = self._open_view()
+            fps = self._wanted_fps()
+            reader = self._open_view(fps)
             if not reader.open():
                 self._fail(reader.error)
                 self.stop_event.wait(backoff)
                 backoff = min(backoff * 2, 4)
                 continue
             count, t_count = 0, time.time()
+            change = False
             while not self.stop_event.is_set() and self.needs_video():
+                if self._wanted_fps() != fps:
+                    change = True  # alguém começou (ou parou) de assistir: reabre no novo ritmo
+                    break
                 frame = reader.read()
                 if frame is None:
                     break
@@ -157,6 +175,9 @@ class CameraWorker:
             reader.close()
             if not self.needs_video():
                 self.last_check = time.time()  # acabou de ver vídeo: está online
+                continue
+            if change:
+                backoff, failures = 1, 0
                 continue
             if self.stop_event.is_set():
                 break
@@ -342,6 +363,9 @@ class CameraWorker:
             "decoding": self.decoding,
             "hd_error": self.hd_error,
             "analytics_ms": round(self.analytics.stats["last_ms"], 1),
+            # Análises por segundo de fato (pedido x conseguido) e quantas passaram pelo detector
+            "analytics_fps": self.analytics.rates() if self.analytics.cfg.get("enabled") else None,
+            "analytics_target": float(self.analytics.cfg.get("fps", 5)) if self.analytics.cfg.get("enabled") else None,
             "zone_counts": self.analytics.zone_counts,
             "lpr": self.analytics.lpr_info if self.analytics.cfg["lpr"].get("enabled") else None,
         }

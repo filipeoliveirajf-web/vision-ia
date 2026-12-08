@@ -19,9 +19,9 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import auth, config, db, events, recorder, stats
+from . import auth, config, db, desempenho, events, recorder, stats
 from .analytics import AIService, merged_config
-from .ai.runtime import providers
+from .ai.runtime import plan as ai_plan, providers
 from .camera import manager
 from . import onvif
 
@@ -424,7 +424,7 @@ async def live_ws(ws: WebSocket):
     try:
         while not task.done():
             now = time.monotonic()
-            sent = False
+            due = []
             for (cam, overlay, hd), st in list(subs.items()):
                 w = manager.get(cam)
                 if not w:
@@ -437,7 +437,13 @@ async def live_ws(ws: WebSocket):
                 seq = w.seq(hd)
                 if seq == st["seq"] or now - st["t"] < 1 / st["fps"]:
                     continue
-                data = await asyncio.to_thread(w.jpeg, overlay, 75, hd)
+                due.append((cam, overlay, hd, st, seq, w))
+            # Prepara as imagens de todas as câmeras do mosaico ao mesmo tempo (uma de cada vez,
+            # com o servidor ocupado, um mosaico de 16 ficava em 2 a 3 quadros por segundo)
+            datas = await asyncio.gather(*(asyncio.to_thread(w.jpeg, overlay, 75, hd)
+                                           for cam, overlay, hd, st, seq, w in due))
+            sent = False
+            for (cam, overlay, hd, st, seq, w), data in zip(due, datas):
                 if not data:
                     continue
                 st["seq"], st["t"] = seq, now
@@ -1001,13 +1007,66 @@ def system(_=User):
         "app_name": config.APP_NAME,
         "version": config.VERSION,
         "ai_providers": providers(),
-        "detector_model": config.DETECTOR_MODEL,
+        "detector_model": desempenho.detector_model(),
         "face_model": config.FACE_REC_MODEL,
         "cpu_count": os.cpu_count(),
         "load": load,
         "storage": recorder.storage_info(),
         "cameras": {cid: w.status() for cid, w in manager.workers.items()},
+        "ai": ai_status(),
     }
+
+
+def ai_status() -> dict:
+    """Carga da IA: o que está ligado, quanto está sendo feito e se o servidor está no limite."""
+    p = ai_plan()
+    cams = [w for w in manager.workers.values() if w.analytics.cfg.get("enabled")]
+    wanted = done = detected = 0.0
+    behind = 0
+    for w in cams:
+        target = float(w.analytics.cfg.get("fps", 5))
+        got, det = w.analytics.rates()
+        wanted += target
+        done += got
+        detected += det
+        if w.online and got < target * 0.7:
+            behind += 1
+    return {
+        "settings": desempenho.get(),
+        "plan": {"accelerator": p.accelerator, "devices": p.devices, "workers": p.workers,
+                 "threads": p.threads, "max_batch": p.max_batch, "plate_workers": p.plate_workers},
+        "engines": AIService.metrics(),
+        "cameras": len(cams),
+        "lpr_cameras": sum(1 for w in cams if w.analytics.cfg["lpr"].get("enabled")),
+        "face_cameras": sum(1 for w in cams if w.analytics.cfg["face"].get("enabled")),
+        "wanted_fps": round(wanted, 1),
+        "done_fps": round(done, 1),
+        "detect_fps": round(detected, 1),
+        # Câmeras recebendo menos de 70% das análises pedidas (servidor no limite)
+        "behind": behind,
+    }
+
+
+class AISettingsIn(BaseModel):
+    model: str | None = None
+    motion_saver: bool | None = None
+
+
+@app.get("/api/ai/settings")
+def get_ai_settings(_=User):
+    return {**desempenho.get(), "models": list(desempenho.MODELS),
+            "env_model": bool(__import__("os").environ.get("VMS_DETECTOR_MODEL"))}
+
+
+@app.put("/api/ai/settings")
+def put_ai_settings(body: AISettingsIn, _=Admin):
+    if body.model is not None and body.model not in desempenho.MODELS:
+        raise HTTPException(400, "Modelo desconhecido")
+    out = desempenho.update(model=body.model, motion_saver=body.motion_saver)
+    if body.model is not None and AIService._detector is not None:
+        # Troca o detector já na próxima análise (sem reiniciar o servidor)
+        threading.Thread(target=AIService.detector, daemon=True).start()
+    return out
 
 
 # ====================================================================== busca de câmeras na rede

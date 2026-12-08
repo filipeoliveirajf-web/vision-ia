@@ -31,40 +31,81 @@ def _ffmpeg_input_args(url: str) -> list[str]:
     return args + ["-fflags", "+genpts", "-i", url]
 
 
-def index_recordings():
-    """Registra no banco os segmentos gravados (início, fim e tamanho)."""
+def index_recordings(full: bool = False):
+    """Registra no banco os segmentos gravados (início, fim e tamanho).
+
+    Normalmente só olha as pastas de hoje e de ontem (as outras não mudam mais): com 100 câmeras e
+    15 dias são centenas de milhares de arquivos. full=True confere tudo (ao iniciar o servidor).
+    """
+    recent = {datetime.now().strftime("%Y%m%d"), datetime.fromtimestamp(time.time() - 86400).strftime("%Y%m%d")}
     for cam_dir in config.RECORDINGS_DIR.iterdir():
         if not cam_dir.is_dir() or not cam_dir.name.isdigit():
             continue
         cam_id = int(cam_dir.name)
-        for f in cam_dir.glob("*/*.mp4"):
-            try:
-                start = datetime.strptime(f.parent.name + f.stem, "%Y%m%d%H%M%S").timestamp()
-                st = f.stat()
-            except (ValueError, FileNotFoundError):
-                continue
-            rel = f.relative_to(config.RECORDINGS_DIR).as_posix()
-            db.execute(
-                """INSERT INTO recordings (camera_id, path, start_ts, end_ts, size) VALUES (?,?,?,?,?)
-                   ON CONFLICT(path) DO UPDATE SET end_ts=excluded.end_ts, size=excluded.size""",
-                (cam_id, rel, start, st.st_mtime, st.st_size),
-            )
+        days = [d for d in cam_dir.iterdir() if d.is_dir() and (full or d.name in recent)]
+        rows = []
+        for day in days:
+            for f in day.glob("*.mp4"):
+                try:
+                    start = datetime.strptime(f.parent.name + f.stem, "%Y%m%d%H%M%S").timestamp()
+                    st = f.stat()
+                except (ValueError, FileNotFoundError):
+                    continue
+                rows.append((cam_id, f.relative_to(config.RECORDINGS_DIR).as_posix(), start, st.st_mtime, st.st_size))
+        if rows:
+            with db.transaction() as c:
+                c.executemany(
+                    """INSERT INTO recordings (camera_id, path, start_ts, end_ts, size) VALUES (?,?,?,?,?)
+                       ON CONFLICT(path) DO UPDATE SET end_ts=excluded.end_ts, size=excluded.size""", rows)
+
+
+def min_free_bytes() -> int:
+    if config.MIN_FREE_GB > 0:
+        return int(config.MIN_FREE_GB * 1024 ** 3)
+    total = shutil.disk_usage(config.RECORDINGS_DIR).total
+    return int(min(50 * 1024 ** 3, max(2 * 1024 ** 3, total * 0.03)))
+
+
+def enforce_space():
+    """Limite de espaço e disco quase cheio: apaga as gravações mais antigas (conferido a cada 30 s).
+
+    Com muitas câmeras o disco enche rápido (100 câmeras a 4 Mbps = 3 GB a cada 2 minutos), então
+    isso não pode esperar a limpeza por dias, que roda a cada 10 minutos.
+    """
+    limit = config.MAX_STORAGE_GB * 1024 ** 3 if config.MAX_STORAGE_GB > 0 else None
+    total = (db.one("SELECT COALESCE(SUM(size),0) AS s FROM recordings") or {"s": 0})["s"]
+    free = shutil.disk_usage(config.RECORDINGS_DIR).free
+    need_free = min_free_bytes()
+    over = (limit is not None and total > limit) or free < need_free
+    if not over:
+        return
+    deleted = 0
+    while True:
+        batch = db.query("SELECT id, path, size FROM recordings ORDER BY start_ts LIMIT 200")
+        if not batch:
+            break
+        for rec in batch:
+            if (limit is None or total <= limit * 0.95) and free >= need_free * 1.2:
+                break
+            _delete(rec)
+            size = rec.get("size") or 0
+            total -= size
+            free += size
+            deleted += 1
+        else:
+            continue
+        break
+    if deleted:
+        log.info("espaço: %d gravações antigas apagadas (livre: %.1f GB)", deleted,
+                 shutil.disk_usage(config.RECORDINGS_DIR).free / 1024 ** 3)
 
 
 def enforce_retention():
-    """Apaga gravações antigas (por dias) e, se configurado, as mais antigas ao passar do limite de espaço."""
+    """Apaga gravações antigas (por dias)."""
     cutoff = time.time() - config.RETENTION_DAYS * 86400
     for rec in db.query("SELECT id, path FROM recordings WHERE start_ts < ?", (cutoff,)):
         _delete(rec)
-    if config.MAX_STORAGE_GB > 0:
-        limit = config.MAX_STORAGE_GB * 1024 ** 3
-        total = (db.one("SELECT COALESCE(SUM(size),0) AS s FROM recordings") or {"s": 0})["s"]
-        if total > limit:
-            for rec in db.query("SELECT id, path, size FROM recordings ORDER BY start_ts"):
-                if total <= limit * 0.95:
-                    break
-                _delete(rec)
-                total -= rec.get("size") or 0
+    enforce_space()
     # Remove pastas de dias vazias
     for d in config.RECORDINGS_DIR.glob("*/*"):
         if d.is_dir() and not any(d.iterdir()) and d.name < datetime.now().strftime("%Y%m%d"):
@@ -89,12 +130,16 @@ def _delete(rec: dict):
 
 def maintenance_loop(stop: threading.Event):
     last_retention = 0.0
+    full = True  # na primeira volta confere todas as pastas (arquivos de antes de reiniciar)
     while not stop.is_set():
         try:
-            index_recordings()
+            index_recordings(full)
+            full = False
             if time.time() - last_retention > 600:
                 enforce_retention()
                 last_retention = time.time()
+            else:
+                enforce_space()
         except Exception:
             log.exception("erro na manutenção das gravações")
         stop.wait(30)
@@ -104,7 +149,8 @@ def storage_info() -> dict:
     usage = shutil.disk_usage(config.RECORDINGS_DIR)
     used = (db.one("SELECT COALESCE(SUM(size),0) AS s FROM recordings") or {"s": 0})["s"]
     return {"recordings_bytes": used, "disk_total": usage.total, "disk_free": usage.free,
-            "retention_days": config.RETENTION_DAYS, "max_storage_gb": config.MAX_STORAGE_GB}
+            "retention_days": config.RETENTION_DAYS, "max_storage_gb": config.MAX_STORAGE_GB,
+            "min_free_bytes": min_free_bytes()}
 
 
 def segment_path(rel: str) -> Path:

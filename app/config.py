@@ -56,6 +56,9 @@ PORT = int(os.environ.get("VMS_PORT", "8080"))
 SEGMENT_SECONDS = int(os.environ.get("VMS_SEGMENT_SECONDS", "300"))
 RETENTION_DAYS = int(os.environ.get("VMS_RETENTION_DAYS", "15"))
 MAX_STORAGE_GB = float(os.environ.get("VMS_MAX_STORAGE_GB", "0"))  # 0 = sem limite
+# Espaço livre mínimo no disco das gravações: abaixo disso apaga as mais antigas (como um DVR/NVR).
+# 0 = automático (3% do disco, entre 2 e 50 GB)
+MIN_FREE_GB = float(os.environ.get("VMS_MIN_FREE_GB", "0"))
 
 
 def _tool(name: str) -> str:
@@ -77,6 +80,14 @@ FFPROBE = _tool("ffprobe")
 DETECTOR_MODEL = os.environ.get("VMS_DETECTOR_MODEL", "yolox_s.onnx")
 FACE_REC_MODEL = os.environ.get("VMS_FACE_REC_MODEL", "edgeface_xs_gamma_06.onnx")
 AI_THREADS = int(os.environ.get("VMS_AI_THREADS", "0"))  # 0 = automático (metade dos núcleos)
+# Sessões de IA em paralelo, imagens por chamada e leitores de placas (0 = automático)
+AI_WORKERS = int(os.environ.get("VMS_AI_WORKERS", "0"))
+AI_BATCH = int(os.environ.get("VMS_AI_BATCH", "0"))
+LPR_WORKERS = int(os.environ.get("VMS_LPR_WORKERS", "0"))
+# Placas de vídeo usadas pela IA, separadas por vírgula (ex.: "0,1"); vazio = só a primeira
+AI_GPUS = [int(x) for x in os.environ.get("VMS_AI_GPUS", "").replace(";", ",").split(",") if x.strip().isdigit()]
+# Leitura de placas na placa de vídeo: "auto" (testa e volta ao processador se falhar) ou "0" (só processador)
+LPR_GPU = os.environ.get("VMS_LPR_GPU", "auto")
 # Decodificação de vídeo pela placa de vídeo quando houver ("auto"); "none" desliga
 HWACCEL = os.environ.get("VMS_HWACCEL", "auto" if os.name == "nt" else "none")
 # Núcleos por processo de decodificação (limita CPU e memória de cada FFmpeg)

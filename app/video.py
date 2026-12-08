@@ -166,18 +166,25 @@ class FFmpegReader:
             size = out.readline().split()
             out.readline()  # valor máximo (255)
             w, h = int(size[0]), int(size[1])
-            need = w * h * 3
-            data = out.read(need)
-        except (ValueError, IndexError, OSError):
+            # Lê direto para a imagem final (sem cópia intermediária) e troca RGB->BGR no mesmo lugar
+            frame = np.empty((h, w, 3), np.uint8)
+            view = memoryview(frame).cast("B")
+            got, need = 0, w * h * 3
+            while got < need:
+                n = out.readinto(view[got:])
+                if not n:
+                    break
+                got += n
+        except (ValueError, IndexError, OSError, TypeError):
             self._fail()
             return None
-        if not data or len(data) < need:
+        if got < need:
             self._fail()
             return None
         self.width, self.height = w, h
         self.frames += 1
         self.last_frame = time.time()
-        return cv2.cvtColor(np.frombuffer(data, np.uint8).reshape(h, w, 3), cv2.COLOR_RGB2BGR)
+        return cv2.cvtColor(frame, cv2.COLOR_RGB2BGR, dst=frame)
 
     def close(self):
         """Fecha com calma: o FFmpeg encerra a sessão na câmera (TEARDOWN) e não deixa conexão presa."""

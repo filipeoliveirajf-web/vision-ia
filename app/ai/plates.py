@@ -7,10 +7,13 @@ Placas costumam ocupar poucos pixels da imagem. Por isso:
 """
 from __future__ import annotations
 
+import logging
+import os
 import re
 import threading
 from dataclasses import dataclass
 
+import cv2
 import numpy as np
 
 from .. import config
@@ -21,7 +24,8 @@ _BR_PATTERN = re.compile(r"^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$")
 _TO_LETTER = {"0": "O", "1": "I", "2": "Z", "4": "A", "5": "S", "6": "G", "7": "T", "8": "B"}
 _TO_DIGIT = {v: k for k, v in _TO_LETTER.items()} | {"Q": "0", "D": "0", "U": "0", "L": "1"}
 
-# Modelos de placa são pequenos: rodam no processador (evita conflito com a placa de vídeo)
+log = logging.getLogger("vms.ai")
+
 _CPU = ["CPUExecutionProvider"]
 
 TILE = 720       # tamanho de cada parte na varredura (px da imagem original)
@@ -77,9 +81,27 @@ def _nms(boxes: list[tuple[float, float, float, float, float]], thr=0.45):
 
 
 class PlateReader:
-    def __init__(self):
+    """Detector de placas + OCR. Não é compartilhável entre threads: o PlateService mantém vários."""
+
+    def __init__(self, device: int | None = None, cpu_only: bool = True, threads: int = 2):
+        import onnxruntime as ort
         from fast_plate_ocr import LicensePlateRecognizer
         from open_image_models.detection.factory import create_detector
+
+        from .runtime import session_providers
+
+        provs = _CPU if cpu_only else session_providers(device)
+        names = [p[0] if isinstance(p, tuple) else p for p in provs]
+        self.provider = names[0]
+
+        def opts():
+            o = ort.SessionOptions()
+            o.intra_op_num_threads = threads
+            o.inter_op_num_threads = 1
+            if "DmlExecutionProvider" in names:
+                o.enable_mem_pattern = False
+                o.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+            return o
 
         m = config.MODELS_DIR
         conf = 0.3
@@ -88,8 +110,8 @@ class PlateReader:
             path = m / local
             if path.exists():
                 return create_detector(path, backend="yolo_v9", class_labels=["placa"], conf_thresh=conf,
-                                       providers=_CPU)
-            return create_detector(hub, conf_thresh=conf, providers=_CPU)
+                                       providers=provs, sess_options=opts())
+            return create_detector(hub, conf_thresh=conf, providers=provs, sess_options=opts())
 
         self.detector = det("yolo-v9-t-384-license-plates-end2end.onnx", "yolo-v9-t-384-license-plate-end2end")
         try:
@@ -100,11 +122,19 @@ class PlateReader:
         if local_ocr.exists():
             self.ocr = LicensePlateRecognizer(
                 onnx_model_path=str(local_ocr), plate_config_path=str(m / "cct_xs_v2_global_plate_config.yaml"),
-                providers=_CPU,
+                providers=provs, sess_options=opts(),
             )
         else:
-            self.ocr = LicensePlateRecognizer("cct-xs-v2-global-model", providers=_CPU)
+            self.ocr = LicensePlateRecognizer("cct-xs-v2-global-model", providers=provs, sess_options=opts())
         self.lock = threading.Lock()
+
+    def selftest(self):
+        """Roda uma vez cada modelo (na placa de vídeo, um erro aparece aqui e não com câmeras ligadas)."""
+        img = np.full((720, 1280, 3), 90, np.uint8)
+        cv2.rectangle(img, (560, 400), (720, 450), (240, 240, 240), -1)
+        cv2.putText(img, "ABC1D23", (568, 438), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (20, 20, 20), 3)
+        self.detect(img, scan=True)
+        self.ocr.run(img[400:450, 560:720], return_confidence=True)
 
     # ------------------------------------------------------------------ detecção
     def _detect(self, detector, image: np.ndarray, ox: int = 0, oy: int = 0):
@@ -168,3 +198,56 @@ def _parse_ocr(pred) -> tuple[str, float]:
         if isinstance(item, str):
             return item.replace("_", ""), 0.0
     return "", 0.0
+
+
+class PlateService:
+    """Vários leitores de placas em paralelo (antes um só, e as câmeras esperavam umas pelas outras).
+
+    Com placa de vídeo, os leitores rodam nela (VMS_LPR_GPU=0 força o processador). Se a placa de
+    vídeo falhar no teste inicial ou durante o uso, volta tudo para o processador sozinho.
+    """
+
+    def __init__(self):
+        from .engine import Pool
+        from .runtime import accelerated, plan
+
+        self._Pool = Pool
+        p = plan()
+        self.gpu = False
+        readers: list[PlateReader] = []
+        if accelerated() and config.LPR_GPU != "0":
+            devices = p.devices or [0]
+            try:
+                readers = [PlateReader(devices[i % len(devices)], cpu_only=False) for i in range(p.plate_workers)]
+                readers[0].selftest()
+                self.gpu = True
+            except Exception:  # noqa: BLE001
+                log.exception("leitura de placas na placa de vídeo falhou no teste; usando o processador")
+                readers = []
+        if not readers:
+            readers = self._cpu_readers()
+        self.pool = Pool("placas", readers)
+
+    @staticmethod
+    def _cpu_readers() -> list[PlateReader]:
+        cpu = os.cpu_count() or 2
+        n = config.LPR_WORKERS or max(1, min(4, cpu // 8))
+        return [PlateReader(cpu_only=True) for _ in range(n)]
+
+    @property
+    def provider(self) -> str:
+        return self.pool.items[0].provider
+
+    def read(self, image: np.ndarray, scan: bool = False) -> list[PlateRead]:
+        try:
+            return self.pool.use(lambda r: r.read(image, scan))
+        except Exception:
+            if not self.gpu:
+                raise
+            log.exception("erro na leitura de placas pela placa de vídeo; passando para o processador")
+            self.gpu = False
+            self.pool = self._Pool("placas", self._cpu_readers())
+            return self.pool.use(lambda r: r.read(image, scan))
+
+    def metrics(self) -> dict:
+        return self.pool.metrics() | {"provider": self.provider}
