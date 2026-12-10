@@ -228,6 +228,7 @@ client/            Vision IA Cliente (Windows, WebView2)
 installer/         instaladores Windows (NSIS)
 deploy/            Prometheus e Grafana (docker compose)
 scripts/           modelos de IA, licenças (fornecedor), dados de demonstração
+gerador/           Gerador de Licenças para Windows (fornecedor, sem Python)
 tests/             testes automatizados (pytest)
 docs/              manuais
 ```

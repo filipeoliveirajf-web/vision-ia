@@ -1,0 +1,37 @@
+VISION IA - GERADOR DE LICENÇAS (uso exclusivo do fornecedor)
+=============================================================
+
+Não precisa instalar nada: funciona em qualquer Windows 10 ou 11.
+
+PRIMEIRO USO
+1. Copie esta pasta para o SEU computador (não entregue ao cliente).
+2. Coloque o arquivo chave_privada.pem nesta mesma pasta,
+   ao lado do VisionIA-Gerador-de-Licencas.exe.
+   (Ou abra o programa e clique em "Escolher chave..." para apontar onde ele está.)
+3. Abra o VisionIA-Gerador-de-Licencas.exe.
+   No topo deve aparecer em verde: "Chave do fornecedor: ...".
+
+PARA CADA CLIENTE
+1. O cliente abre o Vision IA em Gestão > Licenciamento e envia o
+   "Código da instalação" (formato VIA-XXXX-XXXX-XXXX).
+2. No gerador: cole o código, preencha o nome do cliente, escolha o plano,
+   o número de câmeras e o vencimento.
+3. Clique em "Gerar licença". O arquivo .vlic é salvo na pasta
+   "Licenças emitidas" e o Explorer abre com ele selecionado.
+4. Envie o .vlic ao cliente (e-mail, WhatsApp, pen drive).
+   Ele instala em Gestão > Licenciamento > Instalar arquivo de licença.
+
+RENOVAR OU AMPLIAR
+Dê dois cliques na licença na lista "Licenças emitidas": o formulário é
+preenchido com os dados dela (vencimento + 1 ano). Ajuste e gere de novo.
+A nova licença substitui a anterior no cliente.
+
+HISTÓRICO
+Todas as licenças ficam registradas em licencas-emitidas.csv (abre no Excel).
+
+SEGURANÇA
+- A chave_privada.pem é o que garante que só você emite licenças.
+  Guarde cópia num lugar seguro (pen drive guardado, cofre de senhas).
+- Nunca envie a chave a clientes nem a coloque no computador do servidor.
+- Se perder a chave, novas licenças só poderão ser emitidas com uma nova
+  versão do Vision IA contendo outra chave pública.

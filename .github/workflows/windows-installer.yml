@@ -67,6 +67,27 @@ jobs:
           name: instalador-windows
           path: dist/
           retention-days: 30
+      - name: Montar e testar o Gerador de Licenças
+        run: |
+          set -e
+          ./installer/build_gerador.sh
+          mkdir -p /tmp/ger && cd /tmp/ger
+          openssl genpkey -algorithm ed25519 -out teste.pem
+          openssl pkey -in teste.pem -pubout -out teste_pub.pem
+          EXE="$GITHUB_WORKSPACE/build/gerador/VisionIA-Gerador-de-Licencas/VisionIA-Gerador-de-Licencas.exe"
+          mono "$EXE" --emitir --chave teste.pem --chave-publica teste_pub.pem --instalacao via-ab12-cd34-ef56 \
+            --cliente 'Padaria São João "Ltda" \ Ação' --plano seguranca --cameras 64 --cameras-ia 8 \
+            --vencimento 2030-12-31 --obs "$(printf 'linha1\nlinha2\tç € 日本')" --saida a.vlic
+          "$GITHUB_WORKSPACE/.venv/bin/python" "$GITHUB_WORKSPACE/scripts/ci_conferir_licenca.py" a.vlic teste_pub.pem
+          # chave que não é a do Vision IA: recusa
+          if mono "$EXE" --emitir --chave teste.pem --instalacao VIA-AB12-CD34-EF56 --cliente X --plano core \
+               --cameras 4 --vencimento 2030-01-01 --saida b.vlic; then echo 'aceitou chave errada'; exit 1; fi
+          test ! -e b.vlic
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gerador-de-licencas
+          path: build/gerador/VisionIA-Gerador-de-Licencas/
+          retention-days: 30
 
   test:
     needs: build
@@ -208,6 +229,39 @@ jobs:
           name: janela-programa
           path: C:\janela-*
           if-no-files-found: ignore
+      - uses: actions/download-artifact@v4
+        with:
+          name: gerador-de-licencas
+          path: gerador
+      - uses: actions/checkout@v4
+        with:
+          path: src
+          sparse-checkout: scripts
+      - name: Testar o Gerador de Licenças (Windows, sem Python)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path 'gerador\VisionIA-Gerador-de-Licencas.exe').Path
+          # Chave de teste (a do fornecedor nunca vai para o GitHub)
+          python -m pip install -q cryptography
+          python -c "from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey as K; from cryptography.hazmat.primitives import serialization as s; k=K.generate(); open('teste.pem','wb').write(k.private_bytes(s.Encoding.PEM,s.PrivateFormat.PKCS8,s.NoEncryption())); open('teste_pub.pem','wb').write(k.public_key().public_bytes(s.Encoding.PEM,s.PublicFormat.SubjectPublicKeyInfo))"
+          $p = Start-Process -Wait -PassThru -FilePath $exe -ArgumentList '--emitir', '--chave', 'teste.pem', '--chave-publica', 'teste_pub.pem', `
+            '--instalacao', 'VIA-AB12-CD34-EF56', '--cliente', '"Condomínio Ação"', '--plano', 'completo', '--cameras', '100', `
+            '--vencimento', '2030-12-31', '--saida', 'win.vlic'
+          if ($p.ExitCode -ne 0) { throw "Gerador terminou com código $($p.ExitCode)" }
+          python src\scripts\ci_conferir_licenca.py win.vlic teste_pub.pem
+          if ($LASTEXITCODE -ne 0) { throw 'Licença gerada no Windows não confere' }
+          # A janela abre e continua aberta (sem a chave do fornecedor ela só avisa)
+          $p = Start-Process -FilePath $exe -PassThru
+          Start-Sleep 8
+          if ($p.HasExited) { throw "Gerador fechou sozinho (código $($p.ExitCode))" }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save('C:\janela-gerador.png')
+          Stop-Process -Id $p.Id -Force
+          Write-Host 'OK: Gerador de Licenças assina no Windows e a janela abre'
       - name: Log do serviço
         if: always()
         shell: pwsh

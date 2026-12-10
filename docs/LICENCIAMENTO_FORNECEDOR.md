@@ -20,7 +20,23 @@ Trocar o par de chaves (por exemplo, se a privada vazar): `python scripts/licenc
 --pasta NOVA_PASTA`, copie a `chave_publica.pem` nova para `app/licenca_publica.pem` e gere uma versão
 nova do programa. Licenças antigas deixam de valer nessa versão.
 
-## Emitir uma licença
+## Gerador de Licenças (Windows, sem Python)
+
+O jeito mais simples: o programa **VisionIA-Gerador-de-Licencas.exe** (pasta portátil, não precisa
+instalar; usa o .NET Framework que já vem no Windows 10/11).
+
+1. Coloque `chave_privada.pem` na mesma pasta do programa (ou use "Escolher chave…").
+   O programa confere se a chave é a desta versão do Vision IA antes de liberar a emissão.
+2. Cole o código da instalação, preencha cliente, plano, câmeras e vencimento e clique em **Gerar licença**.
+3. O `.vlic` fica em `Licenças emitidas\` e o histórico em `licencas-emitidas.csv` (abre no Excel).
+   Dois cliques numa licença da lista preenchem o formulário para renovar ou ampliar.
+
+Montagem: `./installer/build_gerador.sh` (gera `dist/VisionIA-Gerador-de-Licencas.zip`, com a chave
+pública de `app/licenca_publica.pem` embutida). Fonte em `gerador/GeradorLicencas.cs`; a assinatura
+Ed25519 é feita pelo próprio programa e produz exatamente o mesmo conteúdo que o `scripts/licencas.py`.
+Se trocar o par de chaves, monte o gerador de novo.
+
+## Emitir uma licença pela linha de comando (Python)
 
 1. O cliente envia o **código da instalação** (tela Licenciamento ou `vision_ia.py --codigo-instalacao`).
 2. Emita:
