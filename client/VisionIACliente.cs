@@ -864,7 +864,9 @@ namespace VisionIA
                                 ";document.querySelector('#login-form button').click();");
                     await Task.Delay(9000);
                     say("titulo: " + v.Text);
-                    say("entrou: " + await v.Run("!document.querySelector('#login-form') && !!document.querySelector('.sidebar, nav, #app')"));
+                    say("entrou: " + await v.Run("document.querySelector('#login').classList.contains('hidden') && !!document.querySelector('.sidebar')"));
+                    say("erro de login: " + await v.Run("(document.querySelector('#login-error') || {}).textContent || ''"));
+                    say("tela: " + await v.Run("location.hash + ' ' + document.querySelectorAll('.sidebar a, .sidebar button').length + ' itens no menu'"));
                     say("agente: " + await v.Run("navigator.userAgent.indexOf('VisionIA-App') >= 0"));
                     await v.CapturePng(output + ".png");
                     say("foto: " + output + ".png");
