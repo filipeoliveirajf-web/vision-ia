@@ -18,6 +18,8 @@ Os textos completos estão na pasta "licencas" da instalação.
   O código-fonte do FFmpeg está disponível em https://ffmpeg.org e no repositório do build.
 - ONNX Runtime e DirectML (Microsoft; licença MIT e licença do DirectML)
 - Runtime do Microsoft Visual C++ (licença de redistribuição da Microsoft)
+- Microsoft WebView2 SDK e instalador do WebView2 Runtime (janela própria do programa;
+  licença da Microsoft em licencas/Microsoft.Web.WebView2-LICENSE.txt)
 - OpenCV (Apache 2.0), NumPy (BSD), FastAPI (MIT), Starlette (BSD), Uvicorn (BSD),
   Pydantic (MIT), fast-plate-ocr (MIT), open-image-models (MIT) e suas dependências.
 

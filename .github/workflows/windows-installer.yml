@@ -82,6 +82,16 @@ jobs:
           $rec = Invoke-RestMethod "$base/api/recordings?camera_id=$($cam.id)" -WebSession $s
           if ($rec.segments.Count -lt 1) { throw 'Nenhum trecho gravado' }
           Write-Host "OK: ao vivo, gravação ($($rec.segments.Count) trecho) e analíticos ($($st.analytics_ms) ms)"
+          # Detecção de câmera sem ONVIF: sem câmera aqui, deve responder com a mensagem de conexão recusada
+          try {
+            Invoke-RestMethod "$base/api/discovery/rtsp" -Method Post -WebSession $s -ContentType 'application/json' `
+              -Body '{"ip":"127.0.0.1","port":554,"username":"admin","password":"x"}' | Out-Host
+            throw 'Detecção RTSP deveria falhar sem câmera'
+          } catch {
+            $detail = $_.ErrorDetails.Message
+            Write-Host "Detecção RTSP sem câmera: $detail"
+            if ($detail -notmatch 'porta 554') { throw "Detecção RTSP com erro inesperado: $_" }
+          }
       - name: Testar o Vision IA Cliente
         shell: pwsh
         run: |
@@ -117,6 +127,40 @@ jobs:
           if ($txt -notmatch 'salvo\t127\.0\.0\.1:8080\tno ar') { throw 'Cliente não leu a situação do servidor' }
           if ($txt -notmatch 'encontrado\t') { throw 'Cliente não encontrou o servidor na rede' }
           Write-Host 'OK: Cliente instalado, abre, lê o servidor e o encontra na rede'
+      - name: Testar a janela própria (sem navegador)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $prog = 'C:\Program Files\Vision IA\programa\VisionIA-Cliente.exe'
+          if (-not (Test-Path $prog)) { throw 'Programa não veio com o Servidor' }
+          foreach ($exe in @($prog, 'C:\Program Files\Vision IA Cliente\VisionIA-Cliente.exe')) {
+            $name = if ($exe -eq $prog) { 'servidor' } else { 'cliente' }
+            $saida = "C:\janela-$name"
+            $env:VISIONIA_TESTE_USUARIO = 'admin'
+            $env:VISIONIA_TESTE_SENHA = 'TesteCI12345'
+            $p = Start-Process -FilePath $exe -ArgumentList '--testar-janela', '127.0.0.1:8080', '--saida', $saida -PassThru
+            if (-not $p.WaitForExit(150000)) { Stop-Process -Id $p.Id -Force; throw "Janela ($name) não terminou o teste" }
+            Get-Content "$saida.txt" | Out-Host
+            $txt = Get-Content "$saida.txt" -Raw
+            if ($txt -match 'não instalado') { throw 'WebView2 Runtime ausente' }
+            if ($txt -notmatch 'entrou: true') { throw "Janela ($name) não entrou no sistema" }
+            if ($txt -notmatch 'agente: true') { throw "Janela ($name) sem identificação do programa" }
+            if (-not (Test-Path "$saida.png")) { throw "Janela ($name) sem foto" }
+          }
+          # O servidor reconhece a estação como o programa (e não como navegador)
+          $s = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+          Invoke-RestMethod 'http://localhost:8080/api/login' -Method Post -WebSession $s -ContentType 'application/json' `
+            -Body '{"username":"admin","password":"TesteCI12345"}' | Out-Null
+          $st = (Invoke-RestMethod 'http://localhost:8080/api/server' -WebSession $s).stations
+          $st | Format-Table | Out-Host
+          if (-not ($st | Where-Object { $_.client -eq 'Vision IA (programa)' })) { throw 'Servidor não identificou o programa' }
+          Write-Host 'OK: janela própria abre, entra no sistema e mostra o monitoramento'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: janela-programa
+          path: C:\janela-*
+          if-no-files-found: ignore
       - name: Log do serviço
         if: always()
         shell: pwsh

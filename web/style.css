@@ -540,3 +540,4 @@ body.extra-window .sidebar, body.extra-window .top-actions .top-btn, body.extra-
 .ai-facts div { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
 .ai-facts .muted { font-size: 11.5px; }
 @media (max-width: 720px) { .ai-head { grid-template-columns: 1fr; } }
+.ok-note { color: var(--ok); }

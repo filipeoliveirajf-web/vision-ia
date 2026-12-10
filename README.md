@@ -23,7 +23,7 @@ genéricas ONVIF…), mesmo câmeras simples sem inteligência embarcada.
 | Reconhecimento facial | Detecção, alinhamento e comparação com pessoas cadastradas; listas conhecido/VIP/bloqueado; alerta de desconhecido; cadastro a partir de um evento |
 | Eventos | Tudo com foto, com filtros e busca (placa, nome…) |
 | Alertas | Pop-up com foto (e botão "Ver ao vivo") para rostos e cercas virtuais, notificações no canto inferior direito, som e notificação do Windows; configurável em Sistema |
-| Câmeras | Busca automática na rede (ONVIF e portas típicas), cadastro por IP, usuário e senha com o endereço RTSP montado sozinho (Intelbras/Dahua, Hikvision, Uniview, Axis) ou detectado pelo ONVIF |
+| Câmeras | Busca automática na rede (ONVIF e portas típicas) e cadastro só com IP, usuário e senha: o endereço RTSP é **detectado direto na câmera, sem precisar de ONVIF** (testa os caminhos de ~30 fabricantes: Intelbras/Dahua, Hikvision, Ezviz, Uniview, TP-Link Tapo/VIGI, Reolink, Xiongmai/iCSee, genéricas chinesas, V380/Yoosee, Hanwha, Axis, Foscam, Vivotek, Milesight, Bosch, Panasonic, Grandstream…), montado pela marca escolhida, detectado pelo ONVIF ou digitado |
 | Usuários | Login, perfis administrador e operador |
 
 ## Servidor e Cliente
@@ -34,7 +34,7 @@ São dois instaladores:
 |---|---|---|
 | Onde instalar | No computador que fica ligado com as câmeras (um por local) | Nos computadores dos operadores (quantos quiser) |
 | O que faz | Grava, roda a IA, guarda eventos, usuários e cadastros | Conecta a um ou mais servidores e abre o monitoramento numa janela própria |
-| Tamanho | ~180 MB (Python, FFmpeg e modelos de IA embutidos) | ~230 KB (usa o .NET e o Edge que já vêm no Windows) |
+| Tamanho | ~180 MB (Python, FFmpeg e modelos de IA embutidos; já inclui o programa) | ~2 MB (usa o .NET e o WebView2 que já vêm no Windows) |
 | Arquivo | `VisionIA-Servidor-Setup-<versão>.exe` | `VisionIA-Cliente-Setup-<versão>.exe` |
 
 O Cliente:
@@ -43,7 +43,10 @@ O Cliente:
   mudar de IP, o Cliente atualiza o endereço na próxima busca;
 - **Adicionar**: informa IP (ou nome do computador) e porta, para servidores em outra rede ou VPN;
 - mostra quais servidores estão no ar e a versão de cada um;
-- abre cada servidor numa janela própria (Edge/Chrome em modo aplicativo), com login separado por servidor;
+- abre cada servidor numa **janela do próprio programa** (componente WebView2 do Windows, sem navegador, barra de
+  endereço ou abas), com login separado por servidor; "Nova janela" (multitelas) abre outra janela do programa,
+  F11 alterna a tela cheia e, se o servidor cair, a janela avisa e reconecta sozinha. Num Windows sem o WebView2
+  (o Windows 11 já vem com ele; o instalador instala no Windows 10 se faltar), abre no Edge/Chrome em modo aplicativo;
 - **tela cheia** para monitores de vigilância e **abrir ao entrar no Windows** os servidores marcados
   (espera o servidor responder por até 3 minutos, caso ele ainda esteja ligando);
 - a tela vem do servidor: ao atualizar o servidor, os clientes já recebem a interface nova, sem reinstalar.
@@ -65,7 +68,8 @@ anterior do Vision IA, ela é atualizada mantendo câmeras, usuários e gravaç�
 - libera a porta (TCP) e a busca pelos clientes (UDP 37020) no firewall, só para redes privadas e de domínio;
 - cria atalhos no menu Iniciar e na área de trabalho.
 
-Acesse pelo navegador em `http://localhost:8080` ou, de outro computador da rede, `http://IP-DO-SERVIDOR:8080`.
+Use o atalho **Vision IA** (abre o programa, sem navegador). Também dá para acessar pelo navegador em
+`http://localhost:8080` ou, de outro computador da rede, `http://IP-DO-SERVIDOR:8080`.
 
 | Onde | O quê |
 |---|---|
@@ -74,7 +78,7 @@ Acesse pelo navegador em `http://localhost:8080` ou, de outro computador da rede
 
 Atalhos no menu Iniciar → Vision IA:
 
-- **Vision IA**: abre no navegador.
+- **Vision IA**: abre o monitoramento no programa (janela própria, sem navegador); **Vision IA - tela cheia** para monitor de vigilância.
 - **Reiniciar serviço do Vision IA**: use após alterar `vision-ia.env`.
 - **Iniciar Vision IA manualmente**: roda numa janela, mostrando erros na tela (útil se o serviço não subir).
 - **Diagnóstico do Vision IA**: junta as informações e os logs num arquivo na Área de Trabalho para enviar ao suporte.

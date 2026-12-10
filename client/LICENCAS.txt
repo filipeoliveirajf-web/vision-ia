@@ -1,11 +1,13 @@
 Vision IA Cliente {VERSION}
 
 O Vision IA Cliente conecta este computador aos servidores Vision IA da sua
-organização e abre o monitoramento no Microsoft Edge (ou Google Chrome) já
-instalado no Windows. Ele não grava, não processa vídeo e não envia dados a
+organização e abre o monitoramento numa janela própria do programa (usando o
+Microsoft WebView2, componente do Windows); sem ele, abre no Microsoft Edge ou
+Google Chrome já instalado. Ele não grava, não processa vídeo e não envia dados a
 terceiros: as imagens, eventos e cadastros ficam apenas nos servidores.
 
-Este programa usa somente o .NET Framework que acompanha o Windows 10/11.
+Este programa usa o .NET Framework que acompanha o Windows 10/11 e o Microsoft
+WebView2 (licença no fim deste arquivo).
 Os componentes de terceiros do servidor (FFmpeg, modelos de IA, bibliotecas
 Python) estão listados no instalador do Vision IA Servidor.
 

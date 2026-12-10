@@ -120,10 +120,16 @@ def ping(user: dict, ip: str, station: str, agent: str, window: str):
         if not st:
             st = _stations[key] = {"since": now}
         st.update(station=station, ip=ip, user=user["username"], role=user["role"], last=now,
-                  window=window or "", client="Vision IA Cliente" if station else _browser(agent),
+                  window=window or "", client=_client(agent, station),
                   local=ip in ("127.0.0.1", "::1") or ip in addresses())
         for k in [k for k, v in _stations.items() if now - v["last"] > STATION_TTL * 10]:
             del _stations[k]
+
+
+def _client(agent: str, station: str) -> str:
+    if "visionia-app" in (agent or "").lower():
+        return "Vision IA (programa)"
+    return "Vision IA Cliente" if station else _browser(agent)
 
 
 def _browser(agent: str) -> str:

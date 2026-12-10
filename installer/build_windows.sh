@@ -83,16 +83,23 @@ for f in installer/cmd/*.cmd; do sed 's/$/\r/' "$f" > "$STAGE/scripts/$(basename
 { printf '\xEF\xBB\xBF'; sed "s/{VERSION}/$VERSION/" installer/LICENCAS.txt; } > "$STAGE/LICENCAS.txt"
 cp README.md "$STAGE/LEIA-ME.md"
 
-# 6) Instalador
+# 6) Programa Vision IA (janela própria, sem navegador) — o mesmo do instalador do Cliente
+if command -v mcs >/dev/null; then
+    "$ROOT/installer/build_client.sh"
+    mkdir -p "$STAGE/programa"
+    CL="$ROOT/build/windows-cliente/VisionIA-Cliente"
+    cp "$CL/VisionIA-Cliente.exe" "$CL/Microsoft.Web.WebView2.Core.dll" "$CL/Microsoft.Web.WebView2.WinForms.dll" \
+       "$CL/WebView2Loader.dll" "$CL/vision-ia.ico" "$STAGE/programa/"
+    [ -s "$CL/MicrosoftEdgeWebview2Setup.exe" ] && cp "$CL/MicrosoftEdgeWebview2Setup.exe" "$STAGE/programa/"
+    cp "$CACHE/wv2/LICENSE.txt" "$STAGE/licencas/Microsoft.Web.WebView2-LICENSE.txt"
+else
+    echo "AVISO: mcs (mono-mcs) não encontrado; sem o programa (abre no Edge/Chrome) e sem o instalador do Cliente."
+fi
+
+# 7) Instalador
 { printf '\xEF\xBB\xBF'; cat installer/vision-ia.nsi; } > "$BUILD/vision-ia.nsi"
 OUT="$ROOT/dist/VisionIA-Servidor-Setup-$VERSION.exe"
 makensis -V2 -DVERSION="$VERSION" -DSTAGE="$STAGE" -DOUTFILE="$OUT" "$BUILD/vision-ia.nsi"
 ls -la "$OUT"
 sha256sum "$OUT" | tee "$OUT.sha256"
 
-# 7) Instalador do Vision IA Cliente (pequeno)
-if command -v mcs >/dev/null; then
-    "$ROOT/installer/build_client.sh"
-else
-    echo "AVISO: mcs (mono-mcs) não encontrado; instalador do Cliente não gerado."
-fi

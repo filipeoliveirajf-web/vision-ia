@@ -229,12 +229,29 @@ Section "Vision IA" SecMain
     ${EnableX64FSRedirection}
   ${EndIf}
 
+  ; Fecha as janelas do programa deste servidor (para poder substituir os arquivos)
+  ${If} ${FileExists} "$INSTDIR\programa\VisionIA-Cliente.exe"
+    nsExec::Exec `${PS} -Command "Get-Process VisionIA-Cliente -ErrorAction SilentlyContinue | Where-Object { $$_.Path -like '$INSTDIR\programa\*' } | Stop-Process -Force"`
+    Pop $0
+  ${EndIf}
+
   SetOutPath "$INSTDIR"
   ; Remove a versão anterior do programa (dados e gravações ficam em ProgramData)
   RMDir /r "$INSTDIR\app"
   RMDir /r "$INSTDIR\python"
   RMDir /r "$INSTDIR\web"
   File /r "${STAGE}\*.*"
+
+  ; Janela própria do programa: precisa do Microsoft WebView2 Runtime (o Windows 11 já vem com ele)
+  ${If} ${FileExists} "$INSTDIR\programa\MicrosoftEdgeWebview2Setup.exe"
+    ReadRegStr $0 HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+    ${If} $0 == ""
+    ${OrIf} $0 == "0.0.0.0"
+      DetailPrint "Instalando o Microsoft WebView2 Runtime…"
+      nsExec::Exec '"$INSTDIR\programa\MicrosoftEdgeWebview2Setup.exe" /silent /install'
+      Pop $0
+    ${EndIf}
+  ${EndIf}
 
   ; Pasta de dados acessível só para o sistema e administradores (há gravações e biometria)
   CreateDirectory "$DataDir"

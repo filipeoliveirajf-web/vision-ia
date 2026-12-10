@@ -114,6 +114,27 @@ Section "Vision IA Cliente" SecMain
   File "${STAGE}\${EXE}"
   File "${STAGE}\vision-ia.ico"
   File "${STAGE}\LICENCAS.txt"
+  ; Janela própria do programa (Microsoft WebView2)
+  File "${STAGE}\Microsoft.Web.WebView2.Core.dll"
+  File "${STAGE}\Microsoft.Web.WebView2.WinForms.dll"
+  File "${STAGE}\WebView2Loader.dll"
+!ifdef WV2BOOT
+  ; WebView2 Runtime: o Windows 11 já tem; no Windows 10 sem ele, instala (precisa de internet).
+  ; Sem ele o programa continua funcionando, abrindo no Edge/Chrome.
+  ReadRegStr $0 HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+  ${If} $0 == ""
+  ${OrIf} $0 == "0.0.0.0"
+    ReadRegStr $0 HKCU "Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+  ${EndIf}
+  ${If} $0 == ""
+  ${OrIf} $0 == "0.0.0.0"
+    DetailPrint "Instalando o Microsoft WebView2 Runtime…"
+    InitPluginsDir
+    File "/oname=$PLUGINSDIR\MicrosoftEdgeWebview2Setup.exe" "${STAGE}\MicrosoftEdgeWebview2Setup.exe"
+    nsExec::Exec '"$PLUGINSDIR\MicrosoftEdgeWebview2Setup.exe" /silent /install'
+    Pop $0
+  ${EndIf}
+!endif
 
   ; Servidor informado na instalação silenciosa: lista inicial para todos os usuários deste computador
   ${If} $Server != ""

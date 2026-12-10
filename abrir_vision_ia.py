@@ -1,7 +1,8 @@
-"""Abre o Vision IA numa janela própria (sem barra de endereço nem abas), como um programa.
+"""Abre o Vision IA como um programa do Windows, sem navegador.
 
-Usa o Microsoft Edge (presente em todo Windows 10/11) ou o Google Chrome em "modo aplicativo".
-Sem nenhum dos dois, abre no navegador padrão.
+Usa o programa Vision IA (programa/VisionIA-Cliente.exe, janela própria com o WebView2 do Windows).
+Se ele faltar, usa o Microsoft Edge ou o Google Chrome em "modo aplicativo" e, sem nenhum dos dois,
+o navegador padrão.
 
 Uso: pythonw abrir_vision_ia.py [--port 8080] [--host localhost] [--tela-cheia]
 """
@@ -71,6 +72,18 @@ def main():
     parser.add_argument("--aguardar", type=int, default=45, help="segundos de espera pelo serviço")
     args = parser.parse_args()
     url = f"http://{args.host}:{args.port}/"
+
+    # Programa próprio: ele mesmo espera o serviço ligar e reconecta se cair
+    program = Path(__file__).resolve().parent / "programa" / "VisionIA-Cliente.exe"
+    if program.exists() and os.name == "nt":
+        cmd = [str(program), "--abrir", f"{args.host}:{args.port}", "--nome", "Este computador"]
+        if args.tela_cheia:
+            cmd.append("--tela-cheia")
+        try:
+            subprocess.Popen(cmd, close_fds=True)
+            return
+        except OSError:
+            pass
 
     # Logo após ligar o computador o serviço pode ainda estar iniciando
     if not server_ready(url, args.aguardar):

@@ -1,12 +1,12 @@
 // Vision IA Cliente: conecta este computador a um ou mais servidores Vision IA.
 //
-// A tela de monitoramento vem do próprio servidor (sempre na versão dele) e abre numa janela
-// própria do Edge/Chrome em "modo aplicativo", com um perfil separado por servidor.
+// A tela de monitoramento vem do próprio servidor (sempre na versão dele) e abre numa janela do
+// próprio programa (WebView2, em JanelaApp.cs), com login separado por servidor. Sem o WebView2,
+// abre no Edge/Chrome em "modo aplicativo".
 // Este programa guarda a lista de servidores, procura servidores na rede, mostra quem está no ar,
 // abre as janelas (normal ou tela cheia) e pode conectar sozinho ao entrar no Windows.
 //
-// Compilar: mcs -target:winexe -codepage:utf8 -r:System.Windows.Forms -r:System.Drawing
-//           -win32icon:vision-ia.ico -out:VisionIA-Cliente.exe VisionIACliente.cs
+// Compilar: ver installer/build_client.sh (precisa das DLLs do WebView2 SDK, pacote NuGet da Microsoft)
 
 using System;
 using System.Collections.Generic;
@@ -21,6 +21,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -630,7 +631,7 @@ namespace VisionIA
             }
             try
             {
-                Launcher.Open(s, Store.FullScreen);
+                OpenServer(s, Store.FullScreen);
                 status.Text = "Abrindo " + s.Title + "…";
             }
             catch (Exception ex) { MessageBox.Show(this, "Não foi possível abrir: " + ex.Message, "Vision IA Cliente"); }
@@ -759,22 +760,32 @@ namespace VisionIA
             catch (Exception ex) { Fatal(ex); }
         }
 
+        // Abre o monitoramento: na janela do programa (WebView2) ou, sem ele, no Edge/Chrome
+        public static void OpenServer(Server s, bool fullScreen)
+        {
+            if (AppWindow.Available) AppWindow.Open(s, fullScreen);
+            else Launcher.Open(s, fullScreen);
+        }
+
+        static Server ParseServer(string hostPort, string name)
+        {
+            var hp = hostPort.Trim();
+            int port = 8080;
+            var i = hp.LastIndexOf(':');
+            if (i > 0 && hp.IndexOf(':') == i && int.TryParse(hp.Substring(i + 1), out port)) hp = hp.Substring(0, i);
+            else port = 8080;
+            return new Server { Host = hp, Port = port, Name = name ?? "" };
+        }
+
+        static string Arg(string[] args, string name)
+        {
+            var i = Array.IndexOf(args, name);
+            return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
+        }
+
         static void Run(string[] args)
         {
             try { SetProcessDPIAware(); } catch (Exception) { }
-            if (args.Contains("--auto"))
-            {
-                // Ao entrar no Windows: espera cada servidor marcado responder (pode estar ligando) e abre
-                var marked = Store.Load().Where(s => s.Auto).ToList();
-                var threads = marked.Select(s => new Thread(() =>
-                {
-                    try { if (Net.WaitOnline(s, 180)) Launcher.Open(s, Store.FullScreen); }
-                    catch (Exception) { }
-                })).ToList();
-                threads.ForEach(t => t.Start());
-                threads.ForEach(t => t.Join());
-                if (marked.Count > 0) return;
-            }
             var vi = Array.IndexOf(args, "--verificar");
             if (vi >= 0 && vi + 1 < args.Length)
             {
@@ -788,12 +799,86 @@ namespace VisionIA
                 }
                 foreach (var s in Net.Discover(2500))
                     sb.Append("encontrado\t").Append(s.Host).Append(':').Append(s.Port).Append('\t').Append(s.Title).Append('\t').Append(s.Version).Append("\r\n");
+                sb.Append("janela\t").Append(AppWindow.RuntimeVersion ?? "sem WebView2").Append("\r\n");
                 File.WriteAllText(args[vi + 1], sb.ToString(), new UTF8Encoding(false));
                 return;
             }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new MainForm());
+            var ctx = AppContext.Current;
+            Store.Load(); // lê também a opção de tela cheia
+            var full = Store.FullScreen || args.Contains("--tela-cheia");
+
+            var test = Arg(args, "--testar-janela");
+            if (test != null)
+            {
+                RunWindowTest(ParseServer(test, "Teste"), Arg(args, "--saida") ?? "janela-teste");
+                return;
+            }
+            var direct = Arg(args, "--abrir");
+            if (direct != null)
+            {
+                // Atalho do computador servidor: abre direto a tela deste servidor, sem a lista
+                OpenServer(ParseServer(direct, Arg(args, "--nome") ?? "Este computador"), full);
+                if (ctx.Count > 0) Application.Run(ctx);
+                return;
+            }
+            if (args.Contains("--auto"))
+            {
+                // Ao entrar no Windows: abre os servidores marcados (cada janela espera o seu servidor ligar)
+                foreach (var s in Store.Load().Where(s => s.Auto)) OpenServer(s, full);
+                if (ctx.Count > 0) { Application.Run(ctx); return; }
+            }
+            var main = new MainForm();
+            ctx.Track(main);
+            main.Show();
+            Application.Run(ctx);
+        }
+
+        // Teste automático da janela: abre o servidor, entra com o usuário de teste, fotografa a tela
+        static void RunWindowTest(Server s, string output)
+        {
+            var log = new StringBuilder();
+            Action<string> say = t => log.Append(DateTime.Now.ToString("HH:mm:ss")).Append("  ").Append(t).Append("\r\n");
+            Action finish = () => { File.WriteAllText(output + ".txt", log.ToString(), new UTF8Encoding(false)); Application.ExitThread(); };
+            say("WebView2: " + (AppWindow.RuntimeVersion ?? "não instalado"));
+            if (!AppWindow.Available) { finish(); return; }
+            var f = new ViewerForm(s, false, null, null);
+            var step = 0;
+            var timeout = new System.Windows.Forms.Timer { Interval = 90000 };
+            timeout.Tick += (o, e) => { say("tempo esgotado"); finish(); };
+            timeout.Start();
+            f.Loaded = async (v, ok) =>
+            {
+                if (step++ > 0) return;
+                say("carregou: " + ok);
+                if (!ok) { finish(); return; }
+                try
+                {
+                    await Task.Delay(2500);
+                    say("tela de login: " + await v.Run("!!document.querySelector('#login-form')"));
+                    var user = System.Environment.GetEnvironmentVariable("VISIONIA_TESTE_USUARIO") ?? "admin";
+                    var pass = System.Environment.GetEnvironmentVariable("VISIONIA_TESTE_SENHA") ?? "";
+                    await v.Run("document.querySelector('[name=username]').value=" + Js(user) +
+                                ";document.querySelector('[name=password]').value=" + Js(pass) +
+                                ";document.querySelector('#login-form button').click();");
+                    await Task.Delay(9000);
+                    say("titulo: " + v.Text);
+                    say("entrou: " + await v.Run("!document.querySelector('#login-form') && !!document.querySelector('.sidebar, nav, #app')"));
+                    say("agente: " + await v.Run("navigator.userAgent.indexOf('VisionIA-App') >= 0"));
+                    await v.CapturePng(output + ".png");
+                    say("foto: " + output + ".png");
+                }
+                catch (Exception ex) { say("erro: " + ex.Message); }
+                finish();
+            };
+            f.Show();
+            Application.Run(AppContext.Current);
+        }
+
+        static string Js(string s)
+        {
+            return "\"" + (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n") + "\"";
         }
     }
 }

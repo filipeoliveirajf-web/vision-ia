@@ -1097,6 +1097,26 @@ def discover_streams(body: OnvifStreamsIn, _=Admin):
         raise HTTPException(400, str(e))
 
 
+class RtspDetectIn(BaseModel):
+    ip: str
+    port: int = 554
+    username: str = ""
+    password: str = ""
+    channel: int = 1
+    brand: str = ""
+
+
+@app.post("/api/discovery/rtsp")
+def discover_rtsp(body: RtspDetectIn, _=Admin):
+    """Acha o endereço RTSP da câmera sem ONVIF (testa os caminhos dos fabricantes direto na porta RTSP)."""
+    from . import rtsp_detect
+
+    try:
+        return rtsp_detect.detect(body.ip, body.port, body.username, body.password, body.channel, body.brand)
+    except rtsp_detect.DetectError as e:
+        raise HTTPException(400, str(e))
+
+
 # ====================================================================== gravadores DVR/NVR
 class RecorderIn(BaseModel):
     brand: str = "intelbras"
