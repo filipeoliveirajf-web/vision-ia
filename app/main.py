@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import acesso, auditoria, auth, config, contratos, db, desempenho, empresas, events, licenca, recorder, seguranca, stats
+from . import acesso, auditoria, auth, capturas, config, contratos, db, desempenho, empresas, events, hardware, licenca, recorder, seguranca, stats
 from .acesso import need, need_any
 from .analytics import AIService, merged_config
 from .ai.runtime import plan as ai_plan, providers
@@ -44,6 +44,7 @@ async def lifespan(app: FastAPI):
     licenca.state(force=True)
     config.forget_admin_password()
     events.bus.loop = asyncio.get_running_loop()
+    hardware.ensure_tested()  # testa a aceleração de vídeo em segundo plano; até aprovar, usa o processador
     manager.start_all()
     from . import server
     server.start()
@@ -922,7 +923,7 @@ def _enroll(person_id: int, image: np.ndarray) -> str:
     x1, y1, x2, y2 = face.box.astype(int)
     m = int((x2 - x1) * 0.3)
     crop = image[max(0, y1 - m): y2 + m, max(0, x1 - m): x2 + m]
-    cv2.imwrite(str(config.FACES_DIR / name), crop if crop.size else aligned)
+    capturas.write_jpeg(config.FACES_DIR / name, crop if crop.size else aligned, 0, "rosto", 90, force=True)
     db.execute("INSERT INTO face_embeddings (person_id, model, embedding, photo, created_at) VALUES (?,?,?,?,?)",
                (person_id, femb.model_file, emb.tobytes(), name, time.time()))
     return name

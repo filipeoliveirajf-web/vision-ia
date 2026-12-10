@@ -114,23 +114,28 @@ def _put_nowait(q: asyncio.Queue, payload: dict):
 bus = EventBus()
 
 
-def save_snapshot(frame: np.ndarray, camera_id: int, box: np.ndarray | None = None, tag: str = "evt") -> str:
+def save_snapshot(frame: np.ndarray, camera_id: int, box: np.ndarray | None = None, tag: str = "evt",
+                  priority: bool = False) -> str | None:
+    """Foto do evento (evidência), sob a política de captura. Devolve o caminho, ou None se o limite barrou."""
+    from . import capturas
+
     img = frame.copy()
     if box is not None:
         x1, y1, x2, y2 = box.astype(int)
         cv2.rectangle(img, (x1, y1), (x2, y2), (0, 0, 255), 2)
     day = datetime.now().strftime("%Y%m%d")
-    folder = config.SNAPSHOTS_DIR / day
-    folder.mkdir(parents=True, exist_ok=True)
     name = f"{camera_id}_{tag}_{int(time.time() * 1000)}.jpg"
-    cv2.imwrite(str(folder / name), img, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    origin = "placa" if tag == "placa" else "evento"
+    if not capturas.write_jpeg(config.SNAPSHOTS_DIR / day / name, img, camera_id, origin, 85, priority=priority):
+        return None
     return f"{day}/{name}"
 
 
 def record(camera_id: int | None, type_: str, title: str, data: dict | None = None,
            frame: np.ndarray | None = None, box: np.ndarray | None = None, company_id: int | None = None,
            priority: str | None = None) -> dict:
-    snapshot = save_snapshot(frame, camera_id or 0, box, type_) if frame is not None else None
+    high = (priority or PRIORITY.get(SEVERITY.get(type_, "baixa"), "baixa")) == "alta"
+    snapshot = save_snapshot(frame, camera_id or 0, box, type_, priority=high) if frame is not None else None
     ts = time.time()
     data = data or {}
     company = company_id if company_id is not None else camera_company(camera_id)

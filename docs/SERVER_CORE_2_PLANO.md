@@ -82,3 +82,12 @@ cliente antes de habilitar a aceleração) e como relatório gerado no Windows S
 2. Perfil padrão: manter exatamente o comportamento atual até você escolher outro (recomendado)?
 3. Limite padrão de fotos de evento por câmera (sugestão: 6 por minuto, com contador de descartados)?
 4. Segmento padrão da gravação: manter 5 min ou usar 2 min (mais arquivos, busca mais fina)?
+
+## 7. Andamento
+
+- **0.15.0** — fase 0 (detecção de hardware com testes reais, aceleração só depois de aprovada) e fase 3 (política
+  de capturas JPG com contadores por origem/hora). Ainda falta nesta versão do plano: Stream Manager central
+  (fases 1–2), que entra com o painel de saúde por câmera.
+- Validado aqui: inventário, testes de decodificação/codificação (reprovam corretamente sem placa de vídeo), disco,
+  limites de fotos, auditoria e painel. **Não validado aqui:** NVENC, Quick Sync e D3D11VA reais — este ambiente não tem
+  GPU nem Windows; o primeiro teste real acontece no computador do cliente pelo botão *Testar aceleração agora*.

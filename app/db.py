@@ -126,6 +126,15 @@ CREATE TABLE IF NOT EXISTS companies (
     active INTEGER NOT NULL DEFAULT 1,
     created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS capture_stats (
+    hour INTEGER NOT NULL,
+    origin TEXT NOT NULL,
+    camera_id INTEGER NOT NULL DEFAULT 0,
+    saved INTEGER NOT NULL DEFAULT 0,
+    dropped INTEGER NOT NULL DEFAULT 0,
+    bytes INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (hour, origin, camera_id)
+);
 CREATE TABLE IF NOT EXISTS company_history (
     id INTEGER PRIMARY KEY,
     company_id INTEGER NOT NULL,

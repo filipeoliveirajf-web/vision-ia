@@ -113,6 +113,24 @@ para assistir e exportar.
 Se nada abrir: confira usuário e senha (os mesmos do ao vivo), a porta RTSP (554) e se o relógio do
 gravador está certo (as gravações são pedidas pelo horário do aparelho).
 
+## Hardware, aceleração de vídeo e fotos em disco (Painel do servidor)
+
+**Hardware.** No ambiente *Servidor → Painel do servidor* aparecem processador, memória, placas de vídeo, versão do
+FFmpeg, discos (com aviso se gravações e dados dividem o mesmo volume) e rede. **Testar aceleração agora** decodifica
+um vídeo de amostra (720p, H.264) com cada recurso disponível — NVIDIA CUDA, Intel Quick Sync, Direct3D 11/DXVA —
+e gera um vídeo com cada codificador (NVENC, Quick Sync, AMF). Cada item mostra *Aprovado* ou *Reprovado* com o
+motivo que o FFmpeg deu. **Regra:** com `VMS_HWACCEL=auto` (padrão no Windows) a placa de vídeo só é usada se o recurso
+passou no teste deste computador; sem aprovação, o servidor decodifica no processador. O teste roda sozinho na
+primeira partida e de novo quando o FFmpeg ou a placa de vídeo mudam. `VMS_HWACCEL=none` desliga a aceleração e um
+valor explícito (ex.: `cuda`) fica como escolha do administrador. **Medir velocidade do disco** grava e lê um arquivo
+temporário (128 MB) no disco das gravações e o apaga em seguida.
+
+**Fotos (JPG).** O mosaico ao vivo nunca grava arquivo. Só quatro origens gravam fotos: eventos, placas, rostos
+cadastrados e o fundo do mapa de calor (reescrito no máximo a cada 10 minutos). Todas passam pela política de
+capturas: **limite de fotos por minuto, por câmera e por origem** (padrão 6; 0 = sem limite; eventos de prioridade
+alta têm 3x o limite; cadastro de rosto e capturas manuais não são limitados). O painel mostra gravadas, descartadas
+pela política e o volume por hora e por origem. Alterações do limite e testes de hardware ficam na auditoria.
+
 ## Relatórios
 
 Eventos, leituras de placa, entradas/saídas, fluxo, disponibilidade das câmeras, resumo gerencial,

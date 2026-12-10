@@ -13,7 +13,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
-from . import acesso, auditoria, auth, config, db, empresas, events, relatorios, saude
+from . import acesso, auditoria, auth, capturas, config, db, desempenho, empresas, events, hardware, relatorios, saude
 from .acesso import need, need_any
 
 router = APIRouter()
@@ -219,6 +219,54 @@ def servers(hours: float = 24, ctx=need("servers.view")):
         "license": {k: licenca.state().get(k) for k in ("status", "mensagem", "vencimento")},
         "note": "Instalação com um servidor. Servidores de processamento adicionais aparecem aqui quando conectados.",
     }
+
+
+# ====================================================================== hardware e capturas (Server Core 2.0)
+@router.get("/api/hardware")
+def hardware_info(ctx=need("servers.view")):
+    """Inventário do servidor + resultado do último teste de aceleração (não roda testes)."""
+    hw = hardware.detect()
+    last = hardware.last_result()
+    return {**hw, "teste": {k: v for k, v in (last or {}).items() if k != "hardware"} or None,
+            "testando": hardware.testing(), "hwaccel_em_uso": hardware.hwaccel(),
+            "configurado": config.HWACCEL, "decode_threads": config.DECODE_THREADS}
+
+
+@router.post("/api/hardware/test")
+def hardware_test(ctx=need("settings.manage")):
+    """Testa de verdade (decodifica/gera um vídeo de amostra) cada aceleração disponível. Leva alguns segundos."""
+    if hardware.testing():
+        raise HTTPException(409, "Já existe um teste em andamento")
+    r = hardware.run_tests()
+    auditoria.log_action(ctx, "configuracao", "teste de hardware", {"recomendado": r.get("recomendado")})
+    return {k: v for k, v in r.items() if k != "hardware"}
+
+
+@router.post("/api/hardware/disk-test")
+def hardware_disk_test(ctx=need("settings.manage")):
+    r = hardware.disk_speed()
+    auditoria.log_action(ctx, "configuracao", "teste de velocidade do disco", {"ok": r.get("ok")})
+    return r
+
+
+@router.get("/api/captures/stats")
+def captures_stats(hours: int = 24, ctx=need("servers.view")):
+    return capturas.stats(max(1, min(hours, 24 * 30)))
+
+
+class CapturePolicyIn(BaseModel):
+    capture_per_min: int
+
+
+@router.put("/api/captures/policy")
+def captures_policy(body: CapturePolicyIn, ctx=need("settings.manage")):
+    if not 0 <= body.capture_per_min <= 600:
+        raise HTTPException(400, "Use de 0 (sem limite) a 600 fotos por minuto")
+    before = desempenho.get()["capture_per_min"]
+    desempenho.update(capture_per_min=body.capture_per_min)
+    auditoria.log_action(ctx, "configuracao", "política de capturas",
+                         {"de": before, "para": body.capture_per_min})
+    return capturas.policy()
 
 
 @router.get("/metrics", include_in_schema=False)

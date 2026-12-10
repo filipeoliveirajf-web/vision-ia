@@ -18,6 +18,8 @@ DEFAULTS = {
     "model": "preciso",
     # Só roda a IA quando algo muda na imagem (e confere a cada poucos segundos mesmo parada)
     "motion_saver": True,
+    # Política de captura: fotos por minuto, por câmera e origem (0 = sem limite). Eventos de prioridade alta têm 3x.
+    "capture_per_min": 6,
 }
 _lock = threading.Lock()
 _cache: dict | None = None

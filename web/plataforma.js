@@ -433,7 +433,7 @@ routes["auditoria"] = async () => {
 
 // ------------------------------------------------------------------ Servidores
 routes["servidores"] = async () => {
-  const el = h(`<div class="stack" style="max-width:1500px"><div class="kpis" id="sk"></div><div class="grid-2" id="sg"></div><div id="sx"></div></div>`);
+  const el = h(`<div class="stack" style="max-width:1500px"><div class="kpis" id="sk"></div><div class="grid-2" id="sg"></div><div class="grid-2" id="sh"></div><div id="sx"></div></div>`);
   page().append(el);
   let timer;
   const load = async () => {
@@ -465,6 +465,70 @@ routes["servidores"] = async () => {
       `<p class="muted" style="font-size:12px;margin-top:10px">${esc(r.note)} Métricas para Prometheus/Grafana em <code>/metrics</code> (token em VISIONIA_METRICS_TOKEN).</p>`));
     paintIcons(el);
   };
+  const ACCEL = { cuda: "NVIDIA CUDA", qsv: "Intel Quick Sync", d3d11va: "Direct3D 11 (DXVA)", dxva2: "DXVA 2", vaapi: "VA-API" };
+  const loadHardware = async () => {
+    const [hw, cap] = await Promise.all([api("/api/hardware"), api("/api/captures/stats?hours=24")]);
+    const g = $("#sh", el);
+    g.innerHTML = "";
+    const t = hw.teste;
+    const gpus = hw.gpus.length ? hw.gpus.map((x) => `${esc(x.name)}${x.vram_mb ? ` · ${Math.round(x.vram_mb)} MB` : ""}${x.driver ? ` · driver ${esc(x.driver)}` : ""}`).join("<br>") : "Nenhuma placa de vídeo detectada";
+    const dec = t ? Object.entries(t.decodificadores).map(([a, r]) => `<tr><td>${esc(ACCEL[a] || a)}</td><td>${r.ok ? '<span class="badge st-resolvido">Aprovado</span>' : '<span class="badge st-descartado">Reprovado</span>'}</td><td class="muted" style="font-size:12px">${r.ok ? `${r.ms} ms` : esc(r.erro || "")}</td></tr>`).join("") : "";
+    const enc = t ? Object.entries(t.codificadores).map(([a, r]) => `<tr><td>${esc(a)}</td><td>${r.ok ? '<span class="badge st-resolvido">Aprovado</span>' : '<span class="badge st-descartado">Reprovado</span>'}</td><td class="muted" style="font-size:12px">${r.ok ? `${r.ms} ms` : esc(r.erro || "")}</td></tr>`).join("") : "";
+    const disks = hw.discos.map((d) => `<tr><td>${esc(d.uso)}</td><td class="muted">${esc(d.caminho)}</td><td>${d.livre_gb} de ${d.total_gb} GB livres</td></tr>`).join("");
+    const alerta = hw.discos.find((d) => d.alerta)?.alerta;
+    const nets = hw.rede.map((n) => `${esc(n.nome)}${n.velocidade_mbps ? ` · ${n.velocidade_mbps} Mb/s` : ""}`).join(" · ") || "—";
+    const p1 = panel("Hardware e aceleração de vídeo", "server", `
+      <div class="muted" style="font-size:13px;line-height:1.7">
+        <b>Processador:</b> ${esc(hw.cpu.modelo)} · ${hw.cpu.nucleos_fisicos ?? "?"} núcleos / ${hw.cpu.threads} threads<br>
+        <b>Memória:</b> ${hw.ram.total_gb} GB (${hw.ram.livre_gb} GB livres)<br>
+        <b>Placa(s) de vídeo:</b> ${gpus}<br>
+        <b>FFmpeg:</b> ${esc(hw.ffmpeg.version || "não encontrado")}<br>
+        <b>Rede:</b> ${nets}<br>
+        <b>Decodificação em uso:</b> <span class="badge">${hw.hwaccel_em_uso === "none" ? "Processador" : esc(ACCEL[hw.hwaccel_em_uso] || hw.hwaccel_em_uso)}</span>
+        <span class="muted">(configuração: ${esc(hw.configurado)})</span>
+      </div>
+      ${t ? `<h4 style="margin:14px 0 6px">Testes reais de decodificação</h4><table class="data"><tbody>${dec}</tbody></table>
+        ${enc ? `<h4 style="margin:14px 0 6px">Testes de codificação</h4><table class="data"><tbody>${enc}</tbody></table>` : ""}
+        <p class="muted" style="font-size:12px;margin-top:8px">Testado em ${new Date(t.testado_em * 1000).toLocaleString("pt-BR")}. A aceleração só é ligada no modo automático quando passa neste teste; sem aprovação, o servidor usa o processador.</p>`
+        : `<div class="empty">A aceleração ainda não foi testada. Enquanto isso, o servidor usa o processador.</div>`}
+      <h4 style="margin:14px 0 6px">Discos</h4><table class="data"><tbody>${disks}</tbody></table>
+      ${alerta ? `<p style="color:var(--amber,#e8a317);font-size:12px;margin-top:6px">${esc(alerta)}</p>` : ""}
+      <div class="row-actions" style="margin-top:12px">
+        ${can("settings.manage") ? '<button class="btn" id="hw-test">Testar aceleração agora</button><button class="btn" id="hw-disk">Medir velocidade do disco</button>' : ""}
+      </div><div id="hw-out" class="muted" style="font-size:12px;margin-top:8px"></div>`);
+    const total = cap.by_origin.reduce((s, o) => s + o.saved, 0);
+    const dropped = cap.by_origin.reduce((s, o) => s + o.dropped, 0);
+    const bytes = cap.by_origin.reduce((s, o) => s + o.bytes, 0);
+    const labels = cap.per_hour.map((x) => hm(x.hour));
+    const p2 = panel("Fotos (JPG) gravadas em disco", "camera", `
+      <div class="muted" style="font-size:13px;margin-bottom:8px">O mosaico ao vivo não grava arquivos: as imagens ficam só na memória. Só são gravadas fotos de eventos, placas, rostos cadastrados e o fundo do mapa de calor, e cada origem segue o limite abaixo.</div>
+      ${cap.per_hour.length > 1 ? "" : '<div class="empty">Ainda não há fotos gravadas neste período.</div>'}`);
+    if (cap.per_hour.length > 1) p2.append(lineChart([{ name: "Fotos/hora", color: "#e76624", values: cap.per_hour.map((x) => x.saved) }], labels));
+    p2.append(h(`<div style="margin:8px 0;font-size:13px"><b>${fmtNum(total)}</b> gravadas · <b>${fmtNum(dropped)}</b> descartadas pela política · ${fmtBytes(bytes)} · média ${fmtNum(cap.per_hour_avg)} por hora</div>`));
+    if (cap.by_origin.length) p2.append(h(table([["name", "Origem"], ["saved", "Gravadas"], ["dropped", "Descartadas"], ["bytes", "Volume", (v) => fmtBytes(v)]], cap.by_origin)));
+    if (cap.top_cameras?.length) p2.append(h(`<div class="muted" style="font-size:12px;margin-top:8px">Câmeras que mais geram fotos: ${cap.top_cameras.slice(0, 5).map((c) => `${esc(c.camera)} (${c.saved})`).join(", ")}</div>`));
+    p2.append(h(`<div class="row-actions" style="margin-top:12px;align-items:center"><label class="muted" style="font-size:13px">Limite: fotos por minuto por câmera e origem (0 = sem limite; eventos de prioridade alta têm ${cap.policy.priority_factor}x)</label>
+      <input id="cap-lim" type="number" min="0" max="600" value="${cap.policy.per_minute}" style="width:80px" ${can("settings.manage") ? "" : "disabled"}>
+      ${can("settings.manage") ? '<button class="btn" id="cap-save">Salvar</button>' : ""}</div>`));
+    g.append(p1, p2);
+    paintIcons(el);
+    $("#hw-test", g)?.addEventListener("click", async (e) => {
+      e.target.disabled = true; $("#hw-out", g).textContent = "Testando (alguns segundos)…";
+      try { await api("/api/hardware/test", { method: "POST" }); toast("Teste concluído"); await loadHardware(); } catch (err) { showError(err); e.target.disabled = false; }
+    });
+    $("#hw-disk", g)?.addEventListener("click", async (e) => {
+      e.target.disabled = true; $("#hw-out", g).textContent = "Medindo o disco das gravações…";
+      try {
+        const r = await api("/api/hardware/disk-test", { method: "POST" });
+        $("#hw-out", g).textContent = r.ok ? `Escrita ${r.escrita_mb_s} MB/s · leitura ${r.leitura_mb_s} MB/s (${r.tamanho_mb} MB em ${r.caminho}). ${r.nota || ""}` : `Não foi possível medir: ${r.erro}`;
+      } catch (err) { showError(err); }
+      e.target.disabled = false;
+    });
+    $("#cap-save", g)?.addEventListener("click", async () => {
+      try { await api("/api/captures/policy", { method: "PUT", body: { capture_per_min: Number($("#cap-lim", g).value) } }); toast("Limite salvo"); await loadHardware(); } catch (err) { showError(err); }
+    });
+  };
+  loadHardware().catch(() => {});
   await load();
   timer = setInterval(() => { if (state.active?.name === "servidores") load().catch(() => {}); }, 30000);
   return () => clearInterval(timer);

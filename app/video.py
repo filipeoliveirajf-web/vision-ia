@@ -15,7 +15,7 @@ from collections import deque
 import cv2
 import numpy as np
 
-from . import config
+from . import config, hardware
 from .recorder import NO_WINDOW, _ffmpeg_input_args
 from .winjob import kill_on_close_job
 
@@ -96,7 +96,8 @@ class FFmpegReader:
         self.frames = 0
         self.started = 0.0
         self.last_frame = 0.0
-        self.hw = bool(config.HWACCEL and config.HWACCEL != "none") and url not in _HW_FAILED
+        self.accel = hardware.hwaccel()  # só o que passou no teste deste computador (ou a escolha do administrador)
+        self.hw = self.accel != "none" and url not in _HW_FAILED
         self._stderr: deque[str] = deque(maxlen=30)
         self._closing = False
 
@@ -112,7 +113,7 @@ class FFmpegReader:
     def command(self) -> list[str]:
         dec = ["-threads", str(config.DECODE_THREADS)]
         if self.hw:
-            dec += ["-hwaccel", config.HWACCEL]
+            dec += ["-hwaccel", self.accel]
         vf = f"scale='min({self.max_width},iw)':-2"
         # -fpsmax só descarta quadros quando a câmera manda mais que o limite. O filtro "fps" usado
         # antes também DUPLICAVA quadros de câmeras mais lentas (12 fps viravam 15: trabalho à toa).

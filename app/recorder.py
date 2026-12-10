@@ -161,6 +161,9 @@ def maintenance_loop(stop: threading.Event):
     while not stop.is_set():
         try:
             index_recordings(full)
+            from . import capturas
+
+            capturas.flush()
             full = False
             if time.time() - last_retention > 600:
                 enforce_retention()

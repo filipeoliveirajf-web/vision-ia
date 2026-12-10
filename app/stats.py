@@ -14,7 +14,7 @@ from datetime import datetime
 import cv2
 import numpy as np
 
-from . import config, db
+from . import capturas, config, db
 
 log = logging.getLogger("vms.stats")
 
@@ -142,8 +142,11 @@ def flush():
     for cam, frame in frames.items():
         try:
             fh, fw = frame.shape[:2]
+            dest = HEAT_DIR / f"{cam}.jpg"
+            if dest.exists() and time.time() - dest.stat().st_mtime < 600:
+                continue                       # fundo do mapa de calor: um arquivo por câmera, renovado a cada 10 min
             small = cv2.resize(frame, (640, int(640 * fh / fw)), interpolation=cv2.INTER_AREA)
-            cv2.imwrite(str(HEAT_DIR / f"{cam}.jpg"), small, [cv2.IMWRITE_JPEG_QUALITY, 80])
+            capturas.write_jpeg(dest, small, cam, "heatmap_fundo", 80, force=True)
         except Exception:  # noqa: BLE001
             pass
 
