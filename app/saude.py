@@ -308,7 +308,10 @@ def _check_alerts(s: dict):
             from . import licenca
 
             for a in licenca.expiring_alerts():
-                events.record(None, "licenca_vencendo", a, {})
+                # Uma vez por dia, mesmo que o serviço seja reiniciado
+                if not db.one("SELECT id FROM events WHERE type = 'licenca_vencendo' AND title = ? AND ts > ?",
+                              (a, time.time() - 86400)):
+                    events.record(None, "licenca_vencendo", a, {})
         except Exception:  # noqa: BLE001
             log.exception("alerta de licença")
 

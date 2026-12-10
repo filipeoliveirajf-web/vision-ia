@@ -12,7 +12,7 @@ RUN apt-get update -q && apt-get install -y -q --no-install-recommends curl ca-c
 WORKDIR /src
 COPY scripts/ scripts/
 RUN ./scripts/baixar_modelos.sh \
-    && pip install -q --no-cache-dir onnx numpy \
+    && pip install -q --no-cache-dir onnx onnxruntime numpy \
     && python scripts/modelo_em_lote.py
 
 # ---------------------------------------------------------------- aplicação

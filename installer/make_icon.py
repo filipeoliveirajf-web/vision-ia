@@ -5,6 +5,12 @@ from PIL import Image, ImageDraw
 
 
 def draw(size: int) -> Image.Image:
+    """Usa o olho do logotipo (web/img/logo-olho.png); sem ele, desenha a lente."""
+    from pathlib import Path
+
+    eye = Path(__file__).resolve().parent.parent / "web" / "img" / "logo-olho.png"
+    if eye.exists():
+        return Image.open(eye).convert("RGBA").resize((size, size), Image.LANCZOS)
     s = 1024
     img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)

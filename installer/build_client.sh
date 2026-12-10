@@ -17,6 +17,8 @@ PY="$ROOT/.venv/bin/python"; [ -x "$PY" ] || PY=python3
 # Programa (.NET Framework 4, presente no Windows 10/11)
 sed "s/0\.9\.0\.0/$VERSION.0/g" client/VisionIACliente.cs > "$BUILD/VisionIACliente.cs"
 cp client/JanelaApp.cs "$BUILD/JanelaApp.cs"
+# Logotipo embutido no programa (versão menor do web/img/logo.png)
+"$PY" -c "from PIL import Image; im=Image.open('web/img/logo.png'); im.resize((600, round(im.height*600/im.width)), Image.LANCZOS).save('$BUILD/logo.png', optimize=True)"
 # Compila contra as definições oficiais do .NET Framework 4.8 (pacote da Microsoft no NuGet):
 # qualquer função que só exista no Mono vira erro aqui, e não no computador do cliente.
 CACHE="$ROOT/build/windows/cache"; mkdir -p "$CACHE"
@@ -35,7 +37,7 @@ mcs -target:winexe -platform:x64 -codepage:utf8 -optimize+ -nologo -nostdlib -no
     -r:"$REF/mscorlib.dll" -r:"$REF/System.dll" -r:"$REF/System.Core.dll" -r:"$REF/System.Windows.Forms.dll" \
     -r:"$REF/System.Drawing.dll" \
     -r:"$WV2/lib/net462/Microsoft.Web.WebView2.Core.dll" -r:"$WV2/lib/net462/Microsoft.Web.WebView2.WinForms.dll" \
-    -win32icon:"$STAGE/vision-ia.ico" -out:"$STAGE/VisionIA-Cliente.exe" "$BUILD/VisionIACliente.cs" "$BUILD/JanelaApp.cs"
+    -win32icon:"$STAGE/vision-ia.ico" -resource:"$BUILD/logo.png",logo.png -out:"$STAGE/VisionIA-Cliente.exe" "$BUILD/VisionIACliente.cs" "$BUILD/JanelaApp.cs"
 cp "$WV2/lib/net462/Microsoft.Web.WebView2.Core.dll" "$WV2/lib/net462/Microsoft.Web.WebView2.WinForms.dll" \
    "$WV2/runtimes/win-x64/native/WebView2Loader.dll" "$STAGE/"
 # Instalador do WebView2 Runtime (só roda se o Windows ainda não tiver; o Windows 11 já vem com ele)

@@ -11,7 +11,7 @@
 <body>
   <div id="login" class="login hidden">
     <form id="login-form" class="card login-card">
-      <div class="login-logo"><span class="logo-mark"></span><div><div class="logo-name app-name">Vision IA</div><div class="logo-sub">Monitoramento inteligente</div></div></div>
+      <div class="login-logo"><img class="login-logo-img" src="/static/img/logo.png" alt="Vision IA - Monitoramento inteligente"></div>
       <p class="muted">Entre para acessar o monitoramento</p>
       <label>Usuário<input name="username" autocomplete="username" required></label>
       <label>Senha<input name="password" type="password" autocomplete="current-password" required></label>
@@ -27,8 +27,9 @@
   <div id="shell" class="shell hidden">
     <aside class="sidebar" id="sidebar">
       <button class="brand" id="brand" title="Painel principal">
-        <span class="logo-mark"></span>
-        <span class="brand-text"><span class="logo-name app-name">Vision IA</span><span class="logo-sub">Monitoramento inteligente</span></span>
+        <img class="brand-logo" src="/static/img/logo.png" alt="Vision IA - Monitoramento inteligente">
+        <img class="brand-mark" src="/static/img/logo-olho.png" alt="Vision IA">
+        <span class="brand-monitor hidden"></span>
       </button>
       <nav id="sidenav" class="sidenav" aria-label="Menu principal"></nav>
       <div class="side-foot"><button id="side-collapse" class="side-collapse" title="Recolher menu" aria-label="Recolher menu">«</button><span id="side-version"></span></div>

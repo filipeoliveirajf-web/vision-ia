@@ -373,7 +373,8 @@ window.addEventListener("hashchange", routeFromHash);
 
 function initTabs() {
   if (EXTRA_WINDOW) { // janela extra: só a Visualização
-    $(".brand-text .logo-sub").textContent = `Monitor ${EXTRA_WINDOW}`;
+    const mon = $(".brand-monitor");
+    if (mon) { mon.textContent = `Monitor ${EXTRA_WINDOW}`; mon.classList.remove("hidden"); }
     if (!state.tabs.length) openModule("visualizacao");
     return;
   }
@@ -398,7 +399,7 @@ document.addEventListener("vms-event", () => {
 async function showAbout() {
   let s = {};
   try { s = await api("/api/system"); } catch { /* ignora */ }
-  openModal(`<div class="login-logo"><span class="logo-mark"></span><div><div class="logo-name">${esc(s.app_name || "Vision IA")}</div><div class="logo-sub" style="color:var(--muted)">Monitoramento inteligente</div></div></div>
+  openModal(`<div class="about-logo"><img src="/static/img/logo.png" alt="${esc(s.app_name || "Vision IA")}"></div>
     <p>Versão <strong>${esc(s.version || "")}</strong></p>
     <p class="muted">Aceleração da IA: ${esc((s.ai_providers || []).join(", "))}<br>Modelos: ${esc(s.detector_model || "")} (pessoas e veículos), ${esc(s.face_model || "")} (rostos), leitura de placas.</p>
     <p class="muted">Os componentes de terceiros e suas licenças estão listados no arquivo LICENCAS.txt da instalação.</p>`);

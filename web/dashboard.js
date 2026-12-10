@@ -144,6 +144,11 @@ function liveModal(cam) {
 routes["painel"] = async () => {
   await loadCameras();
   const el = h(`<div class="dash">
+    <div class="dash-hero">
+      <img class="dash-hero-logo" src="/static/img/logo.png" alt="Vision IA - Monitoramento inteligente">
+      <div class="dash-hero-info"><div class="dash-hero-status"><span class="live-dot"></span><span id="d-hero-status">Sistema em operação</span></div>
+        <div class="muted" id="d-hero-sub"></div></div>
+    </div>
     <div class="kpis" id="d-kpis"></div>
     <div class="dash-row">
       <div class="panel"><div class="panel-head"><h3><span class="live-dot"></span>Câmeras ao vivo</h3>
@@ -179,6 +184,12 @@ routes["painel"] = async () => {
     const box = $("#d-kpis", el);
     box.innerHTML = "";
     const c = d.cameras, e = d.events, a = d.alerts, id = d.identification;
+    const off = c.enabled - c.online;
+    $("#d-hero-status", el).textContent = !c.enabled ? "Nenhuma câmera cadastrada"
+      : off ? `${off} câmera(s) sem sinal` : "Sistema em operação";
+    $(".dash-hero-status .live-dot", el).classList.toggle("warn", !!off);
+    $("#d-hero-sub", el).textContent = [SERVER_NAME ? `Servidor ${SERVER_NAME}` : "", `${c.online} de ${c.enabled} câmeras online`,
+      new Date().toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" })].filter(Boolean).join(" · ");
     const diff = e.yesterday_same_time ? Math.round(((e.today - e.yesterday_same_time) / e.yesterday_same_time) * 100) : null;
     box.append(
       kpi({ label: "Câmeras ativas", value: `${c.online}<small> / ${c.enabled}</small>`, icon: "camera", color: "blue",

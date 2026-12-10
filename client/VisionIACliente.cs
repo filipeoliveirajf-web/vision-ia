@@ -459,7 +459,24 @@ namespace VisionIA
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-            var head = new Label { Text = "Vision IA Cliente", AutoSize = true, Font = new Font("Segoe UI", 16f, FontStyle.Bold), Margin = new Padding(0, 0, 0, 2) };
+            Control head = new Label { Text = "Vision IA Cliente", AutoSize = true, Font = new Font("Segoe UI", 16f, FontStyle.Bold), Margin = new Padding(0, 0, 0, 2) };
+            // Logotipo embutido no programa (logo.png); sem ele, fica o nome em texto
+            try
+            {
+                var res = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("logo.png");
+                if (res != null)
+                {
+                    var img = Image.FromStream(res);
+                    int h = 72, w = img.Width * h / img.Height;
+                    head = new PictureBox { Image = img, SizeMode = PictureBoxSizeMode.Zoom, Size = new Size(w, h), Margin = new Padding(0, 0, 12, 4), BackColor = Color.Transparent };
+                    var tag = new Label { Text = "Cliente", AutoSize = true, ForeColor = Theme.Muted, Font = new Font("Segoe UI", 11f), Margin = new Padding(0, 44, 0, 0) };
+                    var top0 = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+                    top0.Controls.Add(head);
+                    top0.Controls.Add(tag);
+                    head = top0;
+                }
+            }
+            catch (Exception) { }
             var sub = new Label
             {
                 Text = "Servidores de monitoramento deste computador. Dê dois cliques (ou Conectar) para abrir. Marque a caixa para abrir sozinho ao entrar no Windows.",
