@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from . import acesso, auditoria, auth, config, db, empresas, licenca, seguranca
+from . import acesso, auditoria, auth, config, contratos, db, empresas, licenca, seguranca
 from .acesso import ROLES, need
 
 router = APIRouter()
@@ -360,6 +360,8 @@ def list_companies(request: Request):
         c["face_policy"] = json.loads(c["face_policy"] or "{}")
         c["cameras"] = (db.one("SELECT COUNT(*) AS n FROM cameras WHERE company_id = ?", (c["id"],)) or {})["n"]
         c["users"] = (db.one("SELECT COUNT(*) AS n FROM users WHERE company_id = ?", (c["id"],)) or {})["n"]
+        c.pop("contract_sig", None)
+        c["state"] = contratos.state(c["id"])
         out.append(c)
     return out
 
@@ -383,6 +385,8 @@ def create_company(body: CompanyIn, ctx=need("companies.manage")):
         raise HTTPException(400, "Já existe uma empresa com esse nome")
     cid = db.execute("INSERT INTO companies (name, document, contact, modules, max_cameras, retention_days, active, "
                      "created_at) VALUES (?,?,?,?,?,?,?,?)", (*_company_values(body), time.time()))
+    contratos.sign(cid)
+    contratos.history(cid, "criacao", "Cliente criado", ctx.user)
     auditoria.log_action(ctx, "empresa_criada", body.name, body.model_dump(), company_id=cid)
     return empresas.get(cid)
 
@@ -393,6 +397,8 @@ def update_company(cid: int, body: CompanyIn, ctx=need("companies.manage")):
         raise HTTPException(404)
     db.execute("UPDATE companies SET name=?, document=?, contact=?, modules=?, max_cameras=?, retention_days=?, active=? "
                "WHERE id=?", (*_company_values(body), cid))
+    contratos.sign(cid)
+    contratos.history(cid, "contrato", "Dados básicos alterados", ctx.user, body.model_dump())
     auditoria.log_action(ctx, "empresa_alterada", body.name, body.model_dump(), company_id=cid)
     return empresas.get(cid)
 

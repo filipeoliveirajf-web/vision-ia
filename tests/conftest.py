@@ -43,7 +43,7 @@ def license_key(tmp_path_factory):
     return key
 
 
-def make_license(key, modules: dict, cameras=50, users=20, installation=None, venc="2099-12-31", **extra) -> str:
+def make_license(key, modules: dict, cameras=50, users=60, installation=None, venc="2099-12-31", **extra) -> str:
     from app import licenca
 
     data = {"id": "LIC-" + uuid.uuid4().hex[:8].upper(), "instalacao": installation or licenca.installation_id(),

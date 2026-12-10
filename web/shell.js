@@ -195,8 +195,8 @@ const MODULES = {
   heatmap: { title: "Vision Heatmap", icon: "zone", sub: "Circulação, permanência e comparação", perm: "heatmap.view", lic: "HEATMAP" },
   analytics: { title: "Movimentação", icon: "pulse", sub: "Pessoas e veículos por hora", perm: "dashboard.view" },
   relatorios: { title: "Relatórios", icon: "report", sub: "Indicadores e exportação PDF, Excel e CSV", perm: "reports.view" },
-  servidores: { title: "Servidores", icon: "server", sub: "CPU, GPU, memória, disco, fps e filas", perm: "servers.view" },
-  empresas: { title: "Empresas", icon: "building", sub: "Clientes, unidades e módulos contratados", perm: "companies.manage" },
+  servidores: { title: "Painel do servidor", icon: "server", sub: "CPU, GPU, memória, disco, fps e filas", perm: "servers.view" },
+  empresas: { title: "Clientes", icon: "building", sub: "Contratos, câmeras e módulos de cada cliente", perm: "companies.manage" },
   usuarios: { title: "Usuários", icon: "users", sub: "Perfis, permissões e sessões", perm: "users.view" },
   licenciamento: { title: "Licenciamento", icon: "key", sub: "Licença, módulos e limites", perm: "license.view" },
   auditoria: { title: "Auditoria", icon: "list", sub: "Quem fez o quê e quando", perm: "audit.view" },
@@ -207,14 +207,55 @@ const MODULES = {
 };
 const ALIASES = { "ao-vivo": "visualizacao", cameras_ao_vivo: "visualizacao", monitoramento: "visualizacao", dashboard: "painel" };
 // Menu lateral fixo (mostra só o que o perfil pode usar; módulo sem licença aparece bloqueado)
-const NAV = [
-  [null, ["painel"]],
-  ["Monitoramento", ["visualizacao", "gravacoes", "marcadores", "eventos"]],
-  ["Dispositivos", ["cameras", "gravadores", "dispositivos", "analiticos"]],
-  ["Inteligência", ["pessoas", "placas", "contagem", "heatmap", "analytics"]],
-  ["Gestão", ["relatorios", "servidores", "empresas", "usuarios", "licenciamento", "auditoria", "sistema"]],
-  ["Suporte", ["conta", "ajuda", "sobre"]],
-];
+const NAVS = {
+  // Ambiente do cliente: operação diária (o operador só enxerga este)
+  cliente: [
+    [null, ["painel"]],
+    ["Monitoramento", ["visualizacao", "gravacoes", "marcadores", "eventos"]],
+    ["Inteligência", ["pessoas", "placas", "contagem", "heatmap", "analytics"]],
+    ["Gestão do cliente", ["cameras", "analiticos", "relatorios", "usuarios", "auditoria"]],
+    ["Suporte", ["conta", "ajuda", "sobre"]],
+  ],
+  // Ambiente do servidor: infraestrutura, clientes e licenças (administrador master)
+  servidor: [
+    [null, ["servidores"]],
+    ["Comercial", ["empresas", "licenciamento"]],
+    ["Infraestrutura", ["cameras", "gravadores", "dispositivos", "analiticos", "sistema"]],
+    ["Acesso e segurança", ["usuarios", "auditoria"]],
+    ["Suporte", ["conta", "ajuda", "sobre"]],
+  ],
+};
+const ENV_DEFAULT = { cliente: "painel", servidor: "servidores" };
+const canServerEnv = () => can("companies.manage") || can("license.manage") || can("settings.manage");
+function currentEnv() {
+  if (!state.env) {
+    const saved = loadLocal("vision.env");
+    state.env = saved === "servidor" ? "servidor" : "cliente";
+  }
+  if (state.env === "servidor" && !canServerEnv()) state.env = "cliente";
+  return state.env;
+}
+const navFor = (env = currentEnv()) => NAVS[env];
+const envOf = (name) => (NAVS.servidor.some(([, i]) => i.includes(name)) && !NAVS.cliente.some(([, i]) => i.includes(name)) ? "servidor" : "cliente");
+function setEnv(env, open = true) {
+  if (env === "servidor" && !canServerEnv()) env = "cliente";
+  const changed = state.env !== env;
+  state.env = env;
+  saveLocal("vision.env", env);
+  $("#sidenav").innerHTML = "";
+  renderEnvSwitch();
+  renderNav();
+  if (changed && open) openModule(ENV_DEFAULT[env], new URLSearchParams(), true);
+}
+function renderEnvSwitch() {
+  const box = $("#env-switch");
+  if (!box) return;
+  const show = canServerEnv();
+  box.classList.toggle("hidden", !show);
+  if (!show) return;
+  $$("button", box).forEach((b) => b.classList.toggle("on", b.dataset.env === currentEnv()));
+}
+// Atalhos (tela inicial): os mesmos módulos do ambiente atual
 const HOME_GROUPS = [
   ["Monitoramento", ["painel", "visualizacao", "gravacoes", "marcadores", "eventos"], ""],
   ["Inteligência", ["pessoas", "placas", "contagem", "heatmap", "analytics", "relatorios"], ""],
@@ -262,6 +303,8 @@ function openModule(name, params = new URLSearchParams(), forceRender = false) {
   name = ALIASES[name] || name;
   if (!MODULES[name] || (!routes[name] && !MODULES[name].action)) name = "painel";
   if (moduleState(name) === "hidden") name = can("dashboard.view") ? "painel" : "conta";
+  const inCurrent = navFor().some(([, i]) => i.includes(name));
+  if (!inCurrent && canServerEnv() && envOf(name) !== currentEnv()) setEnv(envOf(name), false);
   closeMenu();
   if (MODULES[name].action) { MODULES[name].action(); return; }
   let tab = state.tabs.find((t) => t.name === name);
@@ -308,10 +351,11 @@ function greeting() {
 function renderNav() {
   const nav = $("#sidenav");
   if (!nav) return;
+  renderEnvSwitch();
   if (!nav.childElementCount) {
-    for (const [title, items] of NAV) {
+    for (const [title, items] of navFor()) {
       if (title) nav.append(h(`<div class="nav-sec">${esc(title)}</div>`));
-      const visible = items.filter((n) => moduleState(n) !== "hidden");
+      const visible = items.filter((n) => moduleState(n) !== "hidden" && !(n === "cameras" && !can("cameras.manage")));
       if (!visible.length) { nav.lastElementChild?.classList.contains("nav-sec") && title && nav.lastElementChild.remove(); continue; }
       for (const name of visible) {
         const m = MODULES[name];
@@ -381,9 +425,10 @@ function initTabs() {
     return;
   }
   // Lê o endereço antes de abrir o Painel (que reescreve o endereço)
-  const [path, qs] = (location.hash.slice(2) || "painel").split("?");
-  if (!state.tabs.length) openModule("painel");
-  if (path && path !== "painel") openModule(path, new URLSearchParams(qs || ""), true);
+  const first = ENV_DEFAULT[currentEnv()];
+  const [path, qs] = (location.hash.slice(2) || first).split("?");
+  if (!state.tabs.length) openModule(first);
+  if (path && path !== first) openModule(path, new URLSearchParams(qs || ""), true);
   else activate(state.tabs[0]);
 }
 
@@ -410,15 +455,16 @@ async function showAbout() {
 // ------------------------------------------------------------------ Início
 routes["inicio"] = async () => {
   const el = h(`<div class="home"></div>`);
+  const inEnv = new Set(navFor().flatMap(([, i]) => i));
   for (const [title, items, style] of HOME_GROUPS) {
     const g = h(`<section class="home-group"><h3>${esc(title)}</h3><div class="home-items"></div></section>`);
-    for (const name of items.filter((n) => moduleState(n) !== "hidden")) {
+    for (const name of items.filter((n) => moduleState(n) !== "hidden" && inEnv.has(n))) {
       const m = MODULES[name];
       const b = h(`<button class="home-item ${moduleState(name) === "locked" ? "locked" : ""}"><span class="home-icon ${style}"><span class="ico" data-icon="${m.icon}"></span></span><span>${esc(m.title)}</span></button>`);
       b.addEventListener("click", () => openModule(name));
       $(".home-items", g).append(b);
     }
-    el.append(g);
+    if ($(".home-items", g).childElementCount) el.append(g);
   }
   page().append(el);
 };
@@ -983,6 +1029,7 @@ $("#top-stats").addEventListener("click", () => openModule("analytics"));
 $("#top-full").addEventListener("click", () => {
   if (document.fullscreenElement) document.exitFullscreen?.(); else document.documentElement.requestFullscreen?.().catch(() => {});
 });
+$$("#env-switch button").forEach((b) => b.addEventListener("click", () => setEnv(b.dataset.env)));
 $("#menu-btn").addEventListener("click", () => $("#shell").classList.toggle("menu-open"));
 $("#side-scrim").addEventListener("click", closeMenu);
 $("#side-collapse").addEventListener("click", () => {

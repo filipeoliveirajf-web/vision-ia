@@ -17,6 +17,7 @@ ACTIONS = {
     "sessao_encerrada": "Sessão encerrada",
     "usuario_criado": "Usuário criado", "usuario_alterado": "Usuário alterado", "usuario_excluido": "Usuário excluído",
     "empresa_criada": "Empresa criada", "empresa_alterada": "Empresa alterada", "empresa_excluida": "Empresa excluída",
+    "contrato_alterado": "Contrato do cliente alterado", "contrato_situacao": "Situação do cliente alterada",
     "unidade_criada": "Unidade criada", "unidade_alterada": "Unidade alterada", "unidade_excluida": "Unidade excluída",
     "camera_criada": "Câmera criada", "camera_alterada": "Câmera alterada", "camera_excluida": "Câmera excluída",
     "analiticos_alterados": "Analíticos alterados", "gravador_criado": "Gravador cadastrado",

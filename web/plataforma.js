@@ -244,49 +244,114 @@ routes["usuarios"] = async () => {
 };
 
 // ------------------------------------------------------------------ Empresas e unidades
+const CONTRACT_STATE = { ativo: ["ok", "Ativo"], carencia: ["warn", "Em carência"], vencido: ["warn", "Vencido"], suspenso: ["warn", "Suspenso"], cancelado: ["", "Cancelado"], violacao: ["warn", "Inconsistente"] };
+const CONTRACT_ACTION = { criacao: "Criação", contrato: "Dados", ampliacao: "Ampliação", reducao: "Redução", renovacao: "Renovação", modulos: "Módulos de IA", suspensao: "Suspensão", reativacao: "Reativação", cancelamento: "Cancelamento" };
+const fmtDay = (d) => (d ? new Date(d + "T12:00").toLocaleDateString("pt-BR") : "—");
+const stateBadge = (st) => { const [c, t] = CONTRACT_STATE[st.state] || ["", st.state]; return `<span class="badge ${c}">${esc(t)}</span>${st.days != null && st.state === "ativo" && st.days <= 30 ? `<br><small class="muted">vence em ${st.days} dia(s)</small>` : ""}`; };
+
 routes["empresas"] = async () => {
   const [comps, units, lic] = await Promise.all([api("/api/companies"), api("/api/units"), api("/api/license")]);
   const mods = Object.keys(lic.modulos_disponiveis || MOD_NAMES);
-  const el = h(`<div class="stack" style="max-width:1300px"></div>`);
-  const p = panel("Empresas", "building", `<div id="cl"></div>`, `<button class="primary" id="c-new" style="margin-left:auto">Nova empresa</button>`);
-  $("#cl", p).innerHTML = table([
-    ["name", "Empresa", (v, c) => `<b>${esc(v)}</b><br><small class="muted">${esc(c.document || "")}</small>`],
-    ["modules", "Módulos contratados", (v) => (v ? v.map((m) => `<span class="badge">${esc(MOD_NAMES[m] || m)}</span>`).join(" ") : '<span class="muted">todos os da licença</span>')],
-    ["cameras", "Câmeras", (v, c) => `${v}${c.max_cameras ? ` / ${c.max_cameras}` : ""}`],
-    ["users", "Usuários"],
-    ["active", "Situação", (v) => (v ? `<span class="badge ok">ativa</span>` : `<span class="badge">inativa</span>`)],
-    ["id", "", (v) => `<button data-c="${v}">Editar</button>`],
-  ], comps);
+  const el = h(`<div class="stack" style="max-width:1400px"></div>`);
+  const p = panel("Clientes", "building", `<div class="filters"><input type="search" id="c-q" placeholder="Buscar cliente, CNPJ ou plano" aria-label="Buscar cliente"><select id="c-st" aria-label="Situação"><option value="">Todas as situações</option><option value="ativo">Ativos</option><option value="suspenso">Suspensos</option><option value="cancelado">Cancelados</option></select></div><div id="cl"></div>`,
+    `<button class="primary" id="c-new" style="margin-left:auto">Novo cliente</button>`);
   const u = panel("Unidades", "home", `<div id="unl"></div><form id="un" class="row" style="margin-top:10px"><label>Nome da unidade<input name="name" required></label>
-    <label>Endereço<input name="address"></label>${comps.length > 1 ? `<label>Empresa<select name="company_id">${comps.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select></label>` : ""}<button class="primary">Adicionar</button></form>`);
-  $("#unl", u).innerHTML = table([["name", "Unidade"], ["address", "Endereço"], ["company_name", "Empresa"], ["cameras", "Câmeras"], ["id", "", (v) => `<button class="danger" data-u="${v}">Excluir</button>`]], units);
+    <label>Endereço<input name="address"></label>${comps.length > 1 ? `<label>Cliente<select name="company_id">${comps.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select></label>` : ""}<button class="primary">Adicionar</button></form>`);
+  $("#unl", u).innerHTML = table([["name", "Unidade"], ["address", "Endereço"], ["company_name", "Cliente"], ["cameras", "Câmeras"], ["id", "", (v) => `<button class="danger" data-u="${v}">Excluir</button>`]], units);
   el.append(p, u);
   page().append(el);
-  const form = (c = {}) => {
-    const body = openModal(`<h3>${c.id ? "Editar empresa" : "Nova empresa"}</h3><form id="cf" class="stack">
-      <div class="row"><label>Nome<input name="name" required value="${esc(c.name || "")}"></label><label>CNPJ/CPF<input name="document" value="${esc(c.document || "")}"></label></div>
-      <label>Contato<input name="contact" value="${esc(c.contact || "")}"></label>
-      <fieldset><legend>Módulos contratados por esta empresa</legend><label class="inline"><input type="checkbox" name="all" ${!c.modules ? "checked" : ""}> Todos os módulos da licença</label>
-        <div class="checks">${mods.map((m) => `<label class="inline"><input type="checkbox" name="mod" value="${m}" ${m === "CORE" ? "checked disabled" : (c.modules || []).includes(m) ? "checked" : ""}> ${esc(MOD_NAMES[m] || m)}</label>`).join("")}</div></fieldset>
-      <div class="row"><label>Limite de câmeras (vazio = sem limite próprio)<input name="max_cameras" type="number" min="0" value="${c.max_cameras || ""}"></label>
-        <label>Retenção de gravações (dias)<input name="retention_days" type="number" min="0" value="${c.retention_days || ""}"></label>
-        ${c.id ? `<label class="inline"><input type="checkbox" name="active" ${c.active ? "checked" : ""}> Ativa</label>` : ""}</div>
-      <div class="toolbar"><button class="primary">Salvar</button>${c.id ? `<button type="button" class="danger" id="c-del" style="margin-left:auto">Excluir</button>` : ""}</div></form>`);
-    $("#cf", body).addEventListener("submit", async (e) => {
+
+  const paint = () => {
+    const q = $("#c-q", el).value.trim().toLowerCase(), st = $("#c-st", el).value;
+    const rows = comps.filter((c) => (!st || (c.status || "ativo") === st) && (!q || [c.name, c.document, c.plan, c.responsible].some((x) => (x || "").toLowerCase().includes(q))));
+    $("#cl", el).innerHTML = table([
+      ["name", "Cliente", (v, c) => `<b>${esc(v)}</b><br><small class="muted">${esc(c.document || "")}${c.responsible ? " · " + esc(c.responsible) : ""}</small>`],
+      ["plan", "Plano", (v) => esc(v || "—")],
+      ["modules", "Módulos de IA", (v) => (v ? v.filter((m) => m !== "CORE").map((m) => `<span class="badge">${esc(MOD_NAMES[m] || m)}</span>`).join(" ") || '<span class="muted">somente o núcleo</span>' : '<span class="muted">todos os da licença</span>')],
+      ["cameras", "Câmeras", (v, c) => `<b>${v}</b>${c.max_cameras ? ` / ${c.max_cameras}` : ""}`],
+      ["contract_end", "Vencimento", (v) => fmtDay(v)],
+      ["state", "Situação", (v) => stateBadge(v)],
+      ["id", "", (v, c) => `<div class="row-actions"><button data-c="${v}" class="primary">Contrato</button>${(c.status || "ativo") === "ativo" ? `<button data-s="${v}:suspenso">Suspender</button>` : `<button data-s="${v}:ativo">Reativar</button>`}</div>`],
+    ], rows, "Nenhum cliente encontrado.");
+    $$("[data-c]", el).forEach((b) => b.addEventListener("click", () => contract(Number(b.dataset.c))));
+    $$("[data-s]", el).forEach((b) => b.addEventListener("click", () => { const [id, st] = b.dataset.s.split(":"); changeStatus(Number(id), st); }));
+  };
+  $("#c-q", el).addEventListener("input", paint);
+  $("#c-st", el).addEventListener("change", paint);
+  paint();
+
+  async function changeStatus(id, st) {
+    const c = comps.find((x) => x.id === id);
+    let reason = "";
+    if (st !== "ativo") {
+      reason = prompt(`${st === "cancelado" ? "Cancelar" : "Suspender"} o cliente "${c.name}"?\nOs usuários dele perdem o acesso na hora; a gravação das câmeras continua.\n\nMotivo (opcional):`);
+      if (reason === null) return;
+    }
+    try { await api(`/api/companies/${id}/status`, { method: "POST", body: { status: st, reason } }); toast(st === "ativo" ? "Cliente reativado" : "Situação alterada"); renderTab(state.active); setupCompanySwitch(); } catch (err) { showError(err); }
+  }
+
+  // Contrato completo do cliente: dados, limites, módulos de IA, câmeras vinculadas e histórico
+  async function contract(id) {
+    let d;
+    try { d = await api(`/api/companies/${id}/contract`); } catch (err) { showError(err); return; }
+    const m = d.modules;
+    const body = openModal(`<h3>Contrato — ${esc(d.name)} ${stateBadge(d.state)}</h3>
+      ${d.warnings.map((w) => `<p class="warn-text">⚠ ${esc(w)}</p>`).join("")}
+      <div class="seg-tabs" id="ct-tabs"><button data-t="a" class="on">Contrato e limites</button><button data-t="b">Dados do cliente</button><button data-t="c">Câmeras (${d.cameras_used})</button><button data-t="d">Histórico</button></div>
+      <form id="ct" class="stack">
+        <div data-p="a" class="stack">
+          <div class="row"><label>Plano<input name="plan" value="${esc(d.plan || "")}" placeholder="Ex.: Completo 64 câmeras"></label><label>Valor mensal (R$)<input name="price" type="number" step="0.01" min="0" value="${d.price ?? ""}"></label></div>
+          <div class="row"><label>Data de ativação<input name="contract_start" type="date" value="${esc(d.contract_start || "")}"></label><label>Data de vencimento<input name="contract_end" type="date" value="${esc(d.contract_end || "")}"></label></div>
+          <div class="row"><label>Câmeras contratadas (vazio = sem limite próprio)<input name="max_cameras" type="number" min="0" value="${d.max_cameras || ""}"></label>
+            <label>Servidores autorizados<input name="max_servers" type="number" min="0" value="${d.max_servers || ""}"></label></div>
+          <div class="row"><label>Limite de armazenamento (GB)<input name="storage_limit_gb" type="number" min="0" step="1" value="${d.storage_limit_gb || ""}"></label>
+            <label>Retenção das gravações (dias)<input name="retention_days" type="number" min="0" value="${d.retention_days || ""}"></label></div>
+          <p class="muted" style="font-size:12px;margin:0">Em uso: <b>${d.cameras_used}</b> câmera(s). Limite efetivo agora: <b>${d.cameras_effective_limit || "sem limite"}</b> (o menor entre o contrato e a licença desta instalação${d.license_max_cameras ? `: ${d.license_max_cameras}` : ""}). Mudanças valem na hora, sem reinstalar. O limite de armazenamento é registrado agora e passa a ser aplicado na etapa de armazenamento.</p>
+          <fieldset><legend>Módulos de IA contratados</legend><label class="inline"><input type="checkbox" name="all" ${!m ? "checked" : ""}> Todos os módulos da licença da instalação</label>
+            <div class="checks">${mods.map((x) => `<label class="inline"><input type="checkbox" name="mod" value="${x}" ${x === "CORE" ? "checked disabled" : (m || []).includes(x) ? "checked" : ""}> ${esc(MOD_NAMES[x] || x)}${d.license_modules.includes(x) ? "" : ' <small class="muted">(sem licença na instalação)</small>'}</label>`).join("")}</div></fieldset>
+        </div>
+        <div data-p="b" class="stack hidden">
+          <div class="row"><label>Nome da empresa<input name="name" required value="${esc(d.name)}"></label><label>CNPJ<input name="document" value="${esc(d.document || "")}"></label></div>
+          <div class="row"><label>Responsável<input name="responsible" value="${esc(d.responsible || "")}"></label><label>Telefone<input name="phone" value="${esc(d.phone || "")}"></label></div>
+          <div class="row"><label>E-mail<input name="email" type="email" value="${esc(d.email || "")}"></label><label>Endereço<input name="address" value="${esc(d.address || "")}"></label></div>
+          <label>Observações administrativas<textarea name="notes" rows="3" maxlength="2000">${esc(d.notes || "")}</textarea></label>
+        </div>
+        <div data-p="c" class="hidden">${table([["name", "Câmera"], ["group_name", "Grupo"], ["enabled", "Situação", (v) => (v ? '<span class="badge ok">ativa</span>' : '<span class="badge">desativada</span>')], ["record", "Gravação", (v) => (v ? "sim" : "não")]], d.cameras, "Nenhuma câmera vinculada.")}<p class="muted" style="font-size:12px">${d.users} usuário(s) neste cliente.</p></div>
+        <div data-p="d" class="hidden">${table([["ts", "Quando", fmtTime], ["action", "Tipo", (v) => esc(CONTRACT_ACTION[v] || v)], ["text", "O que mudou"], ["username", "Quem"]], d.history, "Sem alterações registradas.")}</div>
+        <div class="toolbar" id="ct-bar"><button class="primary">Salvar contrato</button><button type="button" id="ct-close">Fechar</button>
+          <button type="button" class="danger" id="ct-cancel" style="margin-left:auto">${(d.status || "ativo") === "cancelado" ? "" : "Cancelar contrato"}</button></div>
+      </form>`);
+    $$("#ct-tabs button", body).forEach((b) => b.addEventListener("click", () => {
+      $$("#ct-tabs button", body).forEach((x) => x.classList.toggle("on", x === b));
+      $$("[data-p]", body).forEach((x) => x.classList.toggle("hidden", x.dataset.p !== b.dataset.t));
+      $("#ct-bar button.primary", body).classList.toggle("hidden", b.dataset.t === "c" || b.dataset.t === "d");
+    }));
+    $("#ct-close", body).addEventListener("click", () => closeModal());
+    if (!$("#ct-cancel", body).textContent) $("#ct-cancel", body).remove();
+    $("#ct-cancel", body)?.addEventListener("click", () => { closeModal(); changeStatus(id, "cancelado"); });
+    $("#ct", body).addEventListener("submit", async (e) => {
       e.preventDefault();
       const f = e.target;
-      const b = { name: f.name.value, document: f.document.value, contact: f.contact.value,
-        modules: f.all.checked ? null : ["CORE", ...$$("input[name=mod]:checked:not(:disabled)", f).map((i) => i.value)],
-        max_cameras: Number(f.max_cameras.value) || null, retention_days: Number(f.retention_days.value) || null, active: f.active ? f.active.checked : true };
-      try { await api(c.id ? `/api/companies/${c.id}` : "/api/companies", { method: c.id ? "PUT" : "POST", body: b }); closeModal(); renderTab(state.active); setupCompanySwitch(); } catch (err) { showError(err); }
+      const num = (n) => (f[n].value === "" ? null : Number(f[n].value));
+      const b = { name: f.name.value, document: f.document.value, responsible: f.responsible.value, email: f.email.value, phone: f.phone.value,
+        address: f.address.value, notes: f.notes.value, plan: f.plan.value, price: num("price"), contract_start: f.contract_start.value || null,
+        contract_end: f.contract_end.value || null, max_cameras: num("max_cameras"), max_servers: num("max_servers"),
+        storage_limit_gb: num("storage_limit_gb"), retention_days: num("retention_days"),
+        modules: f.all.checked ? null : ["CORE", ...$$("input[name=mod]:checked:not(:disabled)", f).map((i) => i.value)] };
+      try { await api(`/api/companies/${id}/contract`, { method: "PUT", body: b }); closeModal(); toast("Contrato salvo"); renderTab(state.active); setupCompanySwitch(); } catch (err) { showError(err); }
     });
-    $("#c-del", body)?.addEventListener("click", async () => {
-      if (!confirm(`Excluir a empresa ${c.name}? Só é possível sem câmeras e usuários.`)) return;
-      try { await api(`/api/companies/${c.id}`, { method: "DELETE" }); closeModal(); renderTab(state.active); } catch (err) { showError(err); }
+  }
+
+  $("#c-new", el).addEventListener("click", () => {
+    const body = openModal(`<h3>Novo cliente</h3><form id="cn" class="stack"><div class="row"><label>Nome da empresa<input name="name" required></label><label>CNPJ<input name="document"></label></div>
+      <p class="muted" style="font-size:12px;margin:0">Depois de criar, abra o contrato para definir plano, câmeras, módulos e vencimento.</p>
+      <div class="toolbar"><button class="primary">Criar cliente</button><button type="button" id="cn-x">Cancelar</button></div></form>`);
+    $("#cn-x", body).addEventListener("click", () => closeModal());
+    $("#cn", body).addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try { const c = await api("/api/companies", { method: "POST", body: { name: e.target.name.value, document: e.target.document.value } }); closeModal(); await setupCompanySwitch(); renderTab(state.active); setTimeout(() => contract(c.id), 600); } catch (err) { showError(err); }
     });
-  };
-  $("#c-new", el).addEventListener("click", () => form());
-  $$("[data-c]", el).forEach((b) => b.addEventListener("click", () => form(comps.find((c) => c.id === Number(b.dataset.c)))));
+  });
   $("#un", el).addEventListener("submit", async (e) => {
     e.preventDefault();
     const b = Object.fromEntries(new FormData(e.target));

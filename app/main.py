@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import acesso, auditoria, auth, config, db, desempenho, empresas, events, licenca, recorder, seguranca, stats
+from . import acesso, auditoria, auth, config, contratos, db, desempenho, empresas, events, licenca, recorder, seguranca, stats
 from .acesso import need, need_any
 from .analytics import AIService, merged_config
 from .ai.runtime import plan as ai_plan, providers
@@ -39,6 +39,7 @@ async def lifespan(app: FastAPI):
     stats.init()
     auth.ensure_admin()
     empresas.ensure_default()
+    contratos.sign_all()
     seguranca.seal_stored()
     licenca.state(force=True)
     config.forget_admin_password()
@@ -67,6 +68,7 @@ app = FastAPI(title=f"{config.APP_NAME} API", version=config.VERSION, lifespan=l
 from .api_acesso import router as _acesso_router  # noqa: E402
 from .api_operacao import router as _operacao_router  # noqa: E402
 from .marcadores import router as _marcadores_router  # noqa: E402
+from .contratos import router as _contratos_router  # noqa: E402
 from . import saude as _saude  # noqa: E402
 
 _saude.install_middleware(app)
@@ -1901,3 +1903,4 @@ def _health_provider() -> dict:
 app.include_router(_acesso_router)
 app.include_router(_operacao_router)
 app.include_router(_marcadores_router)
+app.include_router(_contratos_router)

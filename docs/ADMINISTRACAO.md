@@ -85,3 +85,27 @@ Gestão → Auditoria registra login (com sucesso e falha), logout, troca de sen
 remoção de usuários, câmeras, gravadores, pessoas, placas, regras, licença, exportações de vídeo e de
 relatórios, backups e ações nas ocorrências, com usuário, IP, data e detalhes. A auditoria também pode
 ser exportada em Relatórios.
+
+
+## Ambientes Cliente e Servidor, clientes e contratos (0.14)
+
+O menu tem dois ambientes. **Cliente** é a operação diária (monitoramento, reprodução, marcadores, eventos, inteligência,
+relatórios); o operador só enxerga este. **Servidor** reúne clientes, licenciamento, câmeras e gravadores,
+dispositivos, configurações, usuários e auditoria; o seletor **Cliente | Servidor** no topo só aparece para quem tem
+permissão de administrar clientes, licença ou configurações. O menu escondido não é a proteção: as permissões valem
+no servidor.
+
+**Clientes (Servidor → Clientes).** Cada cliente tem contrato com plano, valor, ativação e vencimento, câmeras
+contratadas, servidores autorizados, limite de armazenamento, retenção, módulos de IA, responsável e contato.
+Ampliar de 32 para 64 câmeras ou contratar um módulo novo é abrir o contrato, alterar e salvar: vale na hora, sem
+reinstalar, e fica no histórico do cliente (quem, quando, valores antes e depois). Os limites do contrato nunca passam do
+que a **licença da instalação** (arquivo .vlic assinado pelo fornecedor) permite; se passarem, a tela avisa e o
+fornecedor emite uma licença ampliada, que se instala em Licenciamento também sem reinstalar.
+
+**Situações.** *Ativo*; *carência* (7 dias após o vencimento); *vencido* (cadastros bloqueados até renovar; gravação e
+imagem ao vivo continuam); *suspenso* e *cancelado* (os usuários do cliente perdem o acesso na hora e as sessões
+são encerradas; o servidor continua gravando). Reativar libera de novo.
+
+**Integridade.** Os campos do contrato são assinados com a chave secreta do servidor. Se o banco for alterado fora do
+sistema, a assinatura não confere: o cliente fica *inconsistente*, os cadastros dele são bloqueados e o aviso aparece
+para o administrador.

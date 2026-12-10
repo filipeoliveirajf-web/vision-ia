@@ -178,6 +178,10 @@ def module_ok(module: str, company_id: int | None = None) -> bool:
     if company_id:
         from . import empresas
 
+        from . import contratos
+
+        if not contratos.ok(company_id):
+            return False
         allowed = empresas.modules(company_id)
         if allowed is not None and module not in allowed:
             return False
@@ -199,8 +203,10 @@ def check_cameras(adding: int = 1, company_id: int | None = None):
         raise LicenseError(f"Limite da licença: {st['max_cameras']} câmeras (hoje: {total}). "
                            "Fale com o fornecedor para ampliar.")
     if company_id:
-        from . import empresas
+        from . import contratos, empresas
 
+        if not contratos.ok(company_id):
+            raise LicenseError(contratos.block_reason(company_id))
         lim = empresas.max_cameras(company_id)
         used = (db.one("SELECT COUNT(*) AS n FROM cameras WHERE company_id = ?", (company_id,)) or {"n": 0})["n"]
         if lim and used + adding > lim:
@@ -288,4 +294,6 @@ def expiring_alerts() -> list[str]:
             out.append(f"Módulo {m} vencido em {info['vencimento']}.")
         elif info["dias"] is not None and 0 <= info["dias"] <= 15 and st["status"] != "avaliacao":
             out.append(f"Módulo {m} vence em {info['dias']} dia(s).")
-    return out
+    from . import contratos
+
+    return out + contratos.alerts()

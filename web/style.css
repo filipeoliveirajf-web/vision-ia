@@ -659,3 +659,15 @@ legend { color: var(--muted); font-size: 12px; padding: 0 6px; }
 .link-btn { background: none; border: 0; color: var(--accent); padding: 4px 0; font-size: 12px; text-align: left; }
 
 .vtile .vlabel, .vtile .vtools { z-index: 5; }
+
+/* ---- Ambientes Cliente / Servidor ---- */
+.env-switch { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; margin-right: 6px; }
+.env-switch.hidden { display: none; }
+.env-switch button { background: transparent; color: var(--muted); border: 0; padding: 5px 14px; font-size: 12px; font-weight: 600; border-radius: 0; }
+.env-switch button.on { background: var(--accent); color: #fff; }
+.env-switch button:not(.on):hover { background: var(--accent-soft); color: var(--top-text); }
+.filters { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; }
+.filters input[type=search] { min-width: 260px; }
+.row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.env-switch { flex: none; white-space: nowrap; }
+.env-switch button { padding: 5px 11px; }

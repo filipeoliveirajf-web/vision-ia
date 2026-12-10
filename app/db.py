@@ -126,6 +126,16 @@ CREATE TABLE IF NOT EXISTS companies (
     active INTEGER NOT NULL DEFAULT 1,
     created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS company_history (
+    id INTEGER PRIMARY KEY,
+    company_id INTEGER NOT NULL,
+    ts REAL NOT NULL,
+    username TEXT,
+    action TEXT NOT NULL,
+    text TEXT NOT NULL,
+    details TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_company_history ON company_history(company_id, ts);
 CREATE TABLE IF NOT EXISTS units (
     id INTEGER PRIMARY KEY,
     company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
@@ -249,6 +259,20 @@ CREATE TABLE IF NOT EXISTS system_metrics (
 
 # Colunas adicionadas depois da primeira versão (atualização automática do banco)
 MIGRATIONS = [
+    # 0.14: contrato do cliente (plano, vigência, situação comercial e assinatura de integridade)
+    ("companies", "plan", "TEXT"),
+    ("companies", "price", "REAL"),
+    ("companies", "contract_start", "TEXT"),
+    ("companies", "contract_end", "TEXT"),
+    ("companies", "status", "TEXT NOT NULL DEFAULT 'ativo'"),          # ativo / suspenso / cancelado
+    ("companies", "responsible", "TEXT"),
+    ("companies", "email", "TEXT"),
+    ("companies", "phone", "TEXT"),
+    ("companies", "address", "TEXT"),
+    ("companies", "max_servers", "INTEGER"),
+    ("companies", "storage_limit_gb", "REAL"),
+    ("companies", "notes", "TEXT"),
+    ("companies", "contract_sig", "TEXT"),
     ("camera_health", "latency_ms", "REAL"),
     ("cameras", "group_name", "TEXT NOT NULL DEFAULT 'Grupo Padrão'"),
     ("cameras", "onvif_port", "INTEGER NOT NULL DEFAULT 80"),

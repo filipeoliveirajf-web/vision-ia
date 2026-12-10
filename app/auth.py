@@ -99,8 +99,16 @@ def read_token(token: str | None) -> dict | None:
     user = db.one(f"SELECT {USER_FIELDS} FROM users WHERE id = ?", (data["u"],))
     if not user or not user["active"]:
         return None
+    if user["role"] != "superadmin" and user.get("company_id") and _company_blocked(user["company_id"]):
+        return None
     user["session_id"] = s["id"]
     return user
+
+
+def _company_blocked(cid: int) -> bool:
+    """Empresa suspensa ou cancelada: os usuários dela não entram (o servidor continua gravando)."""
+    r = db.one("SELECT status FROM companies WHERE id = ?", (cid,))
+    return bool(r) and (r["status"] or "ativo") != "ativo"
 
 
 def revoke(session_id: str):
@@ -143,6 +151,9 @@ def login(username: str, password: str, code: str, ip: str) -> dict:
         raise HTTPException(401, "Usuário ou senha inválidos")
     if not u["active"]:
         raise HTTPException(403, "Usuário desativado")
+    if u["role"] != "superadmin" and u.get("company_id") and _company_blocked(u["company_id"]):
+        auditoria.log_action(u, "login_falhou", username, {"motivo": "empresa suspensa"}, ok=False, ip=ip)
+        raise HTTPException(403, "Acesso suspenso para esta empresa. Fale com o fornecedor.")
     if u["mfa_enabled"]:
         if not code:
             return {"mfa_required": True}
