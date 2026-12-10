@@ -5,6 +5,7 @@
 // ------------------------------------------------------------------ ícones (desenho próprio, traço)
 const ICONS = {
   eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3.2"/>',
+  bookmark: '<path d="M6.5 3.5h11v17l-5.5-4-5.5 4z"/>',
   play: '<circle cx="12" cy="12" r="9.5"/><path d="M10 8.2v7.6l6-3.8z" fill="currentColor"/>',
   bell: '<path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
   chart: '<path d="M4 20V4M4 20h16"/><rect x="7" y="12" width="3" height="5"/><rect x="12" y="8" width="3" height="9"/><rect x="17" y="5" width="3" height="12"/>',
@@ -182,6 +183,7 @@ const MODULES = {
   inicio: { title: "Atalhos", icon: "home", sub: "Todos os módulos" },
   visualizacao: { title: "Monitoramento", icon: "eye", full: true, sub: "Mosaicos, PTZ e status das câmeras", perm: "live.view" },
   gravacoes: { title: "Reprodução", icon: "play", sub: "Gravações locais e do DVR/NVR", perm: "playback.view" },
+  marcadores: { title: "Marcadores", icon: "bookmark", sub: "Momentos marcados nas gravações", perm: "playback.view" },
   cameras: { title: "Câmeras", icon: "camera", sub: "Cadastro de câmeras, DVRs e NVRs", perm: "cameras.view" },
   gravadores: { title: "Gravadores", icon: "film", sub: "DVRs e NVRs importados", perm: "cameras.view" },
   dispositivos: { title: "Dispositivos", icon: "pulse", sub: "Saúde, latência e disponibilidade", perm: "cameras.view" },
@@ -207,14 +209,14 @@ const ALIASES = { "ao-vivo": "visualizacao", cameras_ao_vivo: "visualizacao", mo
 // Menu lateral fixo (mostra só o que o perfil pode usar; módulo sem licença aparece bloqueado)
 const NAV = [
   [null, ["painel"]],
-  ["Monitoramento", ["visualizacao", "gravacoes", "eventos"]],
+  ["Monitoramento", ["visualizacao", "gravacoes", "marcadores", "eventos"]],
   ["Dispositivos", ["cameras", "gravadores", "dispositivos", "analiticos"]],
   ["Inteligência", ["pessoas", "placas", "contagem", "heatmap", "analytics"]],
   ["Gestão", ["relatorios", "servidores", "empresas", "usuarios", "licenciamento", "auditoria", "sistema"]],
   ["Suporte", ["conta", "ajuda", "sobre"]],
 ];
 const HOME_GROUPS = [
-  ["Monitoramento", ["painel", "visualizacao", "gravacoes", "eventos"], ""],
+  ["Monitoramento", ["painel", "visualizacao", "gravacoes", "marcadores", "eventos"], ""],
   ["Inteligência", ["pessoas", "placas", "contagem", "heatmap", "analytics", "relatorios"], ""],
   ["Dispositivos", ["cameras", "gravadores", "dispositivos", "analiticos"], "dark"],
   ["Gestão", ["servidores", "empresas", "usuarios", "licenciamento", "auditoria", "sistema"], "dark"],
@@ -482,7 +484,7 @@ function layoutIcon(key) {
     `<rect x="${x * cw + 0.6}" y="${y * ch + 0.6}" width="${w * cw - 1.2}" height="${hh * ch - 1.2}" rx="0.8" fill="${w > 1 ? "#1f6feb" : "#7d93b5"}"/>`).join("")}</svg>`;
 }
 
-routes["visualizacao"] = async () => {
+routes["visualizacao"] = async (params) => {
   await loadCameras();
   await loadCustomLayouts();
   const viewKey = EXTRA_WINDOW ? `vision.view.${EXTRA_WINDOW}` : "vision.view";
@@ -520,6 +522,7 @@ routes["visualizacao"] = async () => {
         </div>
       </div></section>
       <section class="sect"><button class="sect-head">PTZ</button><div class="sect-body"><div class="ptz" id="ptz"></div></div></section>
+      ${can("playback.view") ? `<section class="sect closed"><button class="sect-head">Marcadores</button><div class="sect-body"><div class="mini-events" id="mini-mk"></div><button id="mk-all" class="link-btn">Ver todos os marcadores</button></div></section>` : ""}
       <section class="sect"><button class="sect-head">Eventos ao vivo</button><div class="sect-body"><div class="mini-events" id="mini-ev"></div></div></section>
     </aside>
     <div class="stage" id="stage"><div class="vgrid" id="vgrid"></div><div class="stage-bar" id="bar"></div></div>
@@ -577,8 +580,28 @@ routes["visualizacao"] = async () => {
     unsubs.forEach((u) => u());
     unsubs = [];
   }
+  // Linha do tempo de cada quadro (por posição): o estado sobrevive à reorganização do mosaico
+  const tls = {};
+  const dropTl = (idx) => { tls[idx]?.detach(); delete tls[idx]; };
+  const hostFor = (idx) => ({
+    startLive: (t) => t?._startLive?.(),
+    stopLive: (t) => t?._stopLive?.(),
+    close: () => { const t = tls[idx]; if (!t) return; delete tls[idx]; t.destroy(); },
+  });
+  function openTimeline(idx, cam) {
+    const tile = $(`.vtile[data-idx="${idx}"]`, grid);
+    if (!tile || !cam) return null;
+    if (tls[idx]) return tls[idx];
+    const tl = new TileTimeline(cam, hostFor(idx));
+    tls[idx] = tl;
+    tl.attach(tile);
+    $("[data-a=tl]", tile)?.classList.add("on");
+    return tl;
+  }
   function renderGrid() {
     stopStreams();
+    for (const t of Object.values(tls)) t.detach();
+    for (const k of Object.keys(tls)) if (tls[k].cam.id !== v.cells[k]) delete tls[k];
     grid.innerHTML = "";
     const L = v.max !== null ? LAYOUTS[1] : LAYOUTS[v.layout];
     grid.style.gridTemplateColumns = `repeat(${L.c}, minmax(0, 1fr))`;
@@ -592,7 +615,7 @@ routes["visualizacao"] = async () => {
       if (cam) {
         const fps = w > 1 || L.t.length <= 4 ? 12 : L.t.length > 9 ? 5 : 8;
         tile.innerHTML = `<img alt=""><span class="vlabel">${esc(cam.name)}</span>
-          <div class="vtools"><button data-a="hd">SD</button><button data-a="snap" title="Salvar foto">Foto</button><button data-a="max" title="Ampliar ou restaurar (duplo clique)">⤢</button><button data-a="close" title="Fechar câmera neste quadro">✕</button></div>
+          <div class="vtools">${can("playback.view") ? `<button data-a="tl" title="Linha do tempo: reproduzir gravações neste quadro">Linha do tempo</button>` : ""}<button data-a="hd">SD</button><button data-a="snap" title="Salvar foto">Foto</button><button data-a="max" title="Ampliar ou restaurar (duplo clique)">⤢</button><button data-a="close" title="Fechar câmera neste quadro">✕</button></div>
           ${!cam.enabled ? `<div class="voff">Câmera desativada</div>` : !cam.status?.online ? `<div class="voff">Sem sinal${cam.status?.live_error ? ": " + esc(cam.status.live_error) : ""}<small>tentando reconectar…</small></div>` : `<div class="voff wait">Conectando…</div>`}`;
         tile.draggable = true;
         const img = $("img", tile);
@@ -602,7 +625,16 @@ routes["visualizacao"] = async () => {
         const hd = pref === "hd";
         $("[data-a=hd]", tile).textContent = hd ? "HD" : "SD";
         $("[data-a=hd]", tile).title = hd ? "Fluxo principal (alta qualidade). Clique para usar o fluxo extra" : "Fluxo extra (leve). Clique para usar o fluxo principal em alta qualidade";
-        if (cam.enabled) unsubs.push(liveHub.subscribe(img, cam.id, v.overlay, hd ? Math.max(fps, 15) : fps, () => $(".voff", tile)?.remove(), hd));
+        // transmissão ao vivo do quadro (a linha do tempo pausa e retoma sem mexer nos outros quadros)
+        let unsub = null;
+        tile._startLive = () => {
+          if (unsub || !cam.enabled) return;
+          unsub = liveHub.subscribe(img, cam.id, v.overlay, hd ? Math.max(fps, 15) : fps, () => $(".voff", tile)?.remove(), hd);
+        };
+        tile._stopLive = () => { unsub?.(); unsub = null; };
+        unsubs.push(() => tile._stopLive());
+        if (tls[idx]) { $("[data-a=tl]", tile)?.classList.add("on"); if (tls[idx].mode !== "play") tile._startLive(); }
+        else tile._startLive();
         $$(".vtools button", tile).forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); tileAction(b.dataset.a, idx, cam); }));
         tile.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/vision-tile", String(idx)); e.dataTransfer.effectAllowed = "move"; });
       } else {
@@ -610,6 +642,7 @@ routes["visualizacao"] = async () => {
       }
       tile.addEventListener("click", () => select(idx));
       tile.addEventListener("dblclick", () => { if (cam || v.max !== null) { v.max = v.max === null ? idx : null; renderGrid(); } });
+      if (cam && tls[idx]) tls[idx].attach(tile);
       tile.addEventListener("dragover", (e) => { e.preventDefault(); tile.classList.add("drop"); });
       tile.addEventListener("dragleave", () => tile.classList.remove("drop"));
       tile.addEventListener("drop", (e) => {
@@ -618,7 +651,12 @@ routes["visualizacao"] = async () => {
         const camId = e.dataTransfer.getData("text/vision-cam");
         const from = e.dataTransfer.getData("text/vision-tile");
         if (camId) { v.cells[idx] = +camId; v.sel = idx; }
-        else if (from !== "" && +from !== idx) { [v.cells[idx], v.cells[+from]] = [v.cells[+from] ?? null, v.cells[idx] ?? null]; v.sel = idx; }
+        else if (from !== "" && +from !== idx) {
+          [v.cells[idx], v.cells[+from]] = [v.cells[+from] ?? null, v.cells[idx] ?? null];
+          [tls[idx], tls[+from]] = [tls[+from], tls[idx]];
+          for (const k of [idx, +from]) if (!tls[k]) delete tls[k];
+          v.sel = idx;
+        }
         else return;
         save();
         renderGrid();
@@ -642,7 +680,12 @@ routes["visualizacao"] = async () => {
   }
 
   async function tileAction(a, idx, cam) {
-    if (a === "close") { v.cells[idx] = null; if (v.max === idx) v.max = null; save(); renderGrid(); }
+    if (a === "tl") {
+      if (tls[idx]) { hostFor(idx).close(); $(`.vtile[data-idx="${idx}"] [data-a=tl]`, grid)?.classList.remove("on"); }
+      else openTimeline(idx, cam);
+      return;
+    }
+    if (a === "close") { dropTl(idx); v.cells[idx] = null; if (v.max === idx) v.max = null; save(); renderGrid(); }
     if (a === "max") { v.max = v.max === null ? idx : null; renderGrid(); }
     if (a === "hd") { v.quality[idx] = $(`.vtile[data-idx="${idx}"] [data-a=hd]`, grid)?.textContent === "HD" ? "sd" : "hd"; save(); renderGrid(); }
     if (a === "snap") {
@@ -870,12 +913,63 @@ routes["visualizacao"] = async () => {
     try { await loadCameras(); renderTree(); } catch { /* ignora */ }
   }, 15000);
 
+  // ---------------- marcadores (lista lateral e abertura direto no quadro)
+  const mkBox = $("#mini-mk", el);
+  async function loadMarkers() {
+    if (!mkBox) return;
+    const ids = [...new Set(v.cells.filter(Boolean))];
+    try {
+      const r = ids.length ? await api(`/api/markers?cameras=${ids.join(",")}&limit=15`) : { rows: [] };
+      mkBox.innerHTML = r.rows.length ? "" : `<p class="muted" style="font-size:12px;margin:2px 0">Nenhum marcador nas câmeras deste mosaico.</p>`;
+      for (const m of r.rows) {
+        const it = h(`<div class="mini-ev baixa mk"><i></i><div>${esc(m.title)}<small>${esc(m.camera_name)} · ${tlFull(m.ts)}</small></div></div>`);
+        it.addEventListener("click", () => openMarker(m));
+        mkBox.append(it);
+      }
+    } catch { /* sem marcadores */ }
+  }
+  $("#mk-all", el)?.addEventListener("click", () => openModule("marcadores"));
+  const onMk = () => loadMarkers();
+  document.addEventListener("vms-marker", onMk);
+
+  // Abre a câmera do marcador neste mosaico e inicia a reprodução no horário salvo
+  async function openMarker(m) {
+    const cam = state.cameras.find((c) => c.id === m.camera_id);
+    if (!cam) { toast("Você não tem acesso a esta câmera"); return; }
+    let idx = v.cells.indexOf(cam.id);
+    const L = LAYOUTS[v.layout];
+    if (idx < 0) {
+      idx = v.cells[v.sel] ? -1 : v.sel;
+      if (idx < 0) for (let i = 0; i < L.t.length; i++) if (!v.cells[i]) { idx = i; break; }
+      if (idx < 0) idx = v.sel;
+      dropTl(idx);
+      v.cells[idx] = cam.id;
+    }
+    v.sel = idx;
+    if (v.max !== null) v.max = idx;
+    save();
+    renderGrid();
+    const tl = openTimeline(idx, cam);
+    $$(".vtile", grid).forEach((t) => t.classList.toggle("sel", +t.dataset.idx === idx));
+    if (tl) await tl.openAt(m.ts, m.source);
+  }
+  state.viewerApi = { openMarker };
+
   await loadFavs().catch(() => {});
   renderGrid();
+  loadMarkers();
+  if (params && params.get && params.get("marker")) {
+    try { await openMarker(await api(`/api/markers/${encodeURIComponent(params.get("marker"))}`)); } catch (e) { showError(e); }
+  }
 
   return {
-    cleanup: () => { stopStreams(); stopTour(); clearInterval(statusTimer); document.removeEventListener("vms-event", onEv); },
-    onHide: () => { stopStreams(); if (tourTimer) { stopTour(); v.resumeTour = true; } },
+    cleanup: () => {
+      stopStreams(); stopTour(); clearInterval(statusTimer);
+      document.removeEventListener("vms-event", onEv); document.removeEventListener("vms-marker", onMk);
+      for (const k of Object.keys(tls)) dropTl(k);
+      if (state.viewerApi?.openMarker === openMarker) state.viewerApi = null;
+    },
+    onHide: () => { stopStreams(); for (const t of Object.values(tls)) t.detach(); if (tourTimer) { stopTour(); v.resumeTour = true; } },
     onShow: () => { renderGrid(); if (v.resumeTour) { v.resumeTour = false; startTour(); } },
   };
 };

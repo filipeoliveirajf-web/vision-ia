@@ -66,6 +66,36 @@ saldo e gráfico; exporta em PDF, Excel e CSV.
 Mapa de **circulação** (por onde as pessoas passam) ou de **permanência** (onde ficam paradas), por
 período, com **comparação** lado a lado com outro período, total de pessoas e permanência média.
 
+## Linha do tempo no mosaico e marcadores
+
+Cada quadro do **Monitoramento** tem a sua própria linha do tempo, sem abrir outra tela. Passe o mouse sobre a
+câmera e clique em **Linha do tempo**: os controles aparecem na parte de baixo do próprio quadro, e os outros
+quadros continuam ao vivo (cada câmera pode estar em um horário diferente).
+
+- **Controles:** reproduzir/pausar (também a barra de espaço), voltar e avançar 10 s, data e hora, velocidades
+  0,5x, 1x, 2x, 4x e 8x, **Voltar ao vivo** e o indicador **AO VIVO** / **GRAVAÇÃO** / **SEM SINAL**.
+- **Linha do tempo:** horas, trechos gravados (azul), períodos sem gravação (faixa escura), eventos (pontos
+  vermelhos, amarelos e cinza por prioridade) e marcadores (bandeiras amarelas). Clique ou arraste para escolher o
+  horário, arraste a régua de cima para andar no tempo, use a roda do mouse (ou **+ / −**) para mudar o zoom
+  (10 min, 1 h, 6 h, 24 h). Clicar num evento abre a gravação 5 s antes dele.
+- **Minimizar** deixa só uma barra fina; **tela cheia** amplia o quadro. Ampliar o quadro com duplo clique ou
+  trocar o formato do mosaico mantém a reprodução.
+- **Origem:** se a câmera também está num DVR/NVR, o botão **Origem** alterna entre as gravações do Vision IA e as
+  do gravador. A reprodução do gravador é sempre em 1x (limitação do protocolo do aparelho).
+- **Carregamento sob demanda:** só o trecho pedido é carregado (por dia na linha do tempo, por arquivo de 5 min no
+  vídeo); o próximo trecho é preparado antes do fim do atual. Se a conexão cair, o sistema tenta de novo sozinho.
+  Quando a gravação chega ao presente, o quadro volta ao vivo sozinho. Em períodos sem gravação, o sistema avisa e
+  pula para a próxima gravação.
+- **Precisão:** o horário de cada arquivo vem do relógio do servidor no momento em que o gravador abre o arquivo;
+  a imagem exibida pode diferir 1 a 2 segundos (um intervalo de quadros-chave da câmera) do horário pedido.
+
+**Marcadores.** O botão **Marcador** guarda o instante exato (ou o instante atual, se o quadro está ao vivo) com
+título, categoria, descrição, operador e data de criação. Por padrão a gravação marcada **não é apagada** pela
+limpeza automática (retenção e espaço em disco só a removem por último, se o disco encher). O módulo **Marcadores**
+lista tudo com filtros por câmera, período, categoria, operador e texto; **Abrir no mosaico** coloca a câmera num
+quadro e começa a reprodução no horário salvo. Cada operador edita e exclui os seus; quem tem a permissão
+*markers.manage* (supervisores e administradores) mexe nos de todos. Criação, alteração e exclusão ficam na auditoria.
+
 ## Reprodução das gravações do DVR/NVR (Intelbras NVD, Hikvision)
 
 Em **Reprodução**, escolha a câmera e, em "Gravações de", o **Gravador**. Funciona para:

@@ -29,7 +29,8 @@ ACTIONS = {
     "placa_cadastrada": "Veículo cadastrado", "placa_alterada": "Veículo alterado", "placa_excluida": "Veículo excluído",
     "placa_corrigida": "Leitura de placa corrigida", "regra_lpr": "Regra de placas alterada",
     "evento_status": "Atendimento de evento", "evento_encaminhado": "Evento encaminhado",
-    "video_exportado": "Vídeo exportado", "relatorio_exportado": "Relatório exportado",
+    "marcador_criado": "Marcador de gravação criado", "marcador_alterado": "Marcador alterado",
+    "marcador_excluido": "Marcador excluído", "video_exportado": "Vídeo exportado", "relatorio_exportado": "Relatório exportado",
     "configuracao": "Configuração alterada", "backup": "Backup", "retencao": "Limpeza por retenção",
 }
 

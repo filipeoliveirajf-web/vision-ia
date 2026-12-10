@@ -66,6 +66,7 @@ app = FastAPI(title=f"{config.APP_NAME} API", version=config.VERSION, lifespan=l
                           "login e permissão do perfil; módulos FACE, LPR, FLOW e HEATMAP exigem licença.")
 from .api_acesso import router as _acesso_router  # noqa: E402
 from .api_operacao import router as _operacao_router  # noqa: E402
+from .marcadores import router as _marcadores_router  # noqa: E402
 from . import saude as _saude  # noqa: E402
 
 _saude.install_middleware(app)
@@ -1529,6 +1530,54 @@ def _camera_recorder(cid: int):
     return cam, dev[0], dev[1]
 
 
+@app.get("/api/cameras/{cid}/timeline")
+def camera_timeline(cid: int, start: float, end: float, dvr: bool = False, ctx=need("playback.view")):
+    """Dados da linha do tempo de uma câmera num intervalo (carregados sob demanda, só o que está na tela):
+    trechos gravados no Vision IA, trechos do gravador (se pedido), eventos e marcadores."""
+    ctx.check_camera(cid)
+    if end <= start or end - start > 3 * 86400:
+        raise HTTPException(400, "Intervalo inválido (máximo 3 dias)")
+    now = time.time()
+    cam = db.one("SELECT * FROM cameras WHERE id = ?", (cid,))
+    seg_len = config.SEGMENT_SECONDS
+    if end > now - 3600:
+        try:
+            recorder.index_camera(cid)
+        except OSError:
+            pass
+    local = []
+    for r in db.query("SELECT path, start_ts, end_ts FROM recordings WHERE camera_id = ? AND start_ts < ? "
+                      "AND COALESCE(end_ts, start_ts + ?) > ? ORDER BY start_ts LIMIT 3000",
+                      (cid, end, seg_len, start)):
+        e = r["end_ts"] or r["start_ts"] + seg_len
+        if e >= now - 45:       # trecho que ainda está sendo gravado: vai até agora
+            e = max(r["start_ts"], min(now, r["start_ts"] + seg_len + 5))
+        local.append({"path": r["path"], "start": r["start_ts"], "end": e})
+    rec_row = db.one("SELECT * FROM recorders WHERE id = ?", (cam["recorder_id"],)) if cam.get("recorder_id") else None
+    device = _device_of(cam, rec_row)
+    nvr_info = {"available": bool(device)}
+    if device and dvr:
+        from . import nvr
+
+        try:
+            nvr_info["segments"] = [{"start": x["start"], "end": x["end"]} for x in
+                                    device[0].find_records(device[1], datetime.fromtimestamp(start),
+                                                           datetime.fromtimestamp(end))]
+        except nvr.RecorderError as e:
+            log.warning("timeline: gravador %s (canal %s): %s", device[0].host, device[1], e)
+            nvr_info.update(segments=[], warning=str(e))
+    ev_sql, ev_args = acesso.event_scope(ctx)
+    evts = db.query("SELECT id, ts, type, title, priority FROM events WHERE camera_id = ? AND ts >= ? AND ts < ?"
+                    + ev_sql + " ORDER BY ts LIMIT 600", (cid, start, end, *ev_args))
+    marks = db.query("SELECT id, ts, title, category, username FROM markers WHERE camera_id = ? AND ts >= ? AND ts < ? "
+                     "ORDER BY ts", (cid, start, end))
+    w = manager.get(cid)
+    status = w.status() if w else {"online": False}
+    return {"camera": {"id": cid, "name": cam["name"], "enabled": bool(cam["enabled"]), "record": bool(cam["record"]),
+                       "online": bool(status.get("online")), "error": status.get("live_error")},
+            "start": start, "end": end, "now": now, "local": local, "nvr": nvr_info, "events": evts, "markers": marks}
+
+
 @app.get("/api/cameras/{cid}/dvr/records")
 def dvr_records(cid: int, date: str, ctx=need("playback.view")):
     from . import nvr
@@ -1851,3 +1900,4 @@ def _health_provider() -> dict:
 # Rotas da plataforma (depois das antigas: /api/events/stream precisa vir antes de /api/events/{id})
 app.include_router(_acesso_router)
 app.include_router(_operacao_router)
+app.include_router(_marcadores_router)

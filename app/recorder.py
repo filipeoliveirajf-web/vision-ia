@@ -31,32 +31,48 @@ def _ffmpeg_input_args(url: str) -> list[str]:
     return args + ["-fflags", "+genpts", "-i", url]
 
 
+def _index_cam_dir(cam_dir, full: bool = False):
+    recent = {datetime.now().strftime("%Y%m%d"), datetime.fromtimestamp(time.time() - 86400).strftime("%Y%m%d")}
+    cam_id = int(cam_dir.name)
+    rows = []
+    for day in (d for d in cam_dir.iterdir() if d.is_dir() and (full or d.name in recent)):
+        for f in day.glob("*.mp4"):
+            try:
+                start = datetime.strptime(f.parent.name + f.stem, "%Y%m%d%H%M%S").timestamp()
+                st = f.stat()
+            except (ValueError, FileNotFoundError):
+                continue
+            rows.append((cam_id, f.relative_to(config.RECORDINGS_DIR).as_posix(), start, st.st_mtime, st.st_size))
+    if rows:
+        with db.transaction() as c:
+            c.executemany(
+                """INSERT INTO recordings (camera_id, path, start_ts, end_ts, size) VALUES (?,?,?,?,?)
+                   ON CONFLICT(path) DO UPDATE SET end_ts=excluded.end_ts, size=excluded.size""", rows)
+
+
 def index_recordings(full: bool = False):
     """Registra no banco os segmentos gravados (início, fim e tamanho).
 
     Normalmente só olha as pastas de hoje e de ontem (as outras não mudam mais): com 100 câmeras e
     15 dias são centenas de milhares de arquivos. full=True confere tudo (ao iniciar o servidor).
     """
-    recent = {datetime.now().strftime("%Y%m%d"), datetime.fromtimestamp(time.time() - 86400).strftime("%Y%m%d")}
     for cam_dir in config.RECORDINGS_DIR.iterdir():
-        if not cam_dir.is_dir() or not cam_dir.name.isdigit():
-            continue
-        cam_id = int(cam_dir.name)
-        days = [d for d in cam_dir.iterdir() if d.is_dir() and (full or d.name in recent)]
-        rows = []
-        for day in days:
-            for f in day.glob("*.mp4"):
-                try:
-                    start = datetime.strptime(f.parent.name + f.stem, "%Y%m%d%H%M%S").timestamp()
-                    st = f.stat()
-                except (ValueError, FileNotFoundError):
-                    continue
-                rows.append((cam_id, f.relative_to(config.RECORDINGS_DIR).as_posix(), start, st.st_mtime, st.st_size))
-        if rows:
-            with db.transaction() as c:
-                c.executemany(
-                    """INSERT INTO recordings (camera_id, path, start_ts, end_ts, size) VALUES (?,?,?,?,?)
-                       ON CONFLICT(path) DO UPDATE SET end_ts=excluded.end_ts, size=excluded.size""", rows)
+        if cam_dir.is_dir() and cam_dir.name.isdigit():
+            _index_cam_dir(cam_dir, full)
+
+
+_last_cam_index: dict[int, float] = {}
+
+
+def index_camera(cam_id: int, min_interval: float = 5.0):
+    """Atualiza o índice de uma câmera só (a linha do tempo precisa ver o trecho que acabou de começar)."""
+    now = time.time()
+    if now - _last_cam_index.get(cam_id, 0) < min_interval:
+        return
+    _last_cam_index[cam_id] = now
+    d = config.RECORDINGS_DIR / str(cam_id)
+    if d.is_dir():
+        _index_cam_dir(d)
 
 
 def min_free_bytes() -> int:
@@ -64,6 +80,15 @@ def min_free_bytes() -> int:
         return int(config.MIN_FREE_GB * 1024 ** 3)
     total = shutil.disk_usage(config.RECORDINGS_DIR).total
     return int(min(50 * 1024 ** 3, max(2 * 1024 ** 3, total * 0.03)))
+
+
+# Gravação marcada pelo operador (com "manter"): não é apagada pela limpeza por dias; no aperto de disco é a última a sair
+PROTECTED_SQL = ("EXISTS (SELECT 1 FROM markers m WHERE m.keep = 1 AND m.camera_id = recordings.camera_id "
+                 "AND m.ts BETWEEN recordings.start_ts - 60 AND COALESCE(recordings.end_ts, recordings.start_ts + 600) + 60)")
+
+
+def _has_protected() -> bool:
+    return bool(db.one("SELECT 1 AS x FROM markers WHERE keep = 1 LIMIT 1"))
 
 
 def enforce_space():
@@ -80,8 +105,9 @@ def enforce_space():
     if not over:
         return
     deleted = 0
+    protect = _has_protected()
     while True:
-        batch = db.query("SELECT id, path, size FROM recordings ORDER BY start_ts LIMIT 200")
+        batch = db.query(f"SELECT id, path, size FROM recordings ORDER BY {PROTECTED_SQL if protect else '0'}, start_ts LIMIT 200")
         if not batch:
             break
         for rec in batch:
@@ -103,7 +129,8 @@ def enforce_space():
 def enforce_retention():
     """Apaga gravações antigas (por dias)."""
     cutoff = time.time() - config.RETENTION_DAYS * 86400
-    for rec in db.query("SELECT id, path FROM recordings WHERE start_ts < ?", (cutoff,)):
+    keep = f" AND NOT {PROTECTED_SQL}" if _has_protected() else ""
+    for rec in db.query("SELECT id, path FROM recordings WHERE start_ts < ?" + keep, (cutoff,)):
         _delete(rec)
     enforce_space()
     # Remove pastas de dias vazias

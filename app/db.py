@@ -220,6 +220,27 @@ CREATE TABLE IF NOT EXISTS plate_passages (
 );
 CREATE INDEX IF NOT EXISTS idx_passages_ts ON plate_passages(ts);
 CREATE INDEX IF NOT EXISTS idx_passages_plate ON plate_passages(plate, ts);
+CREATE TABLE IF NOT EXISTS markers (
+    id TEXT PRIMARY KEY,                 -- identificador único (uuid)
+    camera_id INTEGER NOT NULL,
+    camera_name TEXT NOT NULL,           -- nome na hora do registro (continua valendo se a câmera for renomeada)
+    company_id INTEGER,
+    ts REAL NOT NULL,                    -- instante exato da gravação (epoch, segundos)
+    source TEXT NOT NULL DEFAULT 'local',  -- local (Vision IA) / dvr (gravador)
+    recording_path TEXT,                 -- trecho gravado que cobria o instante
+    user_id INTEGER,
+    username TEXT NOT NULL,
+    operator_name TEXT,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT 'ocorrencia',
+    keep INTEGER NOT NULL DEFAULT 1,     -- 1 = a gravação não é apagada pela limpeza automática
+    created_at REAL NOT NULL,
+    updated_at REAL
+);
+CREATE INDEX IF NOT EXISTS idx_markers_cam ON markers(camera_id, ts);
+CREATE INDEX IF NOT EXISTS idx_markers_ts ON markers(ts);
+CREATE INDEX IF NOT EXISTS idx_markers_company ON markers(company_id, ts);
 CREATE TABLE IF NOT EXISTS system_metrics (
     ts INTEGER PRIMARY KEY,
     data TEXT NOT NULL
