@@ -1,0 +1,274 @@
+"""Perfis, permissões, isolamento por empresa e escopo de câmeras.
+
+Cada requisição autenticada vira um `Ctx`: usuário, permissões efetivas, empresa e as câmeras que ele
+pode ver. Todas as rotas da API usam `need("permissao")`, que também confere a licença do módulo
+correspondente (FACE, LPR, FLOW, HEATMAP ou CORE).
+
+Superadministrador: vê todas as empresas (pode filtrar uma com o cabeçalho X-Empresa).
+Demais perfis: sempre presos à própria empresa e, se configurado, a câmeras/setores/unidades.
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+
+from fastapi import Depends, HTTPException, Request
+
+from . import db
+
+# ------------------------------------------------------------------ permissões
+PERMISSIONS = {
+    "dashboard.view": "Ver o painel",
+    "live.view": "Assistir ao vivo",
+    "ptz.control": "Mover câmeras PTZ",
+    "ptz.manage": "Gravar presets de PTZ",
+    "playback.view": "Assistir gravações",
+    "recordings.export": "Exportar vídeos",
+    "cameras.view": "Ver câmeras e gravadores",
+    "cameras.manage": "Cadastrar e alterar câmeras e gravadores",
+    "analytics.manage": "Configurar analíticos (zonas, linhas, sensibilidade)",
+    "events.view": "Ver eventos",
+    "events.handle": "Atender eventos (reconhecer, comentar, encerrar)",
+    "events.assign": "Encaminhar eventos para outra pessoa",
+    "face.view": "Ver eventos e cadastro facial",
+    "face.manage": "Cadastrar e excluir pessoas (biometria)",
+    "face.validate": "Validar correspondências faciais",
+    "face.config": "Definir finalidade, base legal e retenção (LGPD)",
+    "lpr.view": "Ver leituras de placas e veículos",
+    "lpr.manage": "Cadastrar veículos, listas e regras",
+    "lpr.review": "Revisar e corrigir leituras",
+    "flow.view": "Ver contagens e fluxo",
+    "heatmap.view": "Ver mapas de calor",
+    "reports.view": "Ver relatórios",
+    "reports.export": "Exportar relatórios (PDF, Excel, CSV)",
+    "users.view": "Ver usuários",
+    "users.manage": "Cadastrar usuários e permissões",
+    "companies.manage": "Cadastrar empresas e unidades",
+    "license.view": "Ver licença",
+    "license.manage": "Instalar e renovar licenças",
+    "audit.view": "Ver auditoria",
+    "servers.view": "Ver saúde dos servidores",
+    "settings.manage": "Configurações do servidor, desempenho e backup",
+}
+
+# Módulo licenciado que cada permissão exige
+PERM_MODULE = {p: ("FACE" if p.startswith("face.") else "LPR" if p.startswith("lpr.") else
+                   "FLOW" if p.startswith("flow.") else "HEATMAP" if p.startswith("heatmap.") else "CORE")
+               for p in PERMISSIONS}
+# Leitura não exige licença em dia (o ao vivo e as gravações nunca param por causa da licença)
+READ_ONLY_CORE = {"dashboard.view", "live.view", "ptz.control", "playback.view", "recordings.export", "cameras.view",
+                  "events.view", "events.handle", "events.assign", "users.view", "license.view", "license.manage",
+                  "audit.view", "servers.view", "reports.view", "reports.export"}
+
+ALL = set(PERMISSIONS)
+ROLES = {
+    "superadmin": {"name": "Superadministrador", "perms": ALL},
+    "admin_empresa": {"name": "Administrador da empresa", "perms": ALL - {"companies.manage", "license.manage",
+                                                                          "settings.manage"}},
+    "supervisor": {"name": "Supervisor de segurança", "perms": {
+        "dashboard.view", "live.view", "ptz.control", "ptz.manage", "playback.view", "recordings.export",
+        "cameras.view", "analytics.manage", "events.view", "events.handle", "events.assign", "face.view",
+        "face.validate", "lpr.view", "lpr.manage", "lpr.review", "flow.view", "heatmap.view", "reports.view",
+        "reports.export", "users.view", "servers.view"}},
+    "operador": {"name": "Operador de CFTV", "perms": {
+        "dashboard.view", "live.view", "ptz.control", "playback.view", "cameras.view", "events.view",
+        "events.handle", "face.view", "lpr.view", "lpr.review", "flow.view", "heatmap.view"}},
+    "analista": {"name": "Analista", "perms": {
+        "dashboard.view", "playback.view", "cameras.view", "events.view", "lpr.view", "flow.view",
+        "heatmap.view", "reports.view", "reports.export", "servers.view"}},
+    "auditor": {"name": "Auditor", "perms": {
+        "dashboard.view", "cameras.view", "events.view", "reports.view", "reports.export", "users.view",
+        "license.view", "audit.view", "servers.view"}},
+    "leitura": {"name": "Somente leitura", "perms": {"dashboard.view", "live.view", "cameras.view", "events.view"}},
+}
+ROLE_ORDER = list(ROLES)
+
+
+def role_rank(role: str) -> int:
+    return ROLE_ORDER.index(role) if role in ROLE_ORDER else len(ROLE_ORDER)
+
+
+# ------------------------------------------------------------------ contexto da requisição
+@dataclass
+class Ctx:
+    user: dict
+    perms: set
+    company_id: int | None          # None = superadministrador vendo todas as empresas
+    scope: dict = field(default_factory=dict)
+    ip: str = ""
+    _cams: set | None = None
+    _loaded: bool = False
+
+    @property
+    def superadmin(self) -> bool:
+        return self.user["role"] == "superadmin"
+
+    @property
+    def username(self) -> str:
+        return self.user["username"]
+
+    def can(self, perm: str) -> bool:
+        if perm not in self.perms:
+            return False
+        from . import licenca
+
+        mod = PERM_MODULE.get(perm, "CORE")
+        if mod == "CORE":
+            return perm in READ_ONLY_CORE or licenca.core_writable()
+        return licenca.module_ok(mod, self.company_id or self.user.get("company_id"))
+
+    def require(self, perm: str):
+        if perm not in self.perms:
+            raise HTTPException(403, f"Sem permissão: {PERMISSIONS.get(perm, perm)}")
+        if not self.can(perm):
+            mod = PERM_MODULE.get(perm, "CORE")
+            raise HTTPException(402, f"Recurso não licenciado ou licença vencida (módulo {mod}). "
+                                     "Veja Configurações → Licenciamento.")
+
+    # ---------------------------------------------------------- câmeras visíveis
+    def camera_ids(self) -> set | None:
+        """Ids das câmeras que o usuário pode ver (None = todas, só para superadmin sem filtro)."""
+        if self._loaded:
+            return self._cams
+        self._loaded = True
+        cams = self.scope.get("cameras")
+        sectors = self.scope.get("sectors")
+        units = self.scope.get("units")
+        if self.company_id is None and not (cams or sectors or units):
+            self._cams = None
+            return None
+        sql, args = "SELECT id FROM cameras WHERE 1=1", []
+        if self.company_id is not None:
+            sql += " AND company_id = ?"
+            args.append(self.company_id)
+        rows = db.query(sql, tuple(args))
+        ids = {r["id"] for r in rows}
+        if cams or sectors or units:
+            allowed = set(cams or [])
+            if sectors or units:
+                q, a = "SELECT id FROM cameras WHERE 0", []
+                if sectors:
+                    q += f" OR sector IN ({','.join('?' * len(sectors))})"
+                    a += list(sectors)
+                if units:
+                    q += f" OR unit_id IN ({','.join('?' * len(units))})"
+                    a += list(units)
+                allowed |= {r["id"] for r in db.query(q, tuple(a))}
+            ids &= allowed
+        self._cams = ids
+        return ids
+
+    def check_camera(self, cid: int):
+        ids = self.camera_ids()
+        if ids is not None and cid not in ids:
+            raise HTTPException(404, "Câmera não encontrada")
+        if not db.one("SELECT id FROM cameras WHERE id = ?", (cid,)):
+            raise HTTPException(404, "Câmera não encontrada")
+
+    def camera_sql(self, column: str = "camera_id") -> tuple[str, list]:
+        """Trecho SQL para filtrar por câmeras visíveis (ex.: em eventos)."""
+        ids = self.camera_ids()
+        if ids is None:
+            return "", []
+        if not ids:
+            return f" AND {column} IN (-1)", []
+        return f" AND {column} IN ({','.join('?' * len(ids))})", sorted(ids)
+
+    def company_sql(self, column: str = "company_id") -> tuple[str, list]:
+        """Trecho SQL para cadastros da empresa (pessoas, placas, gravadores...)."""
+        if self.company_id is None:
+            return "", []
+        return f" AND ({column} = ?)", [self.company_id]
+
+    def own_company(self, company_id: int | None):
+        """Confere se o registro pertence à empresa do usuário."""
+        if self.company_id is not None and company_id not in (self.company_id,):
+            raise HTTPException(404, "Registro não encontrado")
+
+    def new_company_id(self) -> int | None:
+        """Empresa para novos cadastros."""
+        if self.company_id is not None:
+            return self.company_id
+        from . import empresas
+
+        return empresas.default_company_id()
+
+    def event_type_ok(self, type_: str) -> bool:
+        if type_.startswith("rosto"):
+            return self.can("face.view")
+        if type_.startswith("placa"):
+            return self.can("lpr.view")
+        return True
+
+
+def build(request: Request | None, user: dict, company_header: str | None = None) -> Ctx:
+    role = ROLES.get(user["role"]) or ROLES["leitura"]
+    scope = {}
+    try:
+        scope = json.loads(user.get("scope") or "{}")
+    except ValueError:
+        pass
+    company = user.get("company_id")
+    if user["role"] == "superadmin":
+        company = None
+        if company_header and str(company_header).isdigit():
+            company = int(company_header)
+    elif company is None:
+        from . import empresas
+
+        company = empresas.default_company_id()
+    ip = request.client.host if request is not None and request.client else ""
+    return Ctx(user=user, perms=set(role["perms"]), company_id=company, scope=scope, ip=ip)
+
+
+def ctx_from_request(request: Request) -> Ctx:
+    from . import auth
+
+    user = auth.current_user(request)
+    return build(request, user, request.headers.get("x-empresa") or request.query_params.get("empresa"))
+
+
+def need(*perms: str):
+    """Dependência FastAPI: exige login e todas as permissões indicadas (e a licença do módulo)."""
+
+    def dep(request: Request) -> Ctx:
+        ctx = ctx_from_request(request)
+        for p in perms:
+            ctx.require(p)
+        return ctx
+
+    return Depends(dep)
+
+
+def need_any(*perms: str):
+    """Exige ao menos uma das permissões."""
+
+    def dep(request: Request) -> Ctx:
+        ctx = ctx_from_request(request)
+        if not any(ctx.can(p) for p in perms):
+            for p in perms:
+                if p in ctx.perms:
+                    ctx.require(p)
+            raise HTTPException(403, "Sem permissão")
+        return ctx
+
+    return Depends(dep)
+
+
+def event_scope(ctx) -> tuple[str, list]:
+    """Eventos visíveis: câmeras permitidas, empresa e módulos licenciados (rostos e placas)."""
+    sql, args = "", []
+    ids = ctx.camera_ids()
+    if ids is not None:
+        cams = sorted(ids) or [-1]
+        sql += f" AND (camera_id IN ({','.join('?' * len(cams))})"
+        args += cams
+        if ctx.company_id is not None:
+            sql += " OR (camera_id IS NULL AND (company_id = ? OR company_id IS NULL))"
+            args.append(ctx.company_id)
+        sql += ")"
+    if not ctx.can("face.view"):
+        sql += " AND type NOT LIKE 'rosto%'"
+    if not ctx.can("lpr.view"):
+        sql += " AND type NOT LIKE 'placa%'"
+    return sql, args

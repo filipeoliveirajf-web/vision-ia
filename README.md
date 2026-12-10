@@ -8,7 +8,7 @@ genéricas ONVIF…), mesmo câmeras simples sem inteligência embarcada.
 
 | Recurso | Como funciona |
 |---|---|
-| Visualização | Mosaicos de 1, 4, 6, 8, 9, 10, 13, 16 e 25 câmeras (com quadros grandes e pequenos), lista de câmeras por grupo, arrastar e soltar, favoritos e tour automático; todas as câmeras por uma única conexão |
+| Visualização | Mosaicos de 1, 4, 6, 8, 9, 10, 13, 16, 25 e 36 câmeras (com quadros grandes e pequenos), lista de câmeras por grupo, arrastar e soltar, favoritos e tour automático; todas as câmeras por uma única conexão |
 | Multitelas | Botão "Nova janela" abre mosaicos extras para arrastar a outros monitores (cada janela com mosaico próprio; reabre nas mesmas posições) |
 | DVR/NVR | Adiciona todas as câmeras do gravador de uma vez com os nomes cadastrados nele (Intelbras/Dahua, Hikvision; outras marcas via ONVIF) e assiste/exporta as gravações do próprio aparelho (Intelbras/Dahua e Hikvision) |
 | PTZ | Setas, zoom, foco, íris, velocidade e presets: comando nativo Intelbras/Dahua (também pelo canal do NVR), ISAPI Hikvision ou ONVIF, escolhido automaticamente |
@@ -24,7 +24,15 @@ genéricas ONVIF…), mesmo câmeras simples sem inteligência embarcada.
 | Eventos | Tudo com foto, com filtros e busca (placa, nome…) |
 | Alertas | Pop-up com foto (e botão "Ver ao vivo") para rostos e cercas virtuais, notificações no canto inferior direito, som e notificação do Windows; configurável em Sistema |
 | Câmeras | Busca automática na rede (ONVIF e portas típicas) e cadastro só com IP, usuário e senha: o endereço RTSP é **detectado direto na câmera, sem precisar de ONVIF** (testa os caminhos de ~30 fabricantes: Intelbras/Dahua, Hikvision, Ezviz, Uniview, TP-Link Tapo/VIGI, Reolink, Xiongmai/iCSee, genéricas chinesas, V380/Yoosee, Hanwha, Axis, Foscam, Vivotek, Milesight, Bosch, Panasonic, Grandstream…), montado pela marca escolhida, detectado pelo ONVIF ou digitado |
-| Usuários | Login, perfis administrador e operador |
+| Plataforma (0.12) | **Multiempresa** (empresas, unidades, prédio/pavimento/setor), **7 perfis** com permissões por módulo e acesso limitado por câmera, setor ou unidade, **MFA** (TOTP), política de senha, bloqueio por tentativas, sessões revogáveis e **auditoria** |
+| Licenciamento | Licença assinada por instalação, sem internet, com módulos **CORE, FACE, LPR, FLOW e HEATMAP**, limites de câmeras/usuários/empresas e avaliação de 30 dias |
+| Central de eventos | Categoria, prioridade, situação (novo, em atendimento, encaminhado, resolvido, falso positivo, encerrado), responsável, comentários e histórico |
+| Vision LPR | Listas com validade, regras de alerta por câmera/setor/sentido, entradas e saídas com permanência, veículos no local, revisão e correção humana |
+| Vision Face | Política LGPD obrigatória, correspondência candidata com validação humana, validade do cadastro, exportação e exclusão dos dados do titular |
+| Vision Flow / Heatmap | Fluxo por hora, dia, semana e mês; mapa de circulação e de permanência com comparação de períodos |
+| Relatórios | PDF, Excel e CSV (eventos, placas, entradas/saídas, fluxo, disponibilidade, resumo, auditoria) |
+| Servidores e dispositivos | CPU, memória, disco, GPU, fila da IA, latência e disponibilidade das câmeras, alertas de infraestrutura, `/metrics` para Prometheus |
+| Operação | Backup diário automático e restauração, HTTPS opcional, Docker com Prometheus/Grafana, API documentada em `/api/docs` |
 
 ## Servidor e Cliente
 
@@ -97,7 +105,7 @@ também `mono-mcs` e as bibliotecas Windows Forms do Mono). Só o Cliente: `./in
 
 ## Como rodar no Linux (desenvolvimento)
 
-Requisitos: Python 3.10+ e FFmpeg instalados.
+Requisitos: Python 3.12+ e FFmpeg instalados. Para servidores Linux, prefira o Docker (veja [docs/INSTALACAO.md](docs/INSTALACAO.md)).
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
@@ -184,30 +192,50 @@ comercial: os modelos são arquivos `.onnx` substituíveis em `models/`.
 
 ## LGPD
 
-Rosto é dado biométrico, considerado **dado pessoal sensível** pela LGPD. Para usar o reconhecimento
-facial, tenha base legal (ex.: consentimento, prevenção a fraudes e segurança do titular), sinalize o
-monitoramento, limite o acesso (perfis de usuário) e defina a retenção. Placas de veículos também são
-dados pessoais quando associadas a pessoas.
+Rosto é dado biométrico, considerado **dado pessoal sensível** pela LGPD. O Vision IA só liga o
+reconhecimento facial depois de registrada a política de uso (finalidade, base legal, encarregado,
+retenção), trata os resultados como correspondências candidatas com validação humana e permite
+exportar e excluir os dados de cada titular. Detalhes em [docs/SEGURANCA_LGPD.md](docs/SEGURANCA_LGPD.md).
+
+## Documentação
+
+| Documento | Conteúdo |
+|---|---|
+| [docs/INSTALACAO.md](docs/INSTALACAO.md) | Windows, Docker, código-fonte, HTTPS, variáveis, dados de demonstração |
+| [docs/ADMINISTRACAO.md](docs/ADMINISTRACAO.md) | Empresas, usuários e perfis, senhas e MFA, licença, backup/restauração, monitoramento, auditoria |
+| [docs/OPERACAO.md](docs/OPERACAO.md) | Dashboard, monitoramento, central de eventos, LPR, Face, Flow, Heatmap, relatórios |
+| [docs/SEGURANCA_LGPD.md](docs/SEGURANCA_LGPD.md) | Controles de segurança e LGPD |
+| [docs/ARQUITETURA.md](docs/ARQUITETURA.md) | Arquitetura, API e diferenças em relação ao prompt mestre |
+| [docs/LICENCIAMENTO_FORNECEDOR.md](docs/LICENCIAMENTO_FORNECEDOR.md) | Emissão e controle de licenças (fornecedor) |
+
+Testes: `pip install -r requirements-dev.txt && python -m pytest`.
 
 ## Estrutura
 
 ```
 app/
-  main.py        API e servidor web
-  camera.py      leitura das câmeras, ao vivo e ciclo de vida
-  recorder.py    gravação (FFmpeg), indexação e retenção
-  analytics.py   regras: áreas, linhas, contagem, placas, rostos
-  events.py      eventos com foto e envio em tempo real
-  ai/            detector, rastreamento, rostos, placas
-web/             interface (HTML/CSS/JS sem etapa de build)
-scripts/         download dos modelos
+  main.py          API: câmeras, ao vivo, gravações, analíticos, eventos, pessoas, placas
+  api_acesso.py    login, MFA, usuários, empresas, unidades, licença, auditoria
+  api_operacao.py  central de eventos, dispositivos, servidores, LPR, LGPD, relatórios, backup, /metrics
+  acesso.py        perfis, permissões e escopo por empresa/setor/câmera
+  licenca.py       licença assinada e módulos
+  seguranca.py     cifra das credenciais, política de senha, TOTP, limites
+  saude.py         métricas, latência, disponibilidade e alertas de infraestrutura
+  camera.py, stream.py, recorder.py   captura, gravação e reconexão
+  analytics.py, ai/                    analíticos e motor de IA
+web/               interface (HTML/CSS/JS sem etapa de build)
+client/            Vision IA Cliente (Windows, WebView2)
+installer/         instaladores Windows (NSIS)
+deploy/            Prometheus e Grafana (docker compose)
+scripts/           modelos de IA, licenças (fornecedor), dados de demonstração
+tests/             testes automatizados (pytest)
+docs/              manuais
 ```
 
 ## Próximos passos sugeridos
 
-- Descoberta automática de câmeras ONVIF na rede e controle PTZ.
-- Ao vivo em WebRTC (menor atraso e menos banda que o MJPEG atual).
+- Ao vivo em WebRTC (menor atraso e menos banda).
+- PostgreSQL e vários servidores com failover para instalações muito grandes.
+- Recuperação de senha por e-mail; notificações (WhatsApp, Telegram, e-mail) e integração com cancelas/portões.
 - Gravação por evento e pré-alarme.
-- Notificações (WhatsApp, Telegram, e-mail) e integração com cancelas/portões.
 - Aplicativo para celular.
-- Instalador para Windows e serviço do sistema.

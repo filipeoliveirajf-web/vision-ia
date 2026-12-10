@@ -109,10 +109,126 @@ CREATE TABLE IF NOT EXISTS views (
     data TEXT NOT NULL,
     created_at REAL NOT NULL
 );
+-- ===== plataforma (0.12): empresas, acesso, auditoria, licenças, saúde, atendimento =====
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
+CREATE TABLE IF NOT EXISTS companies (
+    id INTEGER PRIMARY KEY,
+    name TEXT UNIQUE NOT NULL,
+    document TEXT,
+    contact TEXT,
+    modules TEXT,                      -- JSON: módulos contratados (NULL = todos os da licença)
+    max_cameras INTEGER,
+    retention_days INTEGER,            -- retenção de eventos/evidências (NULL = padrão do servidor)
+    face_policy TEXT NOT NULL DEFAULT '{}',   -- finalidade, base legal, retenção, perfis (LGPD)
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS units (
+    id INTEGER PRIMARY KEY,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    address TEXT,
+    created_at REAL NOT NULL,
+    UNIQUE (company_id, name)
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at REAL NOT NULL,
+    last_seen REAL NOT NULL,
+    expires REAL NOT NULL,
+    ip TEXT,
+    agent TEXT,
+    revoked INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+CREATE TABLE IF NOT EXISTS audit (
+    id INTEGER PRIMARY KEY,
+    ts REAL NOT NULL,
+    user_id INTEGER,
+    username TEXT,
+    company_id INTEGER,
+    ip TEXT,
+    action TEXT NOT NULL,
+    target TEXT,
+    details TEXT NOT NULL DEFAULT '{}',
+    ok INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit(ts);
+CREATE INDEX IF NOT EXISTS idx_audit_company ON audit(company_id, ts);
+CREATE TABLE IF NOT EXISTS license_history (
+    id INTEGER PRIMARY KEY,
+    ts REAL NOT NULL,
+    action TEXT NOT NULL,
+    text TEXT NOT NULL,
+    username TEXT,
+    details TEXT NOT NULL DEFAULT '{}'
+);
+CREATE TABLE IF NOT EXISTS camera_health (
+    id INTEGER PRIMARY KEY,
+    camera_id INTEGER NOT NULL,
+    ts REAL NOT NULL,
+    online INTEGER NOT NULL,
+    error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_health_cam ON camera_health(camera_id, ts);
+CREATE TABLE IF NOT EXISTS event_notes (
+    id INTEGER PRIMARY KEY,
+    event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    ts REAL NOT NULL,
+    username TEXT,
+    action TEXT NOT NULL,     -- comentario / status / encaminhado / validacao / correcao
+    text TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_notes_event ON event_notes(event_id);
+CREATE TABLE IF NOT EXISTS lpr_rules (
+    id INTEGER PRIMARY KEY,
+    company_id INTEGER,
+    name TEXT NOT NULL,
+    lists TEXT NOT NULL DEFAULT '["bloqueada"]',   -- bloqueada / monitorada / permitida / nao_cadastrada
+    cameras TEXT,                                  -- JSON de ids (NULL = todas)
+    sector TEXT,
+    direction TEXT NOT NULL DEFAULT 'ambos',       -- entrada / saida / ambos
+    priority TEXT NOT NULL DEFAULT 'alta',
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS plate_corrections (
+    id INTEGER PRIMARY KEY,
+    ts REAL NOT NULL,
+    camera_id INTEGER,
+    read_ts REAL,
+    original TEXT NOT NULL,
+    corrected TEXT NOT NULL,
+    username TEXT,
+    event_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS plate_passages (
+    id INTEGER PRIMARY KEY,
+    ts REAL NOT NULL,
+    camera_id INTEGER,
+    company_id INTEGER,
+    plate TEXT NOT NULL,
+    direction TEXT NOT NULL DEFAULT 'ambos',      -- entrada / saida / ambos
+    list TEXT,
+    owner TEXT,
+    entry_ts REAL,                                 -- na saída: horário da entrada correspondente
+    stay_s REAL                                    -- tempo de permanência (saída - entrada)
+);
+CREATE INDEX IF NOT EXISTS idx_passages_ts ON plate_passages(ts);
+CREATE INDEX IF NOT EXISTS idx_passages_plate ON plate_passages(plate, ts);
+CREATE TABLE IF NOT EXISTS system_metrics (
+    ts INTEGER PRIMARY KEY,
+    data TEXT NOT NULL
+);
 """
 
 # Colunas adicionadas depois da primeira versão (atualização automática do banco)
 MIGRATIONS = [
+    ("camera_health", "latency_ms", "REAL"),
     ("cameras", "group_name", "TEXT NOT NULL DEFAULT 'Grupo Padrão'"),
     ("cameras", "onvif_port", "INTEGER NOT NULL DEFAULT 80"),
     ("cameras", "recorder_id", "INTEGER"),
@@ -121,6 +237,69 @@ MIGRATIONS = [
     ("cameras", "analytics_stream", "TEXT NOT NULL DEFAULT 'sub'"),   # sub / main
     ("events", "ack_ts", "REAL"),                                     # quando o alerta foi reconhecido
     ("events", "ack_by", "TEXT"),
+    # 0.12: plataforma multiempresa, perfis, atendimento de eventos
+    ("users", "company_id", "INTEGER"),
+    ("users", "full_name", "TEXT"),
+    ("users", "email", "TEXT"),
+    ("users", "active", "INTEGER NOT NULL DEFAULT 1"),
+    ("users", "scope", "TEXT NOT NULL DEFAULT '{}'"),          # câmeras/setores/unidades permitidos
+    ("users", "mfa_secret", "TEXT"),
+    ("users", "mfa_enabled", "INTEGER NOT NULL DEFAULT 0"),
+    ("users", "recovery_codes", "TEXT"),
+    ("users", "must_change", "INTEGER NOT NULL DEFAULT 0"),
+    ("users", "password_changed_at", "REAL"),
+    ("users", "last_login", "REAL"),
+    ("cameras", "company_id", "INTEGER"),
+    ("cameras", "unit_id", "INTEGER"),
+    ("cameras", "building", "TEXT"),
+    ("cameras", "floor", "TEXT"),
+    ("cameras", "sector", "TEXT"),
+    ("cameras", "area", "TEXT"),
+    ("cameras", "purpose", "TEXT"),
+    ("cameras", "location", "TEXT"),
+    ("cameras", "notes", "TEXT"),
+    ("events", "company_id", "INTEGER"),
+    ("events", "category", "TEXT"),
+    ("events", "priority", "TEXT"),
+    ("events", "status", "TEXT NOT NULL DEFAULT 'novo'"),      # novo/em_atendimento/encaminhado/encerrado
+    ("events", "assigned_to", "TEXT"),
+    ("events", "closed_ts", "REAL"),
+    ("events", "closed_by", "TEXT"),
+    ("events", "validation", "TEXT"),                          # confirmado / descartado (revisão humana)
+    ("persons", "company_id", "INTEGER"),
+    ("persons", "legal_basis", "TEXT"),
+    ("persons", "purpose", "TEXT"),
+    ("persons", "consent", "INTEGER NOT NULL DEFAULT 0"),
+    ("persons", "expires_at", "REAL"),
+    ("plates", "company_id", "INTEGER"),
+    ("plates", "model", "TEXT"),
+    ("plates", "color", "TEXT"),
+    ("plates", "unit", "TEXT"),
+    ("plates", "valid_until", "REAL"),
+    ("recorders", "company_id", "INTEGER"),
+    ("recorders", "unit_id", "INTEGER"),
+]
+
+# Ajustes de dados feitos uma vez (depois das colunas novas)
+DATA_MIGRATIONS = [
+    ("perfis_012", [
+        "UPDATE users SET role = 'superadmin' WHERE role = 'admin'",
+        "UPDATE users SET password_changed_at = created_at WHERE password_changed_at IS NULL",
+    ]),
+    ("eventos_012", [
+        "UPDATE events SET category = CASE WHEN type LIKE 'placa%' THEN 'lpr' WHEN type LIKE 'rosto%' THEN 'face' "
+        "WHEN type LIKE 'camera%' THEN 'dispositivo' WHEN type = 'linha' THEN 'fluxo' ELSE 'seguranca' END "
+        "WHERE category IS NULL",
+        "UPDATE events SET priority = CASE WHEN type IN ('intrusao','placa_bloqueada','rosto_bloqueado',"
+        "'camera_offline') THEN 'alta' WHEN type IN ('lotacao','permanencia','rosto_desconhecido') THEN 'media' "
+        "ELSE 'baixa' END WHERE priority IS NULL",
+        "UPDATE events SET status = 'encerrado' WHERE acknowledged = 1 OR type IN ('placa','linha','camera_online',"
+        "'rosto_conhecido')",
+        "UPDATE events SET assigned_to = ack_by WHERE ack_by IS NOT NULL AND assigned_to IS NULL",
+        "CREATE INDEX IF NOT EXISTS idx_events_company ON events(company_id, ts)",
+        "CREATE INDEX IF NOT EXISTS idx_events_status ON events(status, ts)",
+        "CREATE INDEX IF NOT EXISTS idx_cameras_company ON cameras(company_id)",
+    ]),
 ]
 
 
@@ -142,6 +321,14 @@ def init():
             cols = {r[1] for r in conn().execute(f"PRAGMA table_info({table})")}
             if column not in cols:
                 conn().execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+        conn().commit()
+        done = {r[0] for r in conn().execute("SELECT key FROM settings WHERE key LIKE 'migracao:%'")}
+        for name, statements in DATA_MIGRATIONS:
+            if f"migracao:{name}" in done:
+                continue
+            for sql in statements:
+                conn().execute(sql)
+            conn().execute("INSERT INTO settings (key, value) VALUES (?, ?)", (f"migracao:{name}", str(time.time())))
         conn().commit()
 
 

@@ -1,0 +1,58 @@
+# Licenciamento (uso do fornecedor)
+
+As licenças são arquivos `.vlic` assinados com **Ed25519**. O servidor do cliente tem só a chave
+**pública** (`app/licenca_publica.pem`) e confere a assinatura sem internet. Quem tem a chave
+**privada** consegue emitir licenças: guarde-a fora do repositório, com backup e acesso restrito.
+
+## Pasta do fornecedor
+
+```
+fornecedor-vision-ia/
+  chave_privada.pem      NUNCA enviar a clientes nem ao GitHub
+  chave_publica.pem      a mesma de app/licenca_publica.pem
+  registro.json          registro de instalações e licenças emitidas
+  emitidas/              cópias dos .vlic emitidos
+```
+
+O `.gitignore` do projeto ignora `chave_privada.pem`, `*.vlic` e `fornecedor*/`.
+
+Trocar o par de chaves (por exemplo, se a privada vazar): `python scripts/licencas.py gerar-chaves
+--pasta NOVA_PASTA`, copie a `chave_publica.pem` nova para `app/licenca_publica.pem` e gere uma versão
+nova do programa. Licenças antigas deixam de valer nessa versão.
+
+## Emitir uma licença
+
+1. O cliente envia o **código da instalação** (tela Licenciamento ou `vision_ia.py --codigo-instalacao`).
+2. Emita:
+
+```bash
+python scripts/licencas.py emitir --pasta ../fornecedor-vision-ia \
+  --instalacao VIA-2E92-34BF-A9BD --cliente "Cliente Exemplo Ltda" --documento 00.000.000/0001-00 \
+  --plano seguranca --cameras 64 --usuarios 30 --empresas 1 --vencimento 2027-12-31
+```
+
+Planos: `core`, `seguranca` (CORE+FACE+LPR), `varejo` (CORE+FLOW+HEATMAP), `estacionamento`
+(CORE+LPR+FLOW), `completo`. Ou `--modulos CORE,LPR` à vontade. Vencimento por módulo:
+`--modulo-vencimento LPR=2027-06-30`. Limite de câmeras com IA: `--cameras-ia 32`.
+
+3. Envie o `.vlic` ao cliente, que instala em Licenciamento → "Instalar arquivo de licença".
+
+## Acompanhar
+
+```bash
+python scripts/licencas.py clientes --pasta ../fornecedor-vision-ia     # instalações e licenças
+python scripts/licencas.py vencendo --pasta ../fornecedor-vision-ia --dias 30
+python scripts/licencas.py ver arquivo.vlic --pasta ../fornecedor-vision-ia
+```
+
+## O que a licença controla no servidor
+
+- Módulos (CORE, FACE, LPR, FLOW, HEATMAP); módulo fora da licença → menu "não contratado" e API 402.
+- Número de câmeras, de câmeras com IA, de usuários e de empresas.
+- Vencimento geral e por módulo, com aviso a partir de 15 dias antes e 7 dias de carência depois.
+- Vínculo com a instalação: o arquivo só vale no servidor cujo código foi informado.
+- Qualquer alteração no arquivo invalida a assinatura.
+
+Observação: um sistema que roda no computador do cliente pode, em tese, ser modificado por quem tiver
+acesso de administrador à máquina. A assinatura impede licenças falsas e alteradas, mas não substitui
+um contrato de licença de uso.

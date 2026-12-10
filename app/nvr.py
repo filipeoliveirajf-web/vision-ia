@@ -262,7 +262,9 @@ def _merge(items: list[dict], gap: float = 2) -> list[dict]:
 
 
 def from_row(r: dict) -> Recorder:
-    return Recorder(r["brand"], r["host"], r["http_port"], r["rtsp_port"], r["username"], r["password"])
+    from .seguranca import decrypt
+
+    return Recorder(r["brand"], r["host"], r["http_port"], r["rtsp_port"], r["username"], decrypt(r["password"]))
 
 
 def day_bounds(date: str) -> tuple[datetime, datetime]:

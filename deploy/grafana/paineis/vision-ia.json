@@ -1,0 +1,494 @@
+{
+ "title": "Vision IA — servidor",
+ "uid": "vision-ia-servidor",
+ "schemaVersion": 39,
+ "time": {
+  "from": "now-6h",
+  "to": "now"
+ },
+ "refresh": "30s",
+ "tags": [
+  "vision-ia"
+ ],
+ "panels": [
+  {
+   "type": "stat",
+   "title": "Câmeras online",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus-visionia"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus-visionia"
+     },
+     "expr": "visionia_cameras_online",
+     "legendFormat": "Câmeras online",
+     "refId": "A"
+    }
+   ]
+  },
+  {
+   "type": "stat",
+   "title": "Câmeras cadastradas",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus-visionia"
+   },
+   "gridPos": {
+    "x": 4,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus-visionia"
+     },
+     "expr": "visionia_cameras_total",
+     "legendFormat": "Câmeras cadastradas",
+     "refId": "A"
+    }
+   ]
+  },
+  {
+   "type": "stat",
+   "title": "Processador",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus-visionia"
+   },
+   "gridPos": {
+    "x": 8,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus-visionia"
+     },
+     "expr": "visionia_cpu_percent",
+     "legendFormat": "Processador",
+     "refId": "A"
+    }
+   ]
+  },
+  {
+   "type": "stat",
+   "title": "Memória",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus-visionia"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus-visionia"
+     },
+     "expr": "visionia_ram_percent",
+     "legendFormat": "Memória",
+     "refId": "A"
+    }
+   ]
+  },
+  {
+   "type": "stat",
+   "title": "Disco",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus-visionia"
+   },
+   "gridPos": {
+    "x": 16,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus-visionia"
+     },
+     "expr": "visionia_disk_percent",
+     "legendFormat": "Disco",
+     "refId": "A"
+    }
+   ]
+  },
+  {
+   "type": "stat",
+   "title": "Fila da IA",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus-visionia"
+   },
+   "gridPos": {
+    "x": 20,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus-visionia"
+     },
+     "expr": "visionia_ai_queue",
+     "legendFormat": "Fila da IA",
+     "refId": "A"
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "title": "Processador e memória (%)",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus-visionia"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 4,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus-visionia"
+     },
+     "expr": "visionia_cpu_percent",
+     "legendFormat": "processador",
+     "refId": "A"
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus-visionia"
+     },
+     "expr": "visionia_ram_percent",
+     "legendFormat": "memória",
+     "refId": "B"
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "title": "GPU",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus-visionia"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 4,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus-visionia"
+     },
+     "expr": "visionia_gpu_percent",
+     "legendFormat": "uso {{gpu}}",
+     "refId": "A"
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus-visionia"
+     },
+     "expr": "visionia_gpu_temperature_celsius",
+     "legendFormat": "temperatura {{gpu}}",
+     "refId": "B"
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "title": "Câmeras online",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus-visionia"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 12,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus-visionia"
+     },
+     "expr": "visionia_cameras_online",
+     "legendFormat": "online",
+     "refId": "A"
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus-visionia"
+     },
+     "expr": "visionia_cameras_total",
+     "legendFormat": "cadastradas",
+     "refId": "B"
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "title": "Latência das câmeras (ms)",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus-visionia"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 12,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "ms"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus-visionia"
+     },
+     "expr": "visionia_camera_latency_ms",
+     "legendFormat": "{{camera}}",
+     "refId": "A"
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "title": "Análises de IA por segundo",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus-visionia"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 20,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus-visionia"
+     },
+     "expr": "visionia_frames_per_second",
+     "legendFormat": "análises/s",
+     "refId": "A"
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus-visionia"
+     },
+     "expr": "visionia_ai_cameras_behind",
+     "legendFormat": "câmeras atrasadas",
+     "refId": "B"
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "title": "API: requisições e tempo médio",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus-visionia"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 20,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus-visionia"
+     },
+     "expr": "sum(rate(visionia_api_requests_total[5m]))*60",
+     "legendFormat": "requisições/min",
+     "refId": "A"
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus-visionia"
+     },
+     "expr": "sum(rate(visionia_api_duration_ms_sum[5m])) / clamp_min(sum(rate(visionia_api_requests_total[5m])),0.001)",
+     "legendFormat": "tempo médio (ms)",
+     "refId": "B"
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "title": "Espaço livre para gravações",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus-visionia"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 28,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "bytes"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus-visionia"
+     },
+     "expr": "visionia_disk_free_bytes",
+     "legendFormat": "livre",
+     "refId": "A"
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "title": "Câmeras sem sinal",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus-visionia"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 28,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus-visionia"
+     },
+     "expr": "visionia_camera_up == 0",
+     "legendFormat": "{{camera}}",
+     "refId": "A"
+    }
+   ]
+  }
+ ]
+}

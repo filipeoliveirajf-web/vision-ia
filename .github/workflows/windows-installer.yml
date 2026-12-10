@@ -7,7 +7,51 @@ on:
   workflow_dispatch:
 
 jobs:
+  testes:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Testes automatizados (pytest)
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+          python -m pip install -q -r requirements-dev.txt
+          python -m pytest -q
+
+  docker:
+    needs: testes
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Montar a imagem
+        run: docker build -t vision-ia:ci .
+      - name: Testar o contêiner
+        run: |
+          set -e
+          docker run -d --name via -p 8080:8080 -e VMS_ADMIN_PASSWORD=TesteCI12345 -e VISIONIA_METRICS_TOKEN=token-ci vision-ia:ci
+          for i in $(seq 60); do curl -fs http://localhost:8080/api/info && break; sleep 2; done
+          curl -fs -c c.txt -H 'content-type: application/json' -d '{"username":"admin","password":"TesteCI12345"}' http://localhost:8080/api/login
+          curl -fs -b c.txt http://localhost:8080/api/license | head -c 400; echo
+          curl -fs -H 'Authorization: Bearer token-ci' http://localhost:8080/metrics | grep visionia_cpu_percent
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/metrics)" = 401
+          for i in $(seq 30); do s=$(docker inspect -f '{{.State.Health.Status}}' via); [ "$s" = healthy ] && break; sleep 5; done
+          echo "healthcheck: $s"; test "$s" = healthy
+          docker exec via python -c "import onnxruntime as o; print(o.get_available_providers())"
+          docker exec via ls /app/models
+      - name: Validar Prometheus e compose
+        run: |
+          cp .env.example .env
+          sed -i 's/^VISIONIA_METRICS_TOKEN=.*/VISIONIA_METRICS_TOKEN=x/; s/^GRAFANA_SENHA_ADMIN=.*/GRAFANA_SENHA_ADMIN=x/' .env
+          docker compose --profile monitoramento config -q
+          docker run --rm -v "$PWD/deploy/prometheus:/c" --entrypoint /bin/promtool prom/prometheus:v3.5.0 check rules /c/alertas.yml
+      - name: Log do contêiner
+        if: always()
+        run: docker logs via 2>&1 | tail -50 || true
+
   build:
+    needs: testes
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -54,6 +98,9 @@ jobs:
           $s = New-Object Microsoft.PowerShell.Commands.WebRequestSession
           Invoke-RestMethod "$base/api/login" -Method Post -WebSession $s -ContentType 'application/json' `
             -Body '{"username":"admin","password":"TesteCI12345"}' | Out-Host
+          # A senha da instalação não pode ficar gravada no arquivo de configuração
+          $envFile = Get-ChildItem 'C:\ProgramData\Vision IA' -Filter 'vision-ia.env' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($envFile -and (Select-String -Path $envFile.FullName -Pattern '^VMS_ADMIN_PASSWORD=' -Quiet)) { throw 'Senha inicial ficou no arquivo de configuração' }
 
           # Vídeo de teste gerado com o FFmpeg instalado
           $ff = 'C:\Program Files\Vision IA\ffmpeg\ffmpeg.exe'

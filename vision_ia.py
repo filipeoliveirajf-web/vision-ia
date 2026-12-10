@@ -39,8 +39,12 @@ def run_worker():
 
     from app.main import app
 
-    logging.getLogger("vms").info("Vision IA %s iniciando em %s:%s", config.VERSION, config.HOST, config.PORT)
-    uvicorn.run(app, host=config.HOST, port=config.PORT, log_config=None, access_log=False)
+    from app import tls
+
+    ssl = tls.uvicorn_options()
+    logging.getLogger("vms").info("Vision IA %s iniciando em %s://%s:%s", config.VERSION,
+                                  "https" if ssl else "http", config.HOST, config.PORT)
+    uvicorn.run(app, host=config.HOST, port=config.PORT, log_config=None, access_log=False, **ssl)
 
 
 def _kill_leftovers(log):
@@ -102,9 +106,42 @@ def main():
     parser = argparse.ArgumentParser(description="Vision IA")
     parser.add_argument("--config", help="arquivo de configuração (CHAVE=valor)")
     parser.add_argument("--worker", action="store_true", help="executa o servidor sem supervisor")
+    parser.add_argument("--redefinir-senha", metavar="USUARIO",
+                        help="gera uma senha temporária para o usuário (recuperação local, no servidor)")
+    parser.add_argument("--backup", action="store_true", help="gera um backup agora (pasta data/backups)")
+    parser.add_argument("--restaurar", metavar="ARQUIVO.zip", help="restaura um backup (com o serviço parado)")
+    parser.add_argument("--codigo-instalacao", action="store_true",
+                        help="mostra o código desta instalação (para pedir a licença)")
     args = parser.parse_args()
     if args.config:
         os.environ["VMS_CONFIG"] = args.config
+    if args.redefinir_senha:
+        from app import auth
+
+        temp = auth.reset_password_cli(args.redefinir_senha)
+        print(f"Senha temporária de {args.redefinir_senha}: {temp}")
+        print("Ela vale para um acesso: o sistema pede uma senha nova logo depois. A verificação em duas etapas "
+              "desse usuário foi desligada e as sessões abertas foram encerradas.")
+        return
+    if args.backup or args.restaurar or args.codigo_instalacao:
+        if args.restaurar:
+            from app import api_operacao
+
+            print(api_operacao.restore(args.restaurar))
+            return
+        from app import db
+
+        db.init()
+        if args.codigo_instalacao:
+            from app import licenca
+
+            print(licenca.installation_id())
+        if args.backup:
+            from app import api_operacao
+
+            r = api_operacao.make_backup("linha de comando")
+            print(f"Backup criado: {api_operacao.BACKUP_DIR / r['name']} ({r['size'] // 1024} KB)")
+        return
     if args.worker:
         run_worker()
     else:

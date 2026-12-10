@@ -6,3 +6,7 @@ onnxruntime>=1.19
 numpy>=1.26
 fast-plate-ocr>=1.1
 open-image-models>=0.6
+cryptography>=43
+qrcode>=7.4
+psutil>=5.9
+openpyxl>=3.1

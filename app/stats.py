@@ -38,11 +38,19 @@ CREATE TABLE IF NOT EXISTS heatmap (
     data BLOB NOT NULL,
     PRIMARY KEY (day, camera_id)
 );
+CREATE TABLE IF NOT EXISTS heatmap_dwell (
+    day TEXT NOT NULL,
+    camera_id INTEGER NOT NULL,
+    data BLOB NOT NULL,              -- segundos de permanência de pessoas por célula
+    PRIMARY KEY (day, camera_id)
+);
 """
+DWELL_LABELS = {"pessoa"}
 
 _lock = threading.Lock()
 _activity: dict[tuple[str, int, int, str], int] = defaultdict(int)
 _heat: dict[tuple[str, int], np.ndarray] = {}
+_dwell: dict[tuple[str, int], np.ndarray] = {}
 _frames: dict[int, np.ndarray] = {}
 _thread: threading.Thread | None = None
 
@@ -65,6 +73,9 @@ def observe(camera_id: int, tracks, w: int, h: int, frame: np.ndarray | None = N
         grid = _heat.get((day, camera_id))
         if grid is None:
             grid = _heat[(day, camera_id)] = np.zeros((GRID_H, GRID_W), np.float32)
+        dgrid = _dwell.get((day, camera_id))
+        if dgrid is None:
+            dgrid = _dwell[(day, camera_id)] = np.zeros((GRID_H, GRID_W), np.float32)
         for t in tracks:
             if not getattr(t, "stat_counted", False):
                 t.stat_counted = True
@@ -77,6 +88,12 @@ def observe(camera_id: int, tracks, w: int, h: int, frame: np.ndarray | None = N
             if getattr(t, "heat_cell", None) != (cx, cy):
                 t.heat_cell = (cx, cy)
                 grid[cy, cx] += 1
+            # Permanência: tempo que a pessoa ficou em cada ponto (parada também conta)
+            if t.label in DWELL_LABELS:
+                last = getattr(t, "dwell_t", None)
+                t.dwell_t = now
+                if last is not None:
+                    dgrid[cy, cx] += min(2.0, now - last)
         if frame is not None:
             _frames[camera_id] = frame
         if _thread is None or not _thread.is_alive():
@@ -99,9 +116,11 @@ def flush():
         _activity.clear()
         heat = {k: v for k, v in _heat.items() if v.any()}
         _heat.clear()
+        dwell = {k: v for k, v in _dwell.items() if v.any()}
+        _dwell.clear()
         frames = dict(_frames)
         _frames.clear()
-    if act or heat:
+    if act or heat or dwell:
         with db.transaction() as c:
             for (day, hour, cam, label), n in act.items():
                 c.execute("""INSERT INTO activity (day, hour, camera_id, label, n) VALUES (?,?,?,?,?)
@@ -113,6 +132,12 @@ def flush():
                     grid = grid + np.frombuffer(row[0], np.float32).reshape(GRID_H, GRID_W)
                 c.execute("INSERT OR REPLACE INTO heatmap (day, camera_id, data) VALUES (?,?,?)",
                           (day, cam, grid.astype(np.float32).tobytes()))
+            for (day, cam), grid in dwell.items():
+                row = c.execute("SELECT data FROM heatmap_dwell WHERE day = ? AND camera_id = ?", (day, cam)).fetchone()
+                if row:
+                    grid = grid + np.frombuffer(row[0], np.float32).reshape(GRID_H, GRID_W)
+                c.execute("INSERT OR REPLACE INTO heatmap_dwell (day, camera_id, data) VALUES (?,?,?)",
+                          (day, cam, grid.astype(np.float32).tobytes()))
     # Imagem de fundo do mapa de calor (atualizada a cada minuto, pequena)
     for cam, frame in frames.items():
         try:
@@ -123,23 +148,26 @@ def flush():
             pass
 
 
-def heat_grid(camera_id: int, days: list[str]) -> np.ndarray:
+def heat_grid(camera_id: int, days: list[str], kind: str = "passagem") -> np.ndarray:
+    """kind: "passagem" (por onde passaram) ou "permanencia" (segundos parados em cada ponto)."""
     total = np.zeros((GRID_H, GRID_W), np.float32)
     if not days:
         return total
-    rows = db.query(f"SELECT data FROM heatmap WHERE camera_id = ? AND day IN ({','.join('?' * len(days))})",
+    table, mem = ("heatmap_dwell", _dwell) if kind == "permanencia" else ("heatmap", _heat)
+    rows = db.query(f"SELECT data FROM {table} WHERE camera_id = ? AND day IN ({','.join('?' * len(days))})",
                     (camera_id, *days))
     for r in rows:
         total += np.frombuffer(r["data"], np.float32).reshape(GRID_H, GRID_W)
     with _lock:
         for d in days:
-            g = _heat.get((d, camera_id))
+            g = mem.get((d, camera_id))
             if g is not None:
                 total += g
     return total
 
 
-def render_heatmap(camera_id: int, days: list[str], live_frame: np.ndarray | None = None) -> bytes:
+def render_heatmap(camera_id: int, days: list[str], live_frame: np.ndarray | None = None,
+                   kind: str = "passagem") -> bytes:
     """Mapa de calor sobre a imagem da câmera (JPEG)."""
     bg = live_frame
     if bg is None:
@@ -151,7 +179,7 @@ def render_heatmap(camera_id: int, days: list[str], live_frame: np.ndarray | Non
     if fw > 960:
         bg = cv2.resize(bg, (960, int(960 * fh / fw)), interpolation=cv2.INTER_AREA)
         fh, fw = bg.shape[:2]
-    grid = heat_grid(camera_id, days)
+    grid = heat_grid(camera_id, days, kind)
     img = (bg * 0.55).astype(np.uint8)
     if grid.max() > 0:
         g = cv2.GaussianBlur(grid, (0, 0), 1.3)
@@ -165,31 +193,44 @@ def render_heatmap(camera_id: int, days: list[str], live_frame: np.ndarray | Non
     return buf.tobytes() if ok else b""
 
 
-def activity_by_hour(day: str, camera_id: int | None = None) -> dict[str, list[int]]:
-    out: dict[str, list[int]] = defaultdict(lambda: [0] * 24)
-    sql, args = "SELECT hour, label, SUM(n) AS n FROM activity WHERE day = ?", [day]
+def _cam_filter(camera_id, cameras) -> tuple[str, list]:
     if camera_id:
-        sql += " AND camera_id = ?"; args.append(camera_id)
+        return " AND camera_id = ?", [camera_id]
+    if cameras is not None:
+        ids = sorted(cameras) or [-1]
+        return f" AND camera_id IN ({','.join('?' * len(ids))})", ids
+    return "", []
+
+
+def _cam_ok(cam, camera_id, cameras) -> bool:
+    if camera_id:
+        return cam == camera_id
+    return cameras is None or cam in cameras
+
+
+def activity_by_hour(day: str, camera_id: int | None = None, cameras=None) -> dict[str, list[int]]:
+    out: dict[str, list[int]] = defaultdict(lambda: [0] * 24)
+    f, fa = _cam_filter(camera_id, cameras)
+    sql, args = "SELECT hour, label, SUM(n) AS n FROM activity WHERE day = ?" + f, [day, *fa]
     for r in db.query(sql + " GROUP BY hour, label", tuple(args)):
         out[r["label"]][r["hour"]] += r["n"]
     with _lock:
         for (d, hour, cam, label), n in _activity.items():
-            if d == day and (not camera_id or cam == camera_id):
+            if d == day and _cam_ok(cam, camera_id, cameras):
                 out[label][hour] += n
     return dict(out)
 
 
-def activity_totals(day_from: str, day_to: str, camera_id: int | None = None) -> dict[str, dict[str, int]]:
+def activity_totals(day_from: str, day_to: str, camera_id: int | None = None, cameras=None) -> dict[str, dict[str, int]]:
     """{dia: {rótulo: total}} no intervalo (inclusive)."""
     out: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
-    sql, args = "SELECT day, label, SUM(n) AS n FROM activity WHERE day BETWEEN ? AND ?", [day_from, day_to]
-    if camera_id:
-        sql += " AND camera_id = ?"; args.append(camera_id)
+    f, fa = _cam_filter(camera_id, cameras)
+    sql, args = "SELECT day, label, SUM(n) AS n FROM activity WHERE day BETWEEN ? AND ?" + f, [day_from, day_to, *fa]
     for r in db.query(sql + " GROUP BY day, label", tuple(args)):
         out[r["day"]][r["label"]] += r["n"]
     with _lock:
         for (d, _h, cam, label), n in _activity.items():
-            if day_from <= d <= day_to and (not camera_id or cam == camera_id):
+            if day_from <= d <= day_to and _cam_ok(cam, camera_id, cameras):
                 out[d][label] += n
     return {d: dict(v) for d, v in out.items()}
 

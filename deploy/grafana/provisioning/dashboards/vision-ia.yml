@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: Vision IA
+    folder: Vision IA
+    type: file
+    options:
+      path: /var/lib/grafana/paineis

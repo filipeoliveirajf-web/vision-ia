@@ -1,0 +1,68 @@
+# Vision IA Server + (opcional) Prometheus e Grafana.
+#
+#   cp .env.example .env        # ajuste as senhas e o token
+#   docker compose up -d --build
+#   docker compose --profile monitoramento up -d   # com Prometheus (9090) e Grafana (3000)
+#
+# Descoberta automática de câmeras (ONVIF) e do servidor pelo Vision IA Cliente usam multicast/UDP:
+# em Linux, para isso funcionar, troque "ports" por "network_mode: host" no serviço vision-ia.
+
+services:
+  vision-ia:
+    build:
+      context: .
+      # NVIDIA: args: { ORT_PACKAGE: "onnxruntime-gpu[cuda,cudnn]" } e descomente "deploy" abaixo
+    image: vision-ia:0.12.0
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      VMS_DATA_DIR: /data
+      VMS_PORT: "8080"
+    ports:
+      - "${VISIONIA_PORTA:-8080}:8080"
+    volumes:
+      - vision-ia-dados:/data
+      # Gravações em outro disco: - /mnt/gravacoes:/data/recordings
+      # Certificado da empresa:   - ./certificados:/certificados:ro
+    shm_size: "1gb"
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices: [{ driver: nvidia, count: all, capabilities: [gpu] }]
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    profiles: ["monitoramento"]
+    restart: unless-stopped
+    depends_on: [vision-ia]
+    environment:
+      VISIONIA_METRICS_TOKEN: ${VISIONIA_METRICS_TOKEN:?defina VISIONIA_METRICS_TOKEN no .env}
+    # O token vem do .env (não fica gravado no arquivo de configuração)
+    entrypoint: ["/bin/sh", "-c", "printf '%s' \"$$VISIONIA_METRICS_TOKEN\" > /prometheus/token && exec /bin/prometheus --config.file=/etc/prometheus/prometheus.yml --storage.tsdb.path=/prometheus --storage.tsdb.retention.time=30d"]
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/prometheus/alertas.yml:/etc/prometheus/alertas.yml:ro
+      - prometheus-dados:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    profiles: ["monitoramento"]
+    restart: unless-stopped
+    depends_on: [prometheus]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_SENHA_ADMIN:?defina GRAFANA_SENHA_ADMIN no .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/paineis:/var/lib/grafana/paineis:ro
+      - grafana-dados:/var/lib/grafana
+    ports:
+      - "${GRAFANA_PORTA:-3000}:3000"
+
+volumes:
+  vision-ia-dados:
+  prometheus-dados:
+  grafana-dados:

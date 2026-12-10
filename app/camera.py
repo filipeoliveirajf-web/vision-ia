@@ -26,8 +26,10 @@ class CameraWorker:
     def __init__(self, cam: dict):
         self.id = cam["id"]
         self.name = cam["name"]
-        self.main_url = cam["main_url"]
-        self.sub_url = cam.get("sub_url") or ""
+        from .seguranca import open_url
+
+        self.main_url = open_url(cam["main_url"])
+        self.sub_url = open_url(cam.get("sub_url")) or ""
         # Fluxo usado pelos analíticos e pelos quadros pequenos: o extra (mais leve), se configurado e existente
         self.analytics_stream = cam.get("analytics_stream") or "sub"
         self.view_url = self.sub_url if (self.analytics_stream == "sub" and self.sub_url) else self.main_url
@@ -206,9 +208,23 @@ class CameraWorker:
         self.live_error = error
         self._mark_offline()
 
+    def _health(self, online: bool, error: str | None = None):
+        """Histórico de disponibilidade (só nas mudanças de estado)."""
+        if getattr(self, "_health_state", None) is online:
+            return
+        self._health_state = online
+        try:
+            from . import db
+
+            db.execute("INSERT INTO camera_health (camera_id, ts, online, error) VALUES (?,?,?,?)",
+                       (self.id, time.time(), int(online), (error or "")[:300] or None))
+        except Exception:  # noqa: BLE001 - câmera removida ou banco ocupado: o vídeo não pode parar por isso
+            pass
+
     def _mark_online(self):
         if not self.online:
             self.online = True
+            self._health(True)
             if self.offline_reported:
                 self.offline_reported = False
                 events.record(self.id, "camera_online", f"{self.name}: sinal restabelecido")
@@ -217,6 +233,7 @@ class CameraWorker:
         self.online = False
         if not self.offline_reported and time.time() - max(self.frame_ts, self.seen_ts) > OFFLINE_AFTER:
             self.offline_reported = True
+            self._health(False, self.live_error)
             events.record(self.id, "camera_offline", f"{self.name}: sem sinal")
 
     # ------------------------------------------------------------------ analíticos

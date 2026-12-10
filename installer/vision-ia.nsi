@@ -294,6 +294,8 @@ Section "Vision IA" SecMain
   CreateShortcut "$SMPROGRAMS\${APP}\Reiniciar serviço do ${APP}.lnk" "$INSTDIR\scripts\reiniciar_servico.cmd" "" "$INSTDIR\vision-ia.ico"
   CreateShortcut "$SMPROGRAMS\${APP}\Iniciar ${APP} manualmente.lnk" "$INSTDIR\scripts\iniciar_manual.cmd" "" "$INSTDIR\vision-ia.ico"
   CreateShortcut "$SMPROGRAMS\${APP}\Diagnóstico do ${APP}.lnk" "$INSTDIR\scripts\diagnostico.cmd" "" "$INSTDIR\vision-ia.ico"
+  CreateShortcut "$SMPROGRAMS\${APP}\Restaurar backup do ${APP}.lnk" "$INSTDIR\scripts\restaurar_backup.cmd" "" "$INSTDIR\vision-ia.ico"
+  CreateShortcut "$SMPROGRAMS\${APP}\Redefinir senha de usuário do ${APP}.lnk" "$INSTDIR\scripts\redefinir_senha.cmd" "" "$INSTDIR\vision-ia.ico"
   CreateShortcut "$SMPROGRAMS\${APP}\Desinstalar ${APP}.lnk" "$INSTDIR\Desinstalar.exe"
   CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\python\pythonw.exe" '"$INSTDIR\abrir_vision_ia.py" --port $Port' "$INSTDIR\vision-ia.ico" 0 SW_SHOWNORMAL "" "Monitoramento de câmeras"
 

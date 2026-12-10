@@ -7,3 +7,8 @@ models/*.yaml
 testdata/
 build/
 dist/
+
+# Chaves e licenças do fornecedor nunca vão para o repositório
+chave_privada.pem
+*.vlic
+fornecedor*/

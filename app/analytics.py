@@ -30,7 +30,7 @@ DEFAULT_CONFIG = {
     "zones": [],
     "lines": [],
     # roi: área de leitura [x1, y1, x2, y2] em frações da imagem (None = imagem inteira)
-    "lpr": {"enabled": False, "mode": "veiculos", "min_confidence": 0.6, "roi": None},
+    "lpr": {"enabled": False, "mode": "veiculos", "min_confidence": 0.6, "roi": None, "direction": "ambos"},
     "face": {"enabled": False, "threshold": 0.45, "alert_unknown": False},
 }
 
@@ -175,6 +175,8 @@ class CameraAnalytics:
         self.line_crossed: dict[tuple[int, str], float] = {}
         self.last_occupancy_alert: dict[str, float] = {}
         self.recent_plates: dict[str, float] = {}
+        self._mods_t = 0.0
+        self._mods = {"LPR": False, "FACE": False, "FLOW": False}
         self.plate_log_t: dict[str, float] = {}
         self.recent_faces: list[tuple[np.ndarray, float]] = []
         self.plate_votes: dict[int, dict[str, float]] = defaultdict(dict)
@@ -225,13 +227,15 @@ class CameraAnalytics:
             stats.observe(self.camera_id, tracks, w, h, frame)
         except Exception:  # noqa: BLE001
             log.exception("estatísticas")
+        mods = self._licensed()
         self._zones(frame, tracks, w, h, overlay)
-        self._lines(frame, tracks)
+        if mods["FLOW"]:
+            self._lines(frame, tracks)
         # Imagem parada: placas e rostos dariam o mesmo resultado da última vez
         # (a varredura da imagem inteira tem a sua própria conferência de movimento)
-        if cfg["lpr"]["enabled"] and (detected or cfg["lpr"].get("mode") == "quadro_inteiro"):
+        if cfg["lpr"]["enabled"] and mods["LPR"] and (detected or cfg["lpr"].get("mode") == "quadro_inteiro"):
             self._lpr(frame, tracks)
-        if cfg["face"]["enabled"] and detected:
+        if cfg["face"]["enabled"] and mods["FACE"] and detected:
             self._faces(frame, tracks)
 
         now = time.time()
@@ -469,20 +473,39 @@ class CameraAnalytics:
         except Exception:
             log.exception("falha ao registrar a placa %s", text)
 
+    def _licensed(self) -> dict:
+        """Módulos licenciados para a empresa desta câmera (conferido a cada 30 s, não a cada quadro)."""
+        now = time.time()
+        if now - self._mods_t > 30:
+            from . import licenca
+
+            self._mods_t = now
+            comp = events.camera_company(self.camera_id)
+            self._mods = {m: licenca.module_ok(m, comp) for m in ("LPR", "FACE", "FLOW")}
+        return self._mods
+
     def _report_plate(self, frame, text: str, conf: float, box, track: Track | None):
+        from . import lpr_regras
+
         if time.time() - self.recent_plates.get(text, 0) < 60:
             return
         self.recent_plates[text] = time.time()
-        info = db.one("SELECT * FROM plates WHERE plate = ?", (text,))
-        lst = info["list"] if info else None
-        type_ = "placa_bloqueada" if lst == "bloqueada" else "placa"
+        direction = self.cfg["lpr"].get("direction") or "ambos"
+        r = lpr_regras.evaluate(self.camera_id, text, direction)
+        info, lst = r["info"], r["list"]
         title = f"Placa {text}" + (f" ({lst})" if lst else " (não cadastrada)")
         if info and info.get("owner"):
             title += f" - {info['owner']}"
-        events.record(self.camera_id, type_, title,
+        if r["rule"]:
+            title += f" · regra: {r['rule']['name']}"
+        events.record(self.camera_id, r["type"], title,
                       {"plate": text, "confidence": round(conf, 3), "list": lst,
-                       "owner": info.get("owner") if info else None,
-                       "vehicle": track.label if track else None}, frame, np.asarray(box))
+                       "owner": info.get("owner") if info else None, "model": info.get("model") if info else None,
+                       "color": info.get("color") if info else None, "direction": direction,
+                       "rule": r["rule"]["name"] if r["rule"] else None,
+                       "vehicle": track.label if track else None}, frame, np.asarray(box),
+                      priority=r["priority"])
+        lpr_regras.passage(self.camera_id, text, direction, lst, info)
 
     # ------------------------------------------------------------------ rostos
     def _faces(self, frame, tracks: list[Track]):
@@ -517,19 +540,24 @@ class CameraAnalytics:
                 person = db.one("SELECT * FROM persons WHERE id = ?", (pid,))
                 if not person:
                     continue
+                # Cadastro de outra empresa ou vencido (LGPD): não é usado nesta câmera
+                comp = events.camera_company(self.camera_id)
+                if (person.get("company_id") and comp and person["company_id"] != comp) or \
+                        (person.get("expires_at") and person["expires_at"] < time.time()):
+                    continue
                 blocked = person["list"] == "bloqueado"
-                t.face_name = ("⚠ " if blocked else "") + person["name"]
+                t.face_name = ("⚠ " if blocked else "") + person["name"] + f" ({sim:.0%}?)"
                 t.face_score = sim
                 t.face_reported = True
                 events.record(self.camera_id, "rosto_bloqueado" if blocked else "rosto_conhecido",
-                              f"{'Pessoa bloqueada' if blocked else 'Reconhecido'}: {person['name']}",
+                              f"Correspondência facial candidata: {person['name']} ({sim:.0%}) - requer validação",
                               {"person_id": pid, "name": person["name"], "list": person["list"],
-                               "similarity": round(sim, 3)}, frame, fbox)
+                               "similarity": round(sim, 3), "validation": "pendente"}, frame, fbox)
             elif t.face_attempts >= 5 and self.cfg["face"].get("alert_unknown"):
                 t.face_reported = True
                 if self._is_recent_unknown(emb):
                     continue
-                events.record(self.camera_id, "rosto_desconhecido", "Rosto desconhecido",
+                events.record(self.camera_id, "rosto_desconhecido", "Rosto não cadastrado",
                               {"similarity": round(sim, 3)}, frame, fbox)
 
     def _is_recent_unknown(self, emb: np.ndarray) -> bool:

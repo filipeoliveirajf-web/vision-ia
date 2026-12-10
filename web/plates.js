@@ -64,7 +64,7 @@ routes["placas"] = async (params) => {
         <td>${d}/${m}/${y}</td><td>${fmtHour(r.first_ts)}</td><td>${fmtHour(r.last_ts)}</td><td>${r.count}</td>
         <td style="max-width:220px">${esc(cams)}</td>
         <td>${r.list ? `<span class="badge ${r.list === "bloqueada" ? "danger" : r.list === "monitorada" ? "warn" : "ok"}">${listName[r.list] || r.list}</span>${r.owner ? `<div class="muted" style="font-size:12px">${esc(r.owner)}</div>` : ""}` : `<span class="muted">—</span>`}</td>
-        <td style="white-space:nowrap"><button class="rec" title="Ver a gravação do momento da leitura">Gravação</button>${!r.list && state.user.role === "admin" ? ` <button class="add" title="Cadastrar esta placa">Cadastrar</button>` : ""}</td></tr>`);
+        <td style="white-space:nowrap"><button class="rec" title="Ver a gravação do momento da leitura">Gravação</button>${!r.list && can("lpr.manage") ? ` <button class="add" title="Cadastrar esta placa">Cadastrar</button>` : ""}</td></tr>`);
       $("img", tr)?.addEventListener("click", () => openModal(`<h3>Placa ${esc(r.plate)}</h3><p class="muted">${esc(cams)} · ${d}/${m}/${y} · ${fmtHour(r.first_ts)} – ${fmtHour(r.last_ts)} · ${r.count} leitura(s)</p><img class="full" src="/media/snapshots/${r.snapshot}" alt="">`));
       $(".rec", tr).addEventListener("click", () => {
         const cam = r.best_camera || r.cameras[0];

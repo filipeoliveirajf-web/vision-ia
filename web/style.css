@@ -170,7 +170,9 @@ button:disabled { opacity: .5; cursor: default; }
 .dash-row.three { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(260px, .8fr); }
 .panel { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .panel-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
-.panel-head h3 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+.panel-head h3 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 8px; white-space: nowrap; flex-shrink: 0; }
+.panel-head .right { min-width: 0; flex-wrap: wrap; }
+.panel-head .right select { max-width: 100%; min-width: 0; }
 .panel-head h3 .ico { width: 18px; height: 18px; color: #58a6ff; }
 .panel-head .right { margin-left: auto; display: flex; gap: 6px; align-items: center; }
 .panel-head select { width: auto; padding: 4px 8px; font-size: 12.5px; }
@@ -541,3 +543,40 @@ body.extra-window .sidebar, body.extra-window .top-actions .top-btn, body.extra-
 .ai-facts .muted { font-size: 11.5px; }
 @media (max-width: 720px) { .ai-head { grid-template-columns: 1fr; } }
 .ok-note { color: var(--ok); }
+
+/* ------------------------------------------------------------------ plataforma (0.12) */
+.lpr-tabs { grid-template-columns: repeat(auto-fit, minmax(150px, max-content)); }
+.st-dot.off { background: var(--danger); }
+.st-dot:not(.on):not(.off) { background: var(--muted); }
+.badge.prio-critica { color: #fff; background: #b62324; border-color: #b62324; }
+.badge.prio-alta { color: var(--danger); border-color: rgba(248, 81, 73, .5); background: rgba(248, 81, 73, .1); }
+.badge.prio-media { color: var(--warn); border-color: rgba(227, 162, 26, .5); background: rgba(227, 162, 26, .1); }
+.badge.st-novo { color: #58a6ff; border-color: rgba(88, 166, 255, .5); }
+.badge.st-em_atendimento, .badge.st-encaminhado { color: var(--warn); border-color: rgba(227, 162, 26, .5); }
+.badge.st-resolvido, .badge.st-encerrado { color: var(--ok); border-color: rgba(63, 185, 80, .5); }
+.badge.st-falso_positivo { color: var(--muted); }
+.nav-item.locked { opacity: .55; }
+.nav-lock { margin-left: auto; font-size: 11px; }
+.home-item.locked { opacity: .5; }
+.license-banner { display: flex; align-items: center; gap: 12px; padding: 8px 22px; background: rgba(227, 162, 26, .12); border-bottom: 1px solid rgba(227, 162, 26, .4); color: var(--warn); font-size: 13px; }
+.license-banner.bad { background: rgba(248, 81, 73, .12); border-color: rgba(248, 81, 73, .45); color: var(--danger); }
+.license-banner button { margin-left: auto; padding: 3px 10px; }
+.company-switch { max-width: 220px; margin-right: 6px; padding: 5px 8px; }
+.login-info { font-size: 12.5px; margin: 0; }
+.login-forgot { font-size: 12.5px; color: var(--muted); justify-self: center; }
+.qr { background: #fff; padding: 10px; width: 200px; border-radius: 8px; }
+.qr svg { width: 100%; height: auto; display: block; }
+.codes { background: var(--bg-2); padding: 10px 14px; border-radius: 8px; font-size: 15px; letter-spacing: .08em; }
+.notes { display: grid; gap: 6px; max-height: 220px; overflow: auto; }
+.note { background: var(--bg-2); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: 13px; }
+.lic-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+.lic-code code { font-size: 20px; letter-spacing: .06em; color: #fff; }
+label.button { display: inline-flex; align-items: center; cursor: pointer; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--border-2); }
+label.button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+table.matrix td:not(:first-child), table.matrix th:not(:first-child) { text-align: center; font-size: 12px; }
+table.data td small { font-size: 11.5px; }
+fieldset { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; display: grid; gap: 8px; }
+legend { color: var(--muted); font-size: 12px; padding: 0 6px; }
+.plate-txt { font-family: ui-monospace, Consolas, monospace; letter-spacing: .08em; }
+.locked-card h2 { margin-top: 0; }
+@media (max-width: 760px) { .company-switch { max-width: 120px; } .license-banner { padding: 8px 12px; } }

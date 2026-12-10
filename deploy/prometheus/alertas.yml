@@ -1,0 +1,32 @@
+groups:
+  - name: vision-ia
+    rules:
+      - alert: VisionIAForaDoAr
+        expr: up{job="vision-ia"} == 0
+        for: 2m
+        labels: { severidade: critica }
+        annotations: { resumo: "Servidor Vision IA sem responder há 2 minutos" }
+      - alert: CameraSemSinal
+        expr: visionia_camera_up == 0
+        for: 5m
+        labels: { severidade: alta }
+        annotations: { resumo: "Câmera {{ $labels.camera }} sem sinal há 5 minutos" }
+      - alert: DiscoQuaseCheio
+        expr: visionia_disk_percent > 90
+        for: 10m
+        labels: { severidade: alta }
+        annotations: { resumo: "Disco das gravações acima de 90%" }
+      - alert: ProcessadorSobrecarregado
+        expr: visionia_cpu_percent > 90
+        for: 10m
+        labels: { severidade: media }
+        annotations: { resumo: "Processador acima de 90% há 10 minutos" }
+      - alert: IAAtrasada
+        expr: visionia_ai_cameras_behind > 0
+        for: 10m
+        labels: { severidade: media }
+        annotations: { resumo: "{{ $value }} câmera(s) com análise de IA atrasada" }
+      - alert: ErrosNaAPI
+        expr: sum(increase(visionia_api_errors_total[10m])) > 20
+        labels: { severidade: media }
+        annotations: { resumo: "Muitas respostas com erro 5xx na API" }

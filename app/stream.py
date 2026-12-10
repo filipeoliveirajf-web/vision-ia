@@ -33,6 +33,25 @@ GOP_LIMIT = 24 << 20  # guarda no máximo 24 MB do trecho atual
 IDLE_STOP = 15        # sem gravação e sem ninguém usando: fecha a conexão após esse tempo
 
 
+
+def _copy_filter(url: str) -> str:
+    """Filtro da cópia para os decodificadores locais.
+
+    Câmeras (RTSP/HTTP) já mandam H.264/H.265 no formato de fluxo. Um arquivo MP4 guarda o vídeo
+    em outro formato e o dump_extra falha nele ("Error muxing a packet"): converte antes.
+    """
+    if url.startswith(("rtsp", "http", "rtmp")):
+        return "dump_extra=freq=keyframe"
+    try:
+        codec = subprocess.run([config.FFPROBE, "-v", "error", "-select_streams", "v:0", "-show_entries",
+                                "stream=codec_name", "-of", "csv=p=0", url],
+                               capture_output=True, text=True, timeout=10).stdout.strip()
+    except Exception:  # noqa: BLE001
+        codec = ""
+    if codec in ("h264", "hevc"):
+        return f"{codec}_mp4toannexb,dump_extra=freq=keyframe"
+    return "dump_extra=freq=keyframe"
+
 class _Consumer:
     def __init__(self):
         self.q: queue.Queue[bytes | None] = queue.Queue(maxsize=400)
@@ -101,7 +120,7 @@ class MainStream:
                 pattern,
             ]
         # Cópia do vídeo para os decodificadores locais (com as configurações do vídeo em todo quadro-chave)
-        cmd += ["-map", "0:v:0", "-c:v", "copy", "-bsf:v", "dump_extra=freq=keyframe",
+        cmd += ["-map", "0:v:0", "-c:v", "copy", "-bsf:v", _copy_filter(self.url),
                 "-f", "mpegts", "-muxdelay", "0", "-muxpreload", "0", "-flush_packets", "1", "pipe:1"]
         return cmd
 

@@ -15,9 +15,12 @@
       <p class="muted">Entre para acessar o monitoramento</p>
       <label>Usuário<input name="username" autocomplete="username" required></label>
       <label>Senha<input name="password" type="password" autocomplete="current-password" required></label>
+      <label id="login-code-wrap" class="hidden">Código de verificação<input id="login-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="14"></label>
       <label class="inline"><input type="checkbox" name="remember"> Manter conectado neste computador</label>
       <button class="primary" type="submit">Entrar</button>
       <p id="login-error" class="error"></p>
+      <p id="login-info" class="muted login-info"></p>
+      <a href="#" id="login-forgot" class="login-forgot">Esqueci minha senha</a>
     </form>
   </div>
 
@@ -38,6 +41,7 @@
         <nav id="tabs" class="tabs" aria-label="Telas abertas"></nav>
         <button id="new-tab" class="tab-new" aria-label="Painel principal"></button>
         <div class="top-actions">
+          <select id="company-switch" class="company-switch hidden" title="Empresa" aria-label="Empresa"></select>
           <span class="top-server hidden" id="top-server"></span>
           <span class="top-clock" id="top-clock"></span>
           <button class="top-btn" id="top-full" title="Tela cheia (F11)" aria-label="Tela cheia"><span class="ico" data-icon="expand"></span></button>
@@ -48,6 +52,7 @@
           <button class="top-btn" id="logout" title="Sair (bloquear)" aria-label="Sair"><span class="ico" data-icon="power"></span></button>
         </div>
       </header>
+      <div id="license-banner" class="license-banner hidden"></div>
       <main id="page" class="page"></main>
     </div>
   </div>
@@ -63,5 +68,6 @@
   <script src="/static/layouts.js"></script>
   <script src="/static/alerts.js"></script>
   <script src="/static/dashboard.js"></script>
+  <script src="/static/plataforma.js"></script>
 </body>
 </html>

@@ -24,6 +24,10 @@ const ICONS = {
   report: '<path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/><path d="M9 17v-3M12 17v-6M15 17v-4"/>',
   users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.9-3.6 3.4-5.5 6.5-5.5s5.6 1.9 6.5 5.5"/><path d="M15.5 4.8a3.3 3.3 0 0 1 0 6.4M18 14.8c1.8.7 3 2.4 3.5 5.2"/>',
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  film: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4"/>',
+  building: '<path d="M4 21V5l8-2v18M12 8l8 2v11M2 21h20"/><path d="M7 8h2M7 12h2M7 16h2M15 13h2M15 17h2"/>',
+  key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3M14 9l2 2"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1" fill="currentColor"/><circle cx="4" cy="12" r="1" fill="currentColor"/><circle cx="4" cy="18" r="1" fill="currentColor"/>',
   expand: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
   power: '<path d="M12 3v8"/><path d="M6.6 6.6a8 8 0 1 0 10.8 0"/>',
   server: '<rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01M11 7.5h6M11 16.5h6"/>',
@@ -174,38 +178,56 @@ if (EXTRA_WINDOW) {
 
 // ------------------------------------------------------------------ módulos e abas
 const MODULES = {
-  painel: { title: "Painel principal", icon: "grid", fixed: true, sub: "Visão geral da operação" },
+  painel: { title: "Dashboard", icon: "grid", fixed: true, sub: "Visão geral da operação", perm: "dashboard.view" },
   inicio: { title: "Atalhos", icon: "home", sub: "Todos os módulos" },
-  visualizacao: { title: "Câmeras ao vivo", icon: "eye", full: true, sub: "Mosaicos, PTZ e status das câmeras" },
-  gravacoes: { title: "Reprodução", icon: "play", sub: "Gravações locais e do DVR/NVR" },
-  eventos: { title: "Eventos", icon: "bell", sub: "Movimentações e ocorrências identificadas" },
-  analytics: { title: "Analytics", icon: "pulse", sub: "Movimentação, comportamento e mapa de calor" },
-  contagem: { title: "Contagem de fluxo", icon: "chart", sub: "Entradas e saídas pelas linhas de contagem" },
-  placas: { title: "Leitura de placas", icon: "plate", sub: "Histórico diário e placas cadastradas" },
-  pessoas: { title: "Reconhecimento facial", icon: "face", sub: "Pessoas cadastradas e listas" },
-  relatorios: { title: "Relatórios", icon: "report", sub: "Histórico e indicadores" },
-  cameras: { title: "Dispositivos", icon: "camera", sub: "Câmeras, DVRs e NVRs" },
-  analiticos: { title: "Cercas e analíticos", icon: "zone", sub: "Áreas, linhas, placas e rostos por câmera" },
-  sistema: { title: "Configurações", icon: "gear", sub: "Desempenho, armazenamento e alertas" },
-  usuarios: { title: "Usuários", icon: "users", sub: "Controle de acesso" },
+  visualizacao: { title: "Monitoramento", icon: "eye", full: true, sub: "Mosaicos, PTZ e status das câmeras", perm: "live.view" },
+  gravacoes: { title: "Reprodução", icon: "play", sub: "Gravações locais e do DVR/NVR", perm: "playback.view" },
+  cameras: { title: "Câmeras", icon: "camera", sub: "Cadastro de câmeras, DVRs e NVRs", perm: "cameras.view" },
+  gravadores: { title: "Gravadores", icon: "film", sub: "DVRs e NVRs importados", perm: "cameras.view" },
+  dispositivos: { title: "Dispositivos", icon: "pulse", sub: "Saúde, latência e disponibilidade", perm: "cameras.view" },
+  analiticos: { title: "Cercas e analíticos", icon: "zone", sub: "Áreas, linhas, placas e rostos por câmera", perm: "analytics.manage" },
+  eventos: { title: "Eventos", icon: "bell", sub: "Central de atendimento e histórico", perm: "events.view" },
+  pessoas: { title: "Vision Face", icon: "face", sub: "Correspondências faciais, cadastro e LGPD", perm: "face.view", lic: "FACE" },
+  placas: { title: "Vision LPR", icon: "plate", sub: "Placas, listas, regras, entradas e saídas", perm: "lpr.view", lic: "LPR" },
+  contagem: { title: "Vision Flow", icon: "chart", sub: "Fluxo por hora, dia, semana e mês", perm: "flow.view", lic: "FLOW" },
+  heatmap: { title: "Vision Heatmap", icon: "zone", sub: "Circulação, permanência e comparação", perm: "heatmap.view", lic: "HEATMAP" },
+  analytics: { title: "Movimentação", icon: "pulse", sub: "Pessoas e veículos por hora", perm: "dashboard.view" },
+  relatorios: { title: "Relatórios", icon: "report", sub: "Indicadores e exportação PDF, Excel e CSV", perm: "reports.view" },
+  servidores: { title: "Servidores", icon: "server", sub: "CPU, GPU, memória, disco, fps e filas", perm: "servers.view" },
+  empresas: { title: "Empresas", icon: "building", sub: "Clientes, unidades e módulos contratados", perm: "companies.manage" },
+  usuarios: { title: "Usuários", icon: "users", sub: "Perfis, permissões e sessões", perm: "users.view" },
+  licenciamento: { title: "Licenciamento", icon: "key", sub: "Licença, módulos e limites", perm: "license.view" },
+  auditoria: { title: "Auditoria", icon: "list", sub: "Quem fez o quê e quando", perm: "audit.view" },
+  sistema: { title: "Configurações", icon: "gear", sub: "Desempenho, armazenamento, alertas e backup", perm: "dashboard.view" },
+  conta: { title: "Minha conta", icon: "lock", sub: "Senha, verificação em duas etapas e sessões" },
   ajuda: { title: "Ajuda", icon: "help", sub: "Guia rápido" },
   sobre: { title: "Sobre o Vision IA", icon: "info", action: () => showAbout() },
 };
-const ALIASES = { "ao-vivo": "visualizacao", cameras_ao_vivo: "visualizacao" };
-// Menu lateral fixo
+const ALIASES = { "ao-vivo": "visualizacao", cameras_ao_vivo: "visualizacao", monitoramento: "visualizacao", dashboard: "painel" };
+// Menu lateral fixo (mostra só o que o perfil pode usar; módulo sem licença aparece bloqueado)
 const NAV = [
   [null, ["painel"]],
   ["Monitoramento", ["visualizacao", "gravacoes", "eventos"]],
-  ["Inteligência", ["analytics", "contagem", "placas", "pessoas"]],
-  ["Gestão", ["relatorios", "cameras", "analiticos", "sistema", "usuarios"]],
-  ["Suporte", ["ajuda", "sobre"]],
+  ["Dispositivos", ["cameras", "gravadores", "dispositivos", "analiticos"]],
+  ["Inteligência", ["pessoas", "placas", "contagem", "heatmap", "analytics"]],
+  ["Gestão", ["relatorios", "servidores", "empresas", "usuarios", "licenciamento", "auditoria", "sistema"]],
+  ["Suporte", ["conta", "ajuda", "sobre"]],
 ];
 const HOME_GROUPS = [
   ["Monitoramento", ["painel", "visualizacao", "gravacoes", "eventos"], ""],
-  ["Inteligência", ["analytics", "contagem", "placas", "pessoas", "relatorios"], ""],
-  ["Configurações", ["cameras", "analiticos", "sistema", "usuarios"], "dark"],
-  ["Suporte", ["ajuda", "sobre"], "dark"],
+  ["Inteligência", ["pessoas", "placas", "contagem", "heatmap", "analytics", "relatorios"], ""],
+  ["Dispositivos", ["cameras", "gravadores", "dispositivos", "analiticos"], "dark"],
+  ["Gestão", ["servidores", "empresas", "usuarios", "licenciamento", "auditoria", "sistema"], "dark"],
+  ["Suporte", ["conta", "ajuda", "sobre"], "dark"],
 ];
+// Visível: sem permissão exigida, com permissão, ou com permissão mas sem licença (bloqueado)
+function moduleState(name) {
+  const m = MODULES[name];
+  if (!m || !m.perm) return "ok";
+  if (can(m.perm)) return "ok";
+  if (unlicensed(m.perm)) return "locked";
+  return "hidden";
+}
 
 state.tabs = [];
 state.active = null;
@@ -221,7 +243,7 @@ function renderTab(tab) {
     tab.el.innerHTML = "";
     renderTarget = tab.el;
     try {
-      const r = await routes[tab.name](tab.params);
+      const r = tab.locked ? lockedModule(tab.name) : await routes[tab.name](tab.params);
       if (typeof r === "function") tab.cleanup = r;
       else if (r) Object.assign(tab, { cleanup: r.cleanup, onHide: r.onHide, onShow: r.onShow });
     } catch (e) {
@@ -237,12 +259,14 @@ function renderTab(tab) {
 function openModule(name, params = new URLSearchParams(), forceRender = false) {
   name = ALIASES[name] || name;
   if (!MODULES[name] || (!routes[name] && !MODULES[name].action)) name = "painel";
+  if (moduleState(name) === "hidden") name = can("dashboard.view") ? "painel" : "conta";
   closeMenu();
   if (MODULES[name].action) { MODULES[name].action(); return; }
   let tab = state.tabs.find((t) => t.name === name);
   const hasParams = [...params.keys()].length > 0;
   if (!tab) {
     tab = { name, params, el: h(`<section class="tab-panel ${MODULES[name].full ? "full" : ""} hidden"></section>`) };
+    if (moduleState(name) === "locked") tab.locked = true;
     $("#page").append(tab.el);
     state.tabs.push(tab);
     renderTab(tab);
@@ -285,9 +309,12 @@ function renderNav() {
   if (!nav.childElementCount) {
     for (const [title, items] of NAV) {
       if (title) nav.append(h(`<div class="nav-sec">${esc(title)}</div>`));
-      for (const name of items) {
+      const visible = items.filter((n) => moduleState(n) !== "hidden");
+      if (!visible.length) { nav.lastElementChild?.classList.contains("nav-sec") && title && nav.lastElementChild.remove(); continue; }
+      for (const name of visible) {
         const m = MODULES[name];
-        const b = h(`<button class="nav-item" data-mod="${name}" title="${esc(m.title)}"><span class="ico" data-icon="${m.icon}"></span><span>${esc(m.title)}</span>${name === "eventos" ? '<span class="nav-badge hidden" id="nav-badge"></span>' : ""}</button>`);
+        const locked = moduleState(name) === "locked";
+        const b = h(`<button class="nav-item ${locked ? "locked" : ""}" data-mod="${name}" title="${esc(m.title)}${locked ? " (não licenciado)" : ""}"><span class="ico" data-icon="${m.icon}"></span><span>${esc(m.title)}</span>${locked ? '<span class="nav-lock" title="Módulo não licenciado">🔒</span>' : ""}${name === "eventos" ? '<span class="nav-badge hidden" id="nav-badge"></span>' : ""}</button>`);
         b.addEventListener("click", () => openModule(name, new URLSearchParams(), name === "painel"));
         nav.append(b);
       }
@@ -382,9 +409,9 @@ routes["inicio"] = async () => {
   const el = h(`<div class="home"></div>`);
   for (const [title, items, style] of HOME_GROUPS) {
     const g = h(`<section class="home-group"><h3>${esc(title)}</h3><div class="home-items"></div></section>`);
-    for (const name of items) {
+    for (const name of items.filter((n) => moduleState(n) !== "hidden")) {
       const m = MODULES[name];
-      const b = h(`<button class="home-item"><span class="home-icon ${style}"><span class="ico" data-icon="${m.icon}"></span></span><span>${esc(m.title)}</span></button>`);
+      const b = h(`<button class="home-item ${moduleState(name) === "locked" ? "locked" : ""}"><span class="home-icon ${style}"><span class="ico" data-icon="${m.icon}"></span></span><span>${esc(m.title)}</span></button>`);
       b.addEventListener("click", () => openModule(name));
       $(".home-items", g).append(b);
     }
@@ -442,9 +469,10 @@ const LAYOUTS = (() => {
     13: { c: 4, r: 4, t: [[1, 1, 2, 2], one(0, 0), one(1, 0), one(2, 0), one(3, 0), one(0, 1), one(3, 1), one(0, 2), one(3, 2), one(0, 3), one(1, 3), one(2, 3), one(3, 3)] },
     16: g(4),
     25: g(5),
+    36: g(6),
   };
 })();
-const LAYOUT_ORDER = ["1", "4", "6", "8", "9", "10", "13", "16", "25"];
+const LAYOUT_ORDER = ["1", "4", "6", "8", "9", "10", "13", "16", "25", "36"];
 
 function layoutIcon(key) {
   const L = LAYOUTS[key];
@@ -765,7 +793,7 @@ routes["visualizacao"] = async () => {
       <div class="ptz-row"><span class="muted" style="font-size:12px">Foco</span><button data-f="-1" title="Foco perto">−</button><button data-f="1" title="Foco longe">+</button>
         <span class="muted" style="font-size:12px;margin-left:6px">Íris</span><button data-i="-1" title="Fechar íris">−</button><button data-i="1" title="Abrir íris">+</button></div>
       <div class="ptz-row"><label class="inline" style="font-size:12px">Velocidade <input type="range" id="ptz-speed" min="1" max="10" value="5" aria-label="Velocidade"></label></div>
-      <div class="ptz-row"><select id="ptz-preset" aria-label="Presets"><option value="">Presets…</option></select><button id="ptz-go" title="Ir para o preset">Ir</button>${state.user.role === "admin" ? `<button id="ptz-save" title="Salvar a posição atual como preset">Salvar</button>` : ""}</div>
+      <div class="ptz-row"><select id="ptz-preset" aria-label="Presets"><option value="">Presets…</option></select><button id="ptz-go" title="Ir para o preset">Ir</button>${can("ptz.manage") ? `<button id="ptz-save" title="Salvar a posição atual como preset">Salvar</button>` : ""}</div>
       <div class="ptz-title" id="ptz-msg"></div>`;
     const controls = $$("button, select, input", ptzBox);
     const setEnabled = (on) => controls.forEach((c) => (c.disabled = !on));
@@ -909,3 +937,4 @@ function pingServer() {
 setTimeout(pingServer, 3000);
 setInterval(pingServer, 30000);
 fetch("/api/me").then((r) => (r.ok ? boot() : showLogin()));
+$(".top-user")?.addEventListener("click", () => openModule("conta"));

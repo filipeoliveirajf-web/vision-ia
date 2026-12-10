@@ -18,21 +18,63 @@ EVENT_TYPES = {
     "linha": "Cruzamento de linha",
     "placa": "Placa lida",
     "placa_bloqueada": "Placa bloqueada",
-    "rosto_conhecido": "Rosto reconhecido",
-    "rosto_bloqueado": "Pessoa bloqueada",
-    "rosto_desconhecido": "Rosto desconhecido",
+    "placa_monitorada": "Placa monitorada",
+    "placa_nao_autorizada": "Veículo não autorizado",
+    "rosto_conhecido": "Correspondência facial candidata",
+    "rosto_bloqueado": "Correspondência facial candidata (lista de atenção)",
+    "rosto_desconhecido": "Rosto não cadastrado",
     "lotacao": "Lotação excedida",
     "camera_offline": "Câmera sem sinal",
     "camera_online": "Câmera reconectada",
+    "gravacao_falha": "Falha de gravação",
+    "disco_cheio": "Disco quase cheio",
+    "servidor_sobrecarga": "Servidor sobrecarregado",
+    "processamento_atraso": "Atraso no processamento da IA",
+    "licenca_vencendo": "Licença perto do vencimento",
 }
 
 # Gravidade (a mesma usada na interface): "alta" conta como alerta no Painel Principal
 SEVERITY = {
     "intrusao": "alta", "placa_bloqueada": "alta", "rosto_bloqueado": "alta", "camera_offline": "alta",
-    "lotacao": "media", "permanencia": "media", "rosto_desconhecido": "media",
+    "gravacao_falha": "alta", "disco_cheio": "alta", "placa_nao_autorizada": "alta",
+    "lotacao": "media", "permanencia": "media", "rosto_desconhecido": "media", "placa_monitorada": "media",
+    "servidor_sobrecarga": "media", "processamento_atraso": "media", "licenca_vencendo": "media",
     "linha": "baixa", "placa": "baixa", "rosto_conhecido": "baixa", "camera_online": "baixa",
 }
 ALERT_TYPES = [k for k, v in SEVERITY.items() if v == "alta"]
+
+# Central de eventos: categoria e prioridade padrão de cada tipo
+CATEGORY = {
+    "intrusao": "seguranca", "permanencia": "seguranca", "lotacao": "seguranca", "linha": "fluxo",
+    "placa": "lpr", "placa_bloqueada": "lpr", "placa_monitorada": "lpr", "placa_nao_autorizada": "lpr",
+    "rosto_conhecido": "face", "rosto_bloqueado": "face", "rosto_desconhecido": "face",
+    "camera_offline": "dispositivo", "camera_online": "dispositivo", "gravacao_falha": "dispositivo",
+    "disco_cheio": "sistema", "servidor_sobrecarga": "sistema", "processamento_atraso": "sistema",
+    "licenca_vencendo": "sistema",
+}
+CATEGORIES = {"seguranca": "Segurança", "lpr": "Vision LPR", "face": "Vision Face", "fluxo": "Vision Flow",
+              "dispositivo": "Dispositivos", "sistema": "Sistema"}
+PRIORITY = {"alta": "alta", "media": "media", "baixa": "baixa"}
+PRIORITIES = {"critica": "Crítica", "alta": "Alta", "media": "Média", "baixa": "Baixa"}
+STATUSES = {"novo": "Novo", "em_atendimento": "Em atendimento", "encaminhado": "Encaminhado",
+            "resolvido": "Resolvido", "falso_positivo": "Falso positivo", "encerrado": "Encerrado"}
+CLOSED = ("resolvido", "falso_positivo", "encerrado")
+# Eventos informativos já nascem encerrados (não poluem a fila de atendimento)
+INFORMATIVE = {"placa", "linha", "camera_online", "rosto_conhecido"}
+
+_company_cache: dict[int, tuple[float, int | None]] = {}
+
+
+def camera_company(camera_id: int | None) -> int | None:
+    if not camera_id:
+        return None
+    hit = _company_cache.get(camera_id)
+    if hit and time.time() - hit[0] < 60:
+        return hit[1]
+    r = db.one("SELECT company_id FROM cameras WHERE id = ?", (camera_id,))
+    comp = r["company_id"] if r else None
+    _company_cache[camera_id] = (time.time(), comp)
+    return comp
 
 
 class EventBus:
@@ -86,16 +128,24 @@ def save_snapshot(frame: np.ndarray, camera_id: int, box: np.ndarray | None = No
 
 
 def record(camera_id: int | None, type_: str, title: str, data: dict | None = None,
-           frame: np.ndarray | None = None, box: np.ndarray | None = None) -> dict:
+           frame: np.ndarray | None = None, box: np.ndarray | None = None, company_id: int | None = None,
+           priority: str | None = None) -> dict:
     snapshot = save_snapshot(frame, camera_id or 0, box, type_) if frame is not None else None
     ts = time.time()
     data = data or {}
+    company = company_id if company_id is not None else camera_company(camera_id)
+    category = CATEGORY.get(type_, "seguranca")
+    priority = priority or PRIORITY.get(SEVERITY.get(type_, "baixa"), "baixa")
+    status = "encerrado" if type_ in INFORMATIVE else "novo"
     eid = db.execute(
-        "INSERT INTO events (ts, camera_id, type, title, data, snapshot) VALUES (?,?,?,?,?,?)",
-        (ts, camera_id, type_, title, json.dumps(data, ensure_ascii=False), snapshot),
+        "INSERT INTO events (ts, camera_id, type, title, data, snapshot, company_id, category, priority, status) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?)",
+        (ts, camera_id, type_, title, json.dumps(data, ensure_ascii=False), snapshot, company, category, priority,
+         status),
     )
     evt = {"id": eid, "ts": ts, "camera_id": camera_id, "type": type_, "title": title,
-           "data": data, "snapshot": snapshot}
+           "data": data, "snapshot": snapshot, "company_id": company, "category": category, "priority": priority,
+           "status": status}
     bus.publish({"kind": "event", "event": evt})
     return evt
 

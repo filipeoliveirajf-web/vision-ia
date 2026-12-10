@@ -60,7 +60,7 @@ function maskUrl(url) {
 
 routes["cameras"] = async () => {
   await loadCameras();
-  const isAdmin = state.user.role === "admin";
+  const isAdmin = can("cameras.manage");
   const el = h(`<div>
     <div class="toolbar"><h2>Dispositivos</h2>${isAdmin ? `<button id="find">Procurar câmeras na rede</button><button id="add-nvr">Adicionar DVR/NVR</button><button class="primary" id="add">Adicionar câmera</button>` : ""}</div>
     <div class="card table-wrap"><table><thead><tr><th>Nome</th><th>Grupo</th><th>IP / gravador</th><th>Situação</th><th>Resolução</th><th>Gravação</th><th>Analíticos</th><th></th></tr></thead><tbody id="tb"></tbody></table></div></div>`);
@@ -72,7 +72,7 @@ routes["cameras"] = async () => {
     const feats = [a.zones?.length && "cerca", a.lines?.length && "linha", a.lpr?.enabled && "placas", a.face?.enabled && "rostos"].filter(Boolean);
     const tr = h(`<tr>
       <td>${esc(c.name)}</td>
-      <td>${esc(c.group_name || "Grupo Padrão")}</td>
+      <td>${esc(c.group_name || "Grupo Padrão")}${c.sector || c.unit_name ? `<br><small class="muted">${esc([c.unit_name, c.sector, c.area].filter(Boolean).join(" › "))}</small>` : ""}</td>
       <td>${c.recorder ? `${esc(c.recorder.name)}<div class="muted" style="font-size:12px">canal ${c.channel}</div>` : esc(parseRtsp(c.main_url)?.ip || "—")}</td>
       <td>${!c.enabled ? `<span class="badge">desativada</span>` : s.online ? (s.decoding ? `<span class="badge ok">online · ${s.fps} fps</span>` : `<span class="badge ok" title="Ninguém assistindo e analíticos desligados: o vídeo só é processado quando necessário">online · em espera</span>`) : `<span class="badge danger">sem sinal</span>`}
         ${s.live_error && !s.online ? `<div class="muted" style="font-size:12px">${esc(s.live_error)}</div>` : ""}
@@ -132,7 +132,9 @@ async function openDiscovery() {
 }
 
 // ------------------------------------------------------------------ cadastro
-function cameraForm(c, prefill = {}) {
+let cameraOrg = {};
+async function cameraForm(c, prefill = {}) {
+  cameraOrg = await api("/api/organization").catch(() => ({}));
   const det = c ? detectBrand(c.main_url) : { brand: prefill.brand || "auto", ip: prefill.ip || "", user: "admin", pass: "", port: 554, channel: 1 };
   const onvifPort = c?.onvif_port || prefill.onvif_port || 80;
   const brandOpts = Object.entries(BRANDS).map(([k, b]) => `<option value="${k}" ${k === det.brand ? "selected" : ""}>${esc(b.name)}</option>`).join("");
@@ -175,7 +177,16 @@ function cameraForm(c, prefill = {}) {
       </div>
       <div class="row">
         <label>Grupo (organiza a lista de câmeras)<input name="group_name" list="cam-groups" value="${esc(c?.group_name || "Grupo Padrão")}"></label>
+        <label>Unidade<select name="unit_id"><option value="">—</option>${(cameraOrg.units || []).map((u) => `<option value="${u.id}" ${u.id === c?.unit_id ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select></label>
       </div>
+      <details ${c?.sector || c?.location ? "open" : ""}><summary>Localização e finalidade</summary><div class="stack" style="margin-top:8px">
+        <div class="row"><label>Prédio<input name="building" list="org-b" value="${esc(c?.building || "")}"></label><label>Pavimento<input name="floor" list="org-f" value="${esc(c?.floor || "")}"></label>
+          <label>Setor<input name="sector" list="org-s" value="${esc(c?.sector || "")}"></label><label>Área<input name="area" list="org-a" value="${esc(c?.area || "")}"></label></div>
+        <div class="row"><label>Finalidade<input name="purpose" list="org-p" value="${esc(c?.purpose || "")}" placeholder="Ex.: controle de acesso de veículos"></label>
+          <label>Endereço / referência<input name="location" value="${esc(c?.location || "")}"></label></div>
+        <label>Observações<input name="notes" value="${esc(c?.notes || "")}"></label>
+        ${["b:buildings", "f:floors", "s:sectors", "a:areas", "p:purposes"].map((x) => { const [k, n] = x.split(":"); return `<datalist id="org-${k}">${(cameraOrg[n] || []).map((v) => `<option value="${esc(v)}">`).join("")}</datalist>`; }).join("")}
+      </div></details>
       <datalist id="cam-groups">${groups.map((g) => `<option value="${esc(g)}">`).join("")}</datalist>
       <div class="row">
         <label class="inline"><input type="checkbox" name="enabled" ${c?.enabled === 0 ? "" : "checked"}> Ativa</label>
@@ -243,7 +254,7 @@ function cameraForm(c, prefill = {}) {
     if (BRANDS[f("brand").value].rtsp) return detectRtsp(out);
     out.textContent = "Consultando a câmera…";
     try {
-      const list = await api("/api/discovery/streams", { method: "POST", body: { ip: f("ip").value.trim(), onvif_port: +f("onvif_port").value || 80, username: f("user").value.trim(), password: f("pass").value } });
+      const list = await api("/api/discovery/streams", { method: "POST", body: { ip: f("ip").value.trim(), onvif_port: +f("onvif_port").value || 80, username: f("user").value.trim(), password: f("pass").value, camera_id: c?.id || null } });
       detected = { main: list[0].url, sub: list[1]?.url || "" };
       out.textContent = `Encontrado: principal ${list[0].width}×${list[0].height}${list[1] ? `, secundário ${list[1].width}×${list[1].height}` : ""}.`;
       refresh();
@@ -258,7 +269,7 @@ function cameraForm(c, prefill = {}) {
     out.textContent = "Procurando o endereço do vídeo na câmera… (até 1 minuto)";
     $("#detect", body).disabled = true;
     try {
-      const r = await api("/api/discovery/rtsp", { method: "POST", body: { ip: f("ip").value.trim(), port: +f("port").value || 554, username: f("user").value.trim(), password: f("pass").value, channel: +f("channel").value || 1 } });
+      const r = await api("/api/discovery/rtsp", { method: "POST", body: { ip: f("ip").value.trim(), port: +f("port").value || 554, username: f("user").value.trim(), password: f("pass").value, channel: +f("channel").value || 1, camera_id: c?.id || null } });
       const res = (i) => (i?.width ? ` ${i.width}×${i.height}` : "") + (i?.codec ? ` ${i.codec.toUpperCase()}` : "");
       const msg = `Encontrado: ${r.brand_name}. Principal${res(r.main)}${r.sub_url ? `, extra${res(r.sub)}` : ", sem fluxo extra"}.`;
       if (BRANDS[r.brand] && !BRANDS[r.brand].rtsp) {
@@ -294,7 +305,7 @@ function cameraForm(c, prefill = {}) {
     const test = async (label, url) => {
       if (!url) return "";
       try {
-        const r = await api("/api/cameras/probe", { method: "POST", body: { url } });
+        const r = await api("/api/cameras/probe", { method: "POST", body: { url, camera_id: c?.id || null } });
         if (!r.ok) return `${label}: falhou (${r.error})`;
         const v = r.streams.find((s) => s.codec_type === "video");
         const warn = v && /hevc|h265/i.test(v.codec_name) ? " (H.265: a reprodução de gravações no navegador pode falhar; prefira H.264)" : "";
@@ -317,6 +328,9 @@ function cameraForm(c, prefill = {}) {
       enabled: f("enabled").checked, record: f("record").checked,
       group_name: f("group_name").value.trim() || "Grupo Padrão", onvif_port: +f("onvif_port").value || 80,
       live_stream: f("live_stream").value, analytics_stream: f("analytics_stream").value,
+      unit_id: +f("unit_id").value || null, building: f("building").value.trim(), floor: f("floor").value.trim(),
+      sector: f("sector").value.trim(), area: f("area").value.trim(), purpose: f("purpose").value.trim(),
+      location: f("location").value.trim(), notes: f("notes").value.trim(),
     };
     try {
       await api(c ? `/api/cameras/${c.id}` : "/api/cameras", { method: c ? "PUT" : "POST", body: payload });

@@ -233,7 +233,11 @@ _cache_lock = threading.Lock()
 
 def for_camera(cam: dict, recorder: dict | None = None):
     """Devolve o controlador PTZ desta câmera (já verificado), tentando as formas possíveis."""
+    from .seguranca import decrypt, open_url
+
+    cam = {**cam, "main_url": open_url(cam["main_url"])}
     if recorder:
+        recorder = {**recorder, "password": decrypt(recorder["password"])}
         host, port = recorder["host"], int(recorder["http_port"] or 80)
         user, password = recorder["username"], recorder["password"]
         brand, channel = recorder["brand"], int(cam.get("channel") or 1)

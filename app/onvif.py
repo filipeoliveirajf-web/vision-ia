@@ -261,7 +261,9 @@ _cache_lock = threading.Lock()
 
 
 def for_camera(cam: dict) -> OnvifCamera:
-    host, user, password = credentials_from_rtsp(cam["main_url"])
+    from .seguranca import open_url
+
+    host, user, password = credentials_from_rtsp(open_url(cam["main_url"]))
     if not host:
         raise OnvifError("não foi possível obter o IP da câmera a partir do endereço RTSP")
     port = int(cam.get("onvif_port") or 80)

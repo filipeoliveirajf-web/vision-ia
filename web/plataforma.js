@@ -1,0 +1,768 @@
+"use strict";
+// Plataforma: conta, usuários e perfis, empresas, licenciamento, auditoria, servidores, dispositivos,
+// central de eventos, Vision Face/LPR/Flow/Heatmap, relatórios exportáveis e backup.
+
+const BASE = { ...routes };     // telas anteriores (reaproveitadas dentro das novas)
+const PRIO = { critica: "Crítica", alta: "Alta", media: "Média", baixa: "Baixa" };
+const STATUS = { novo: "Novo", em_atendimento: "Em atendimento", encaminhado: "Encaminhado", resolvido: "Resolvido", falso_positivo: "Falso positivo", encerrado: "Encerrado" };
+const MOD_NAMES = { CORE: "Core", FACE: "Vision Face", LPR: "Vision LPR", FLOW: "Vision Flow", HEATMAP: "Vision Heatmap" };
+
+function panel(title, icon, body = "", extra = "") {
+  return h(`<div class="panel"><div class="panel-head"><h3><span class="ico" data-icon="${icon}"></span>${esc(title)}</h3>${extra}</div>${body}</div>`);
+}
+function table(cols, rows, empty = "Nenhum registro.") {
+  if (!rows.length) return `<div class="empty">${esc(empty)}</div>`;
+  return `<div class="table-wrap"><table class="data"><thead><tr>${cols.map(([, l]) => `<th>${esc(l)}</th>`).join("")}</tr></thead>
+    <tbody>${rows.map((r) => `<tr>${cols.map(([k, , f]) => `<td>${f ? f(r[k], r) : esc(r[k] ?? "")}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+}
+function prioBadge(p) { return `<span class="badge prio-${esc(p || "baixa")}">${esc(PRIO[p] || p || "—")}</span>`; }
+function statusBadge(s) { return `<span class="badge st-${esc(s || "novo")}">${esc(STATUS[s] || s || "—")}</span>`; }
+function daysAgo(n) { const d = new Date(); d.setDate(d.getDate() - n); return dayStr(d); }
+function pct(v) { return v == null ? "—" : `${String(v).replace(".", ",")}%`; }
+function download(url) { const a = document.createElement("a"); a.href = url; a.download = ""; document.body.append(a); a.click(); a.remove(); }
+function withCompany(url) { return state.company ? url + (url.includes("?") ? "&" : "?") + companyParam() : url; }
+
+// ------------------------------------------------------------------ módulo bloqueado (sem licença)
+function lockedModule(name) {
+  const m = MODULES[name];
+  page().append(h(`<div class="card locked-card" style="max-width:640px">
+    <h2>🔒 ${esc(m.title)} não está licenciado</h2>
+    <p>Este módulo não faz parte da licença atual${state.user.company ? " ou do contrato desta empresa" : ""}. O bloqueio vale também no servidor:
+      nenhum processamento ou consulta deste módulo é feito sem licença.</p>
+    <p class="muted">Para contratar, envie o <b>código da instalação</b> (em Licenciamento) ao fornecedor e instale o arquivo de licença recebido.</p>
+    ${can("license.view") ? `<button class="primary" id="go-lic">Abrir Licenciamento</button>` : ""}</div>`));
+  $("#go-lic", page())?.addEventListener("click", () => openModule("licenciamento"));
+}
+
+// ------------------------------------------------------------------ aviso de licença
+function licenseBanner() {
+  const lic = state.user.license || {};
+  const el = $("#license-banner");
+  const msgs = [...(lic.avisos || [])];
+  if (lic.status === "avaliacao") msgs.unshift(`Versão de avaliação: ${lic.dias} dia(s) restantes.`);
+  if (lic.status === "avaliacao_encerrada") msgs.unshift("A avaliação terminou: cadastros e módulos de IA estão bloqueados (gravação e ao vivo continuam).");
+  if (lic.status === "vencida") msgs.unshift("Licença vencida: cadastros e módulos de IA estão bloqueados (gravação e ao vivo continuam).");
+  if (lic.status === "invalida") msgs.unshift("Licença inválida para esta instalação.");
+  if (lic.status === "carencia") msgs.unshift(`Licença vencida — período de carência (${Math.abs(lic.dias || 0)} dia(s)). Renove para não bloquear.`);
+  if (!msgs.length || !can("license.view")) { el.classList.add("hidden"); return; }
+  el.className = `license-banner ${["vencida", "invalida", "avaliacao_encerrada"].includes(lic.status) ? "bad" : ""}`;
+  el.innerHTML = `<span>${msgs.map(esc).join(" · ")}</span><button>Licenciamento</button>`;
+  $("button", el).addEventListener("click", () => openModule("licenciamento"));
+}
+
+// ------------------------------------------------------------------ empresa (superadministrador)
+async function setupCompanySwitch() {
+  const sel = $("#company-switch");
+  if (!state.user.superadmin) { sel.classList.add("hidden"); state.company = null; return; }
+  let list = [];
+  try { list = await api("/api/companies"); } catch { return; }
+  if (list.length < 2) { sel.classList.add("hidden"); state.company = null; return; }
+  const saved = Number(loadLocal("vision.company") || 0);
+  state.company = list.some((c) => c.id === saved) ? saved : null;
+  sel.innerHTML = `<option value="">Todas as empresas</option>${list.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}`;
+  sel.value = state.company || "";
+  sel.classList.remove("hidden");
+  sel.onchange = async () => {
+    state.company = Number(sel.value) || null;
+    saveLocal("vision.company", state.company || "");
+    await loadCameras();
+    connectEvents();
+    for (const t of state.tabs) renderTab(t);
+  };
+}
+
+// ------------------------------------------------------------------ troca de senha obrigatória
+function forcePasswordChange() {
+  $("#login").classList.add("hidden");
+  $("#shell").classList.remove("hidden");
+  const body = openModal(`<h3>Defina uma nova senha</h3>
+    <p class="muted">Por segurança, troque a senha ${state.user.username === "admin" ? "inicial " : "temporária "}antes de continuar.
+      Use pelo menos 8 caracteres, com letras e números.</p>
+    <form id="fp" class="stack"><label>Senha atual<input type="password" name="current" required autocomplete="current-password"></label>
+      <label>Nova senha<input type="password" name="new" required minlength="8" autocomplete="new-password"></label>
+      <label>Repita a nova senha<input type="password" name="again" required minlength="8" autocomplete="new-password"></label>
+      <button class="primary">Salvar e entrar</button><p class="error" id="fp-err"></p></form>`);
+  $(".modal-close").classList.add("hidden");
+  $("#fp", body).addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.target));
+    if (f.new !== f.again) { $("#fp-err").textContent = "As senhas não conferem"; return; }
+    try {
+      await api("/api/me/password", { method: "POST", body: { current: f.current, new: f.new } });
+      $(".modal-close").classList.remove("hidden");
+      closeModal();
+      boot();
+    } catch (err) { $("#fp-err").textContent = err.message; }
+  });
+}
+
+// ------------------------------------------------------------------ Minha conta
+routes["conta"] = async () => {
+  const me = await api("/api/me");
+  const el = h(`<div class="grid-2" style="max-width:1200px"></div>`);
+  const pw = panel("Minha senha", "lock", `<form id="pw" class="stack"><label>Senha atual<input type="password" name="current" required autocomplete="current-password"></label>
+    <label>Nova senha (mín. 8, letras e números)<input type="password" name="new" required minlength="8" autocomplete="new-password"></label><button class="primary">Alterar senha</button></form>`);
+  const mfa = panel("Verificação em duas etapas", "key", `<div id="mfa"></div>`);
+  const ses = panel("Sessões abertas", "users", `<div id="ses"></div>`);
+  const info = panel("Meu acesso", "user", `<p><b>${esc(me.full_name || me.username)}</b> · ${esc(me.role_name)}${me.company ? ` · ${esc(me.company.name)}` : ""}</p>
+    <p class="muted" style="font-size:12px">Permissões: ${me.perms.length}. ${me.perms_unlicensed.length ? `${me.perms_unlicensed.length} dependem de módulos não licenciados.` : ""}</p>`);
+  el.append(pw, mfa, ses, info);
+  page().append(el);
+  $("#pw", el).addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try { await api("/api/me/password", { method: "POST", body: Object.fromEntries(new FormData(e.target)) }); toast("Senha alterada. As outras sessões foram encerradas."); e.target.reset(); } catch (err) { showError(err); }
+  });
+  const box = $("#mfa", el);
+  const paintMfa = () => {
+    if (me.mfa_enabled) {
+      box.innerHTML = `<p><span class="badge ok">Ativa</span> O login pede o código do aplicativo autenticador.</p>
+        <form id="mfa-off" class="row"><label>Senha<input type="password" name="password" required></label><button class="danger">Desativar</button></form>`;
+      $("#mfa-off", box).addEventListener("submit", async (e) => {
+        e.preventDefault();
+        try { await api("/api/me/mfa/disable", { method: "POST", body: Object.fromEntries(new FormData(e.target)) }); me.mfa_enabled = false; paintMfa(); toast("Verificação em duas etapas desativada"); } catch (err) { showError(err); }
+      });
+      return;
+    }
+    box.innerHTML = `<p class="muted">Proteja a conta com um código do celular (Google Authenticator, Microsoft Authenticator, Authy…).</p><button class="primary" id="mfa-on">Ativar</button>`;
+    $("#mfa-on", box).addEventListener("click", async () => {
+      let s; try { s = await api("/api/me/mfa/setup", { method: "POST" }); } catch (err) { showError(err); return; }
+      box.innerHTML = `<p>1. Leia o QR code no aplicativo autenticador:</p><div class="qr">${s.qr_svg}</div>
+        <p class="muted" style="font-size:12px">Ou digite a chave: <code>${esc(s.secret)}</code></p>
+        <form id="mfa-code" class="row"><label>2. Código de 6 dígitos<input name="code" inputmode="numeric" maxlength="6" required></label><button class="primary">Confirmar</button></form>`;
+      $("#mfa-code", box).addEventListener("submit", async (e) => {
+        e.preventDefault();
+        try {
+          const r = await api("/api/me/mfa/enable", { method: "POST", body: Object.fromEntries(new FormData(e.target)) });
+          me.mfa_enabled = true;
+          box.innerHTML = `<p><span class="badge ok">Ativada</span> Guarde estes códigos de recuperação (cada um vale uma vez, se perder o celular):</p>
+            <pre class="codes">${r.recovery_codes.map(esc).join("\n")}</pre><button id="mfa-done">Já guardei</button>`;
+          $("#mfa-done", box).addEventListener("click", paintMfa);
+        } catch (err) { showError(err); }
+      });
+    });
+  };
+  paintMfa();
+  const paintSessions = async () => {
+    const rows = await api("/api/me/sessions");
+    $("#ses", el).innerHTML = table([["created_at", "Início", (v) => fmtTime(v)], ["last_seen", "Último uso", (v) => fmtTime(v)], ["ip", "IP"],
+      ["agent", "Programa", (v) => esc(String(v || "").slice(0, 60))], ["id", "", (v, r) => r.current ? `<span class="badge ok">esta</span>` : `<button data-s="${esc(v)}">Encerrar</button>`]], rows);
+    $$("[data-s]", el).forEach((b) => b.addEventListener("click", async () => { await api(`/api/me/sessions/${b.dataset.s}`, { method: "DELETE" }).catch(showError); paintSessions(); }));
+  };
+  await paintSessions();
+};
+
+// ------------------------------------------------------------------ Usuários
+routes["usuarios"] = async () => {
+  const manage = can("users.manage");
+  const [users, rolesInfo, comps] = await Promise.all([api("/api/users"), api("/api/roles"), state.user.superadmin ? api("/api/companies") : Promise.resolve([])]);
+  const org = await api("/api/organization").catch(() => ({ sectors: [], units: [] }));
+  const roles = rolesInfo.roles;
+  const roleName = Object.fromEntries(roles.map((r) => [r.id, r.name]));
+  const compName = Object.fromEntries(comps.map((c) => [c.id, c.name]));
+  const el = h(`<div class="stack" style="max-width:1300px"></div>`);
+  const list = panel("Usuários", "users", `<div id="ul"></div>`, manage ? `<button class="primary" id="u-new" style="margin-left:auto">Novo usuário</button>` : "");
+  el.append(list);
+  const scopeText = (s) => {
+    const p = [];
+    if (s?.sectors?.length) p.push(`setores: ${s.sectors.join(", ")}`);
+    if (s?.units?.length) p.push(`${s.units.length} unidade(s)`);
+    if (s?.cameras?.length) p.push(`${s.cameras.length} câmera(s)`);
+    return p.join(" · ") || "todas as câmeras";
+  };
+  $("#ul", el).innerHTML = table([
+    ["username", "Usuário", (v, u) => `<b>${esc(v)}</b>${u.id === state.user.id ? ' <small class="muted">(você)</small>' : ""}<br><small class="muted">${esc(u.full_name || "")}</small>`],
+    ["role", "Perfil", (v) => `<span class="badge">${esc(roleName[v] || v)}</span>`],
+    ...(state.user.superadmin ? [["company_id", "Empresa", (v) => esc(compName[v] || (v ? `#${v}` : "—"))]] : []),
+    ["scope", "Acesso a câmeras", (v) => esc(scopeText(v))],
+    ["active", "Situação", (v, u) => (v ? `<span class="badge ok">ativo</span>` : `<span class="badge">inativo</span>`) + (u.mfa_enabled ? ' <span class="badge">2 etapas</span>' : "") + (u.must_change ? ' <span class="badge warn">trocar senha</span>' : "")],
+    ["last_login", "Último acesso", (v) => (v ? fmtTime(v) : "—")],
+    ["id", "", (v, u) => manage && u.id !== state.user.id ? `<button data-edit="${v}">Editar</button> <button data-reset="${v}">Redefinir senha</button> <button data-more="${v}">…</button>` : ""],
+  ], users);
+  // Matriz de permissões dos perfis
+  const perms = rolesInfo.permissions;
+  const matrix = panel("Perfis e permissões", "lock", `<details><summary>Ver o que cada perfil pode fazer</summary><div class="table-wrap"><table class="data matrix"><thead><tr><th>Permissão</th>${roles.map((r) => `<th>${esc(r.name)}</th>`).join("")}</tr></thead>
+    <tbody>${Object.entries(perms).map(([p, label]) => `<tr><td>${esc(label)}${rolesInfo.modules[p] ? ` <small class="muted">(${esc(MOD_NAMES[rolesInfo.modules[p]] || rolesInfo.modules[p])})</small>` : ""}</td>${roles.map((r) => `<td>${r.perms.includes(p) ? "✔" : ""}</td>`).join("")}</tr>`).join("")}</tbody></table></div></details>`);
+  el.append(matrix);
+  page().append(el);
+  if (!manage) return;
+
+  const form = (u = {}) => {
+    const sc = u.scope || {};
+    const body = openModal(`<h3>${u.id ? `Editar ${esc(u.username)}` : "Novo usuário"}</h3>
+      <form id="uf" class="stack">
+        <div class="row">${u.id ? "" : `<label>Usuário<input name="username" required pattern="[A-Za-z0-9._@-]+" autocomplete="off"></label>`}
+          <label>Nome completo<input name="full_name" value="${esc(u.full_name || "")}"></label><label>E-mail<input name="email" type="email" value="${esc(u.email || "")}"></label></div>
+        <div class="row"><label>Perfil<select name="role">${roles.map((r) => `<option value="${r.id}" ${r.id === (u.role || "operador") ? "selected" : ""}>${esc(r.name)}</option>`).join("")}</select></label>
+          ${state.user.superadmin && comps.length ? `<label>Empresa<select name="company_id">${comps.map((c) => `<option value="${c.id}" ${c.id === u.company_id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>` : ""}
+          ${u.id ? `<label class="inline"><input type="checkbox" name="active" ${u.active ? "checked" : ""}> Ativo</label>` : `<label>Senha (vazio = gerar temporária)<input name="password" type="password" autocomplete="new-password"></label>`}</div>
+        <fieldset><legend>Câmeras que pode ver (vazio = todas da empresa)</legend>
+          <label>Setores<select name="sectors" multiple size="4">${org.sectors.map((s) => `<option ${sc.sectors?.includes(s) ? "selected" : ""}>${esc(s)}</option>`).join("")}</select></label>
+          <label>Unidades<select name="units" multiple size="3">${org.units.map((x) => `<option value="${x.id}" ${sc.units?.includes(x.id) ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
+          <label>Câmeras específicas<select name="cameras" multiple size="5">${state.cameras.map((c) => `<option value="${c.id}" ${sc.cameras?.includes(c.id) ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>
+        </fieldset>
+        <button class="primary">Salvar</button></form>`);
+    $("#uf", body).addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const multi = (n) => [...f[n].selectedOptions].map((o) => o.value);
+      const b = { full_name: f.full_name.value, email: f.email.value, role: f.role.value,
+        scope: { sectors: multi("sectors"), units: multi("units").map(Number), cameras: multi("cameras").map(Number) } };
+      if (f.company_id) b.company_id = Number(f.company_id.value);
+      try {
+        if (u.id) { b.active = f.active.checked; await api(`/api/users/${u.id}`, { method: "PUT", body: b }); toast("Usuário atualizado"); }
+        else {
+          Object.assign(b, { username: f.username.value, password: f.password.value });
+          const r = await api("/api/users", { method: "POST", body: b });
+          if (r.temporary_password) alert(`Senha temporária de ${b.username}: ${r.temporary_password}\n\nO sistema pedirá uma senha nova no primeiro acesso.`);
+          else toast("Usuário criado");
+        }
+        closeModal(); renderTab(state.active);
+      } catch (err) { showError(err); }
+    });
+  };
+  $("#u-new", el).addEventListener("click", () => form());
+  $$("[data-edit]", el).forEach((b) => b.addEventListener("click", () => form(users.find((u) => u.id === Number(b.dataset.edit)))));
+  $$("[data-reset]", el).forEach((b) => b.addEventListener("click", async () => {
+    const u = users.find((x) => x.id === Number(b.dataset.reset));
+    if (!confirm(`Gerar uma senha temporária para ${u.username}? As sessões dele serão encerradas.`)) return;
+    try { const r = await api(`/api/users/${u.id}/reset`, { method: "POST" }); alert(`Senha temporária de ${u.username}: ${r.temporary_password}`); renderTab(state.active); } catch (err) { showError(err); }
+  }));
+  $$("[data-more]", el).forEach((b) => b.addEventListener("click", async () => {
+    const u = users.find((x) => x.id === Number(b.dataset.more));
+    const sessions = await api(`/api/users/${u.id}/sessions`).catch(() => []);
+    const body = openModal(`<h3>${esc(u.username)}</h3>
+      <h4>Sessões abertas</h4>${table([["created_at", "Início", fmtTime], ["last_seen", "Último uso", fmtTime], ["ip", "IP"]], sessions, "Nenhuma sessão aberta.")}
+      <div class="toolbar" style="margin-top:12px"><button id="m-end">Encerrar todas as sessões</button>
+        ${u.mfa_enabled ? `<button id="m-mfa">Desligar verificação em duas etapas</button>` : ""}<button class="danger" id="m-del" style="margin-left:auto">Excluir usuário</button></div>`);
+    $("#m-end", body).addEventListener("click", async () => { await api(`/api/users/${u.id}/sessions`, { method: "DELETE" }).catch(showError); toast("Sessões encerradas"); closeModal(); });
+    $("#m-mfa", body)?.addEventListener("click", async () => { await api(`/api/users/${u.id}/mfa-reset`, { method: "POST" }).catch(showError); toast("Verificação em duas etapas desligada"); closeModal(); renderTab(state.active); });
+    $("#m-del", body).addEventListener("click", async () => {
+      if (!confirm(`Excluir o usuário ${u.username}?`)) return;
+      await api(`/api/users/${u.id}`, { method: "DELETE" }).catch(showError); closeModal(); renderTab(state.active);
+    });
+  }));
+};
+
+// ------------------------------------------------------------------ Empresas e unidades
+routes["empresas"] = async () => {
+  const [comps, units, lic] = await Promise.all([api("/api/companies"), api("/api/units"), api("/api/license")]);
+  const mods = Object.keys(lic.modulos_disponiveis || MOD_NAMES);
+  const el = h(`<div class="stack" style="max-width:1300px"></div>`);
+  const p = panel("Empresas", "building", `<div id="cl"></div>`, `<button class="primary" id="c-new" style="margin-left:auto">Nova empresa</button>`);
+  $("#cl", p).innerHTML = table([
+    ["name", "Empresa", (v, c) => `<b>${esc(v)}</b><br><small class="muted">${esc(c.document || "")}</small>`],
+    ["modules", "Módulos contratados", (v) => (v ? v.map((m) => `<span class="badge">${esc(MOD_NAMES[m] || m)}</span>`).join(" ") : '<span class="muted">todos os da licença</span>')],
+    ["cameras", "Câmeras", (v, c) => `${v}${c.max_cameras ? ` / ${c.max_cameras}` : ""}`],
+    ["users", "Usuários"],
+    ["active", "Situação", (v) => (v ? `<span class="badge ok">ativa</span>` : `<span class="badge">inativa</span>`)],
+    ["id", "", (v) => `<button data-c="${v}">Editar</button>`],
+  ], comps);
+  const u = panel("Unidades", "home", `<div id="unl"></div><form id="un" class="row" style="margin-top:10px"><label>Nome da unidade<input name="name" required></label>
+    <label>Endereço<input name="address"></label>${comps.length > 1 ? `<label>Empresa<select name="company_id">${comps.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select></label>` : ""}<button class="primary">Adicionar</button></form>`);
+  $("#unl", u).innerHTML = table([["name", "Unidade"], ["address", "Endereço"], ["company_name", "Empresa"], ["cameras", "Câmeras"], ["id", "", (v) => `<button class="danger" data-u="${v}">Excluir</button>`]], units);
+  el.append(p, u);
+  page().append(el);
+  const form = (c = {}) => {
+    const body = openModal(`<h3>${c.id ? "Editar empresa" : "Nova empresa"}</h3><form id="cf" class="stack">
+      <div class="row"><label>Nome<input name="name" required value="${esc(c.name || "")}"></label><label>CNPJ/CPF<input name="document" value="${esc(c.document || "")}"></label></div>
+      <label>Contato<input name="contact" value="${esc(c.contact || "")}"></label>
+      <fieldset><legend>Módulos contratados por esta empresa</legend><label class="inline"><input type="checkbox" name="all" ${!c.modules ? "checked" : ""}> Todos os módulos da licença</label>
+        <div class="checks">${mods.map((m) => `<label class="inline"><input type="checkbox" name="mod" value="${m}" ${m === "CORE" ? "checked disabled" : (c.modules || []).includes(m) ? "checked" : ""}> ${esc(MOD_NAMES[m] || m)}</label>`).join("")}</div></fieldset>
+      <div class="row"><label>Limite de câmeras (vazio = sem limite próprio)<input name="max_cameras" type="number" min="0" value="${c.max_cameras || ""}"></label>
+        <label>Retenção de gravações (dias)<input name="retention_days" type="number" min="0" value="${c.retention_days || ""}"></label>
+        ${c.id ? `<label class="inline"><input type="checkbox" name="active" ${c.active ? "checked" : ""}> Ativa</label>` : ""}</div>
+      <div class="toolbar"><button class="primary">Salvar</button>${c.id ? `<button type="button" class="danger" id="c-del" style="margin-left:auto">Excluir</button>` : ""}</div></form>`);
+    $("#cf", body).addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const b = { name: f.name.value, document: f.document.value, contact: f.contact.value,
+        modules: f.all.checked ? null : ["CORE", ...$$("input[name=mod]:checked:not(:disabled)", f).map((i) => i.value)],
+        max_cameras: Number(f.max_cameras.value) || null, retention_days: Number(f.retention_days.value) || null, active: f.active ? f.active.checked : true };
+      try { await api(c.id ? `/api/companies/${c.id}` : "/api/companies", { method: c.id ? "PUT" : "POST", body: b }); closeModal(); renderTab(state.active); setupCompanySwitch(); } catch (err) { showError(err); }
+    });
+    $("#c-del", body)?.addEventListener("click", async () => {
+      if (!confirm(`Excluir a empresa ${c.name}? Só é possível sem câmeras e usuários.`)) return;
+      try { await api(`/api/companies/${c.id}`, { method: "DELETE" }); closeModal(); renderTab(state.active); } catch (err) { showError(err); }
+    });
+  };
+  $("#c-new", el).addEventListener("click", () => form());
+  $$("[data-c]", el).forEach((b) => b.addEventListener("click", () => form(comps.find((c) => c.id === Number(b.dataset.c)))));
+  $("#un", el).addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const b = Object.fromEntries(new FormData(e.target));
+    if (b.company_id) b.company_id = Number(b.company_id);
+    try { await api("/api/units", { method: "POST", body: b }); renderTab(state.active); } catch (err) { showError(err); }
+  });
+  $$("[data-u]", el).forEach((b) => b.addEventListener("click", async () => {
+    if (!confirm("Excluir esta unidade? As câmeras ficam sem unidade.")) return;
+    await api(`/api/units/${b.dataset.u}`, { method: "DELETE" }).catch(showError); renderTab(state.active);
+  }));
+};
+
+// ------------------------------------------------------------------ Licenciamento
+routes["licenciamento"] = async () => {
+  const [lic, hist] = await Promise.all([api("/api/license"), api("/api/license/history")]);
+  const STN = { ativa: "Ativa", carencia: "Em carência", vencida: "Vencida", invalida: "Inválida", avaliacao: "Avaliação", avaliacao_encerrada: "Avaliação encerrada" };
+  const good = ["ativa", "avaliacao"].includes(lic.status);
+  const el = h(`<div class="stack" style="max-width:1200px"></div>`);
+  const head = panel("Licença desta instalação", "key", `<div class="lic-grid">
+      <div><div class="muted">Código da instalação</div><div class="lic-code"><code id="inst">${esc(lic.instalacao)}</code> <button id="copy">Copiar</button></div>
+        <p class="muted" style="font-size:12px">Envie este código ao fornecedor para receber o arquivo de licença (.vlic). A licença funciona sem internet.</p></div>
+      <div><div class="muted">Situação</div><div class="stat"><span class="badge ${good ? "ok" : "warn"}" style="font-size:15px">${esc(STN[lic.status] || lic.status)}</span></div>
+        <p>${esc(lic.plano || "")}${lic.cliente ? ` · ${esc(lic.cliente.nome)}` : ""}${lic.vencimento ? ` · vence em ${new Date(lic.vencimento + "T12:00").toLocaleDateString("pt-BR")}` : ""}${lic.dias != null ? ` (${lic.dias} dia(s))` : ""}</p>
+        ${lic.erro ? `<p class="error">${esc(lic.erro)}</p>` : ""}</div></div>
+    ${(lic.avisos || []).map((a) => `<p class="warn-text">⚠ ${esc(a)}</p>`).join("")}
+    ${can("license.manage") && state.user.superadmin ? `<div class="toolbar" style="margin-top:10px"><label class="button primary">Instalar arquivo de licença<input type="file" id="lic-file" accept=".vlic,.json,.txt" class="hidden"></label></div>` : ""}`);
+  const uso = lic.uso || {};
+  const limits = panel("Uso e limites", "chart", table([["k", "Item"], ["u", "Em uso"], ["l", "Limite"]], [
+    { k: "Câmeras", u: uso.cameras, l: lic.max_cameras || "—" },
+    { k: "Câmeras com IA", u: uso.por_modulo?.IA, l: lic.max_cameras_ia || "—" },
+    { k: "Usuários ativos", u: uso.usuarios, l: lic.max_usuarios || "—" },
+    { k: "Empresas", u: uso.empresas, l: lic.max_empresas || "—" },
+  ]));
+  const modules = panel("Módulos", "grid", table([
+    ["m", "Módulo", (v) => `<b>${esc(MOD_NAMES[v] || v)}</b><br><small class="muted">${esc((lic.modulos_disponiveis || {})[v] || "")}</small>`],
+    ["ativo", "Situação", (v, r) => (v ? `<span class="badge ok">${r.status === "carencia" ? "carência" : "liberado"}</span>` : `<span class="badge">${r.status ? "vencido" : "não contratado"}</span>`)],
+    ["vencimento", "Vencimento", (v) => (v ? new Date(v + "T12:00").toLocaleDateString("pt-BR") : "—")],
+    ["uso", "Câmeras usando", (v) => esc(v ?? "—")],
+  ], Object.keys(lic.modulos_disponiveis || MOD_NAMES).map((m) => ({ m, ...(lic.modulos[m] || { ativo: false }), uso: m === "CORE" ? uso.cameras : uso.por_modulo?.[m] }))));
+  const h2 = panel("Histórico", "clock", table([["ts", "Quando", fmtTime], ["action", "Ação"], ["text", "Descrição"], ["username", "Usuário"]], hist, "Nenhuma licença instalada ainda."));
+  el.append(head, modules, limits, h2);
+  page().append(el);
+  $("#copy", el).addEventListener("click", () => { navigator.clipboard?.writeText(lic.instalacao); toast("Código copiado"); });
+  $("#lic-file", el)?.addEventListener("change", async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    try { await api("/api/license", { method: "POST", body: { content: await f.text() } }); toast("Licença instalada"); state.user = await api("/api/me"); licenseBanner(); $("#sidenav").innerHTML = ""; renderNav(); renderTab(state.active); }
+    catch (err) { showError(err); }
+  });
+};
+
+// ------------------------------------------------------------------ Auditoria
+routes["auditoria"] = async () => {
+  const el = h(`<div class="stack" style="max-width:1400px"><form class="card row" id="af">
+      <label>De<input type="date" name="start" value="${daysAgo(7)}"></label><label>Até<input type="date" name="end" value="${today()}"></label>
+      <label>Usuário<input name="user" placeholder="todos"></label><label>Ação<select name="action"><option value="">Todas</option></select></label>
+      <label>Busca<input name="q" placeholder="alvo ou detalhe"></label><button class="primary">Filtrar</button><button type="button" id="acsv">Exportar CSV</button></form>
+    <div class="panel"><div id="al"></div></div></div>`);
+  page().append(el);
+  const f = $("#af", el);
+  const params = () => {
+    const p = new URLSearchParams();
+    p.set("since", new Date(f.start.value + "T00:00").getTime() / 1000);
+    p.set("until", new Date(f.end.value + "T23:59:59").getTime() / 1000);
+    for (const k of ["user", "action", "q"]) if (f[k].value) p.set(k, f[k].value);
+    return p;
+  };
+  const load = async () => {
+    const r = await api(`/api/audit?${params()}&limit=500`);
+    if (f.action.options.length === 1) f.action.innerHTML += Object.entries(r.actions).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("");
+    $("#al", el).innerHTML = table([["ts", "Data e hora", fmtTime], ["username", "Usuário"], ["ip", "IP"], ["action_name", "Ação"], ["target", "Alvo"],
+      ["ok", "Resultado", (v) => (v ? `<span class="badge ok">ok</span>` : `<span class="badge warn">recusado</span>`)],
+      ["details", "Detalhes", (v) => `<small class="muted">${esc(JSON.stringify(v)).slice(0, 220)}</small>`]], r.rows, "Nenhum registro no período.");
+  };
+  f.addEventListener("submit", (e) => { e.preventDefault(); load().catch(showError); });
+  $("#acsv", el).addEventListener("click", () => download(withCompany(`/api/audit.csv?${params()}`)));
+  await load();
+};
+
+// ------------------------------------------------------------------ Servidores
+routes["servidores"] = async () => {
+  const el = h(`<div class="stack" style="max-width:1500px"><div class="kpis" id="sk"></div><div class="grid-2" id="sg"></div><div id="sx"></div></div>`);
+  page().append(el);
+  let timer;
+  const load = async () => {
+    const r = await api("/api/servers?hours=24");
+    const s = r.servers[0].sample;
+    const gpu = (s.gpus || [])[0];
+    const k = $("#sk", el);
+    k.innerHTML = "";
+    k.append(
+      kpi({ label: `Processador (${s.cpu_count} núcleos)`, value: `${Math.round(s.cpu)}%`, icon: "pulse", color: s.cpu > 90 ? "red" : "cyan", foot: s.temp ? `Temperatura ${s.temp} °C` : "Temperatura não informada pelo sistema" }),
+      kpi({ label: "Memória", value: `${Math.round(s.ram_percent)}%`, icon: "server", color: "violet", foot: `${fmtBytes(s.ram_used)} de ${fmtBytes(s.ram_total)} · serviço ${fmtBytes(s.process_ram)}` }),
+      kpi({ label: "GPU", value: gpu ? `${Math.round(gpu.util ?? 0)}%` : "—", icon: "grid", color: "green", foot: gpu ? `${esc(gpu.name)} · VRAM ${Math.round(gpu.vram_used_mb)} / ${Math.round(gpu.vram_total_mb)} MB · ${gpu.temp ?? "—"} °C` : "Sem GPU NVIDIA (IA no processador)" }),
+      kpi({ label: "Disco das gravações", value: s.disk?.percent != null ? `${Math.round(s.disk.percent)}%` : "—", icon: "folder", color: (s.disk?.percent || 0) > 90 ? "red" : "blue", foot: s.disk?.free != null ? `${fmtBytes(s.disk.free)} livres` : "" }),
+      kpi({ label: "Câmeras com imagem", value: `${s.cameras_online ?? 0}/${s.cameras_total ?? 0}`, icon: "camera", color: "cyan", foot: `${s.recording ?? 0} gravando` }),
+      kpi({ label: "Análises por segundo", value: fmtNum(s.fps), icon: "chart", color: "violet", foot: `fila da IA: ${s.ai_queue ?? 0} · ${s.ai_behind ?? 0} câmera(s) atrasada(s)` }),
+      kpi({ label: "Tempo médio da API", value: `${r.api.avg_ms} ms`, icon: "clock", color: "green", foot: `${fmtNum(r.api.requests)} requisições · ${r.api.errors} erro(s)` }),
+    );
+    const hist = r.history;
+    const labels = hist.map((x) => hm(x.ts));
+    const g = $("#sg", el);
+    g.innerHTML = "";
+    const p1 = panel("Uso nas últimas 24 horas (%)", "pulse");
+    p1.append(hist.length > 1 ? lineChart([{ name: "CPU", color: "#338ced", values: hist.map((x) => x.cpu || 0) }, { name: "Memória", color: "#a371f7", values: hist.map((x) => x.ram || 0) }, { name: "GPU", color: "#00a888", values: hist.map((x) => x.gpu || 0) }], labels, { unit: "%" }) : h(`<div class="empty">O histórico aparece depois de alguns minutos de funcionamento.</div>`));
+    p1.append(h(`<div class="legend"><span><i style="background:#338ced"></i>CPU</span><span><i style="background:#a371f7"></i>Memória</span><span><i style="background:#00a888"></i>GPU</span></div>`));
+    const p2 = panel("Câmeras com imagem e análises", "camera");
+    p2.append(hist.length > 1 ? lineChart([{ name: "Câmeras", color: "#22c3e6", values: hist.map((x) => x.online || 0) }, { name: "Análises/s", color: "#e76624", values: hist.map((x) => x.fps || 0) }], labels) : h(`<div class="empty">Sem histórico ainda.</div>`));
+    g.append(p1, p2);
+    $("#sx", el).replaceChildren(panel("Rotas mais lentas da API", "clock", table([["route", "Rota"], ["avg_ms", "Média (ms)"], ["max_ms", "Máximo (ms)"], ["count", "Chamadas"]], r.api.slowest) +
+      `<p class="muted" style="font-size:12px;margin-top:10px">${esc(r.note)} Métricas para Prometheus/Grafana em <code>/metrics</code> (token em VISIONIA_METRICS_TOKEN).</p>`));
+    paintIcons(el);
+  };
+  await load();
+  timer = setInterval(() => { if (state.active?.name === "servidores") load().catch(() => {}); }, 30000);
+  return () => clearInterval(timer);
+};
+
+// ------------------------------------------------------------------ Dispositivos (saúde)
+routes["dispositivos"] = async () => {
+  const r = await api("/api/devices");
+  const el = h(`<div class="stack" style="max-width:1500px"><div class="kpis" id="dk"></div></div>`);
+  $("#dk", el).append(
+    kpi({ label: "Câmeras", value: r.summary.total, icon: "camera", color: "cyan", foot: `${r.summary.disabled} desativada(s)` }),
+    kpi({ label: "Com imagem", value: r.summary.online, icon: "eye", color: "green", foot: "agora" }),
+    kpi({ label: "Sem sinal", value: r.summary.offline, icon: "alert", color: r.summary.offline ? "red" : "blue", foot: "agora" }),
+    kpi({ label: "Gravadores", value: r.recorders.length, icon: "film", color: "violet", foot: "DVR/NVR" }),
+  );
+  const loc = (c) => [c.unit_name, c.building, c.floor, c.sector, c.area].filter(Boolean).join(" › ");
+  const p = panel("Câmeras", "pulse", `<div class="toolbar"><input id="df" placeholder="Filtrar por nome, setor ou local"></div><div id="dl"></div>`);
+  el.append(p);
+  page().append(el);
+  const paint = () => {
+    const q = $("#df", el).value.toLowerCase();
+    const rows = r.cameras.filter((c) => !q || `${c.name} ${loc(c)} ${c.location || ""} ${c.purpose || ""}`.toLowerCase().includes(q));
+    $("#dl", el).innerHTML = table([
+      ["online", "", (v, c) => `<span class="st-dot ${!c.enabled ? "" : v ? "on" : "off"}" title="${!c.enabled ? "desativada" : v ? "com imagem" : "sem sinal"}"></span>`],
+      ["name", "Câmera", (v, c) => `<b>${esc(v)}</b><br><small class="muted">${esc(c.purpose || "")}</small>`],
+      ["sector", "Local", (v, c) => esc(loc(c) || c.location || "—")],
+      ["availability_24h", "Disponível (24 h)", (v) => pct(v)],
+      ["drops_24h", "Quedas (24 h)"],
+      ["latency_ms", "Latência", (v, c) => (v != null ? `${v} ms` : `<span class="muted" title="${esc(c.latency_error || "")}">—</span>`)],
+      ["latency_avg_ms", "Latência média", (v) => (v != null ? `${v} ms` : "—")],
+      ["id", "", (v) => `<button data-h="${v}">Histórico</button>`],
+    ], rows, "Nenhuma câmera.");
+    $$("[data-h]", el).forEach((b) => b.addEventListener("click", () => healthModal(Number(b.dataset.h))));
+  };
+  $("#df", el).addEventListener("input", paint);
+  paint();
+};
+
+async function healthModal(cid) {
+  const r = await api(`/api/cameras/${cid}/health?days=14`);
+  const body = openModal(`<h3>${esc(camName(cid))}: disponibilidade</h3>
+    <div class="kpis" id="hk"></div><h4>Por dia</h4><div id="hd"></div><h4>Quedas recentes</h4><div id="ho"></div>`);
+  $("#hk", body).append(
+    kpi({ label: "Disponível (14 dias)", value: pct(r.availability), icon: "eye", color: "green" }),
+    kpi({ label: "Quedas", value: r.drops, icon: "alert", color: "red", foot: `${fmtDur(r.offline_seconds)} sem sinal` }),
+    kpi({ label: "Latência média", value: r.latency_avg_ms != null ? `${r.latency_avg_ms} ms` : "—", icon: "clock", color: "cyan", foot: r.latency_max_ms != null ? `máx. ${r.latency_max_ms} ms` : "" }),
+  );
+  $("#hd", body).append(hBars(r.daily.map((d) => ({ label: new Date(d.day + "T12:00").toLocaleDateString("pt-BR"), value: d.availability ?? 0 })), "#00a888"));
+  $("#ho", body).innerHTML = table([["start", "Início", fmtTime], ["end", "Volta", (v) => (v ? fmtTime(v) : "sem sinal ainda")], ["seconds", "Duração", fmtDur]], [...r.outages].reverse(), "Nenhuma queda no período.");
+  paintIcons(body);
+}
+
+// ------------------------------------------------------------------ Gravadores
+routes["gravadores"] = async () => {
+  const recs = await api("/api/recorders");
+  const el = panel("DVRs e NVRs", "film", table([["name", "Nome"], ["brand", "Marca"], ["host", "Endereço"], ["model", "Modelo"], ["cameras", "Canais cadastrados"]], recs, "Nenhum gravador cadastrado.") +
+    `<div class="toolbar" style="margin-top:12px">${can("cameras.manage") ? `<button class="primary" id="go-cams">Adicionar DVR/NVR</button>` : ""}</div>
+    <p class="muted" style="font-size:12px">As gravações do próprio DVR/NVR ficam em Reprodução → Gravador. As senhas dos gravadores ficam cifradas no servidor.</p>`);
+  el.style.maxWidth = "1100px";
+  page().append(el);
+  $("#go-cams", el)?.addEventListener("click", () => openModule("cameras"));
+};
+
+// ------------------------------------------------------------------ Central de eventos
+routes["eventos"] = async (params) => {
+  const top = h(`<div class="stack" style="margin-bottom:16px"><div class="kpis" id="qk"></div>
+    <div class="panel"><div class="panel-head"><h3><span class="ico" data-icon="bell"></span>Fila de atendimento</h3>
+      <label class="inline" style="margin-left:auto"><input type="checkbox" id="q-mine"> Só os meus</label></div><div id="ql"></div></div></div>`);
+  page().append(top);
+  const load = async () => {
+    const q = await api("/api/events-queue");
+    const k = $("#qk", top);
+    k.innerHTML = "";
+    for (const [p, color] of [["critica", "red"], ["alta", "red"], ["media", "violet"], ["baixa", "cyan"]]) {
+      if (p === "critica" && !q.counts.critica) continue;
+      k.append(kpi({ label: `Abertos · ${PRIO[p]}`, value: q.counts[p] || 0, icon: "bell", color }));
+    }
+    k.append(kpi({ label: "Comigo", value: q.mine.length, icon: "user", color: "green" }));
+    const rows = $("#q-mine", top).checked ? q.mine : q.open;
+    $("#ql", top).innerHTML = table([
+      ["priority", "Prioridade", prioBadge], ["ts", "Quando", fmtTime], ["camera_id", "Câmera", (v) => esc(v ? camName(v) : "Sistema")],
+      ["title", "Ocorrência", (v, r) => `<a href="#" data-ev="${r.id}">${esc(v)}</a>`], ["status", "Situação", statusBadge], ["assigned_to", "Responsável", (v) => esc(v || "—")],
+    ], rows.slice(0, 100), "Nenhum evento aberto. 👍");
+    $$("[data-ev]", top).forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); openEventCenter(Number(a.dataset.ev), load); }));
+    paintIcons(top);
+  };
+  $("#q-mine", top).addEventListener("change", () => load().catch(showError));
+  await load();
+  const onEv = () => { if (state.active?.name === "eventos") load().catch(() => {}); };
+  document.addEventListener("vms-event", onEv);
+  page().append(h(`<h3 style="margin:6px 0 10px">Histórico</h3>`));
+  const r = await BASE.eventos(params);
+  if (params?.get("id")) openEventCenter(Number(params.get("id")), load);
+  return () => { document.removeEventListener("vms-event", onEv); if (typeof r === "function") r(); };
+};
+
+async function openEventCenter(id, onChange) {
+  let e;
+  try { e = await api(`/api/events/${id}`); } catch (err) { showError(err); return; }
+  const isFace = e.type.startsWith("rosto"), isPlate = e.type.startsWith("placa");
+  const canVal = (isFace && can("face.validate")) || (isPlate && can("lpr.review"));
+  const users = can("events.assign") ? await api("/api/users").catch(() => []) : [];
+  const data = Object.entries(e.data || {}).filter(([, v]) => v !== null && v !== "" && typeof v !== "object").map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join("");
+  const body = openModal(`<h3>${esc(e.title)}</h3>
+    <p class="muted">${esc(e.camera_name || "Sistema")} · ${fmtTime(e.ts)} · ${esc(state.eventTypes[e.type] || e.type)}</p>
+    <div class="toolbar">${prioBadge(e.priority)} ${statusBadge(e.status)} ${e.assigned_to ? `<span class="badge">responsável: ${esc(e.assigned_to)}</span>` : ""} ${e.validation ? `<span class="badge">validação: ${esc(e.validation)}</span>` : ""}</div>
+    ${isFace ? `<p class="warn-text" style="font-size:12px">Correspondência facial é uma <b>sugestão</b> do sistema (similaridade ${Math.round((e.data.similarity || 0) * 100)}%). Confirme visualmente antes de qualquer ação.</p>` : ""}
+    ${e.snapshot ? `<img class="full" src="/media/snapshots/${e.snapshot}" alt="">` : ""}
+    <table>${data}</table>
+    <h4>Atendimento</h4>
+    <div class="notes">${e.notes.map((n) => `<div class="note"><b>${esc(n.username || "sistema")}</b> <small class="muted">${fmtTime(n.ts)} · ${esc(n.action)}</small><div>${esc(n.text || "")}</div></div>`).join("") || '<p class="muted">Sem registros ainda.</p>'}</div>
+    ${can("events.handle") ? `<form id="ec" class="stack" style="margin-top:10px">
+      <label>Comentário<textarea name="text" rows="2" placeholder="O que foi feito / observado"></textarea></label>
+      <div class="row"><label>Situação<select name="status">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${k === e.status ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+        <label>Prioridade<select name="priority">${Object.entries(PRIO).map(([k, v]) => `<option value="${k}" ${k === e.priority ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+        ${users.length ? `<label>Encaminhar para<select name="to"><option value="">—</option>${users.filter((u) => u.active).map((u) => `<option>${esc(u.username)}</option>`).join("")}</select></label>` : ""}</div>
+      <div class="toolbar"><button class="primary">Salvar atendimento</button>
+        ${canVal ? `<button type="button" id="ev-ok">Confirmar ocorrência</button><button type="button" id="ev-fp">Falso positivo</button>` : ""}
+        ${isPlate && can("lpr.review") ? `<button type="button" id="ev-fix">Corrigir placa</button>` : ""}
+        ${e.camera_id && can("playback.view") ? `<button type="button" id="ev-rec2" style="margin-left:auto">Ver gravação</button>` : ""}</div></form>` : ""}`);
+  const act = (b) => api(`/api/events/${id}/action`, { method: "POST", body: b });
+  const done = () => { closeModal(); onChange?.(); };
+  $("#ec", body)?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    try {
+      if (f.priority.value !== e.priority) await act({ action: "priority", priority: f.priority.value });
+      if (f.to?.value) await act({ action: "forward", username: f.to.value, text: f.text.value });
+      if (f.status.value !== e.status) await act({ action: "status", status: f.status.value, text: f.to?.value ? "" : f.text.value });
+      else if (f.text.value.trim() && !f.to?.value) await act({ action: "comment", text: f.text.value });
+      toast("Atendimento registrado"); done();
+    } catch (err) { showError(err); }
+  });
+  $("#ev-ok", body)?.addEventListener("click", async () => { try { await act({ action: "validate", result: "confirmado", text: $("#ec textarea", body).value }); toast("Confirmado"); done(); } catch (err) { showError(err); } });
+  $("#ev-fp", body)?.addEventListener("click", async () => { try { await act({ action: "validate", result: "falso_positivo", text: $("#ec textarea", body).value }); toast("Marcado como falso positivo"); done(); } catch (err) { showError(err); } });
+  $("#ev-fix", body)?.addEventListener("click", async () => {
+    const p = prompt("Placa correta:", e.data.plate || "");
+    if (!p) return;
+    try { await api("/api/lpr/corrections", { method: "POST", body: { event_id: id, plate: p } }); toast("Placa corrigida"); done(); } catch (err) { showError(err); }
+  });
+  $("#ev-rec2", body)?.addEventListener("click", () => { closeModal(); location.hash = `#/gravacoes?camera=${e.camera_id}&date=${dayStr(new Date(e.ts * 1000))}&ts=${e.ts - 10}`; });
+}
+
+// ------------------------------------------------------------------ Vision Face
+routes["pessoas"] = async (params) => {
+  const pol = await api("/api/face/policy");
+  const p = pol.policy;
+  const wrap = h(`<div class="stack" style="margin-bottom:16px"></div>`);
+  const policy = panel("Política de uso (LGPD)", "lock", `${pol.ready ? `<p><span class="badge ok">Registrada</span> ${esc(p.finalidade)} · ${esc(p.base_legal)}</p>` : `<p class="warn-text">Registre a finalidade e a base legal antes de cadastrar pessoas ou ligar o reconhecimento facial.</p>`}
+    <details ${pol.ready ? "" : "open"}><summary>${can("face.config") ? "Editar política" : "Ver política"}</summary><form id="fpol" class="stack" style="margin-top:10px">
+      <label>Finalidade do tratamento<input name="finalidade" value="${esc(p.finalidade)}" placeholder="Ex.: controle de acesso de colaboradores à área restrita" required></label>
+      <label>Base legal<select name="base_legal">${pol.legal_bases.map((b) => `<option ${b === p.base_legal ? "selected" : ""}>${esc(b)}</option>`).join("")}</select></label>
+      <div class="row"><label>Encarregado / responsável<input name="responsavel" value="${esc(p.responsavel)}"></label><label>Contato para o titular<input name="contato_titular" value="${esc(p.contato_titular)}"></label></div>
+      <div class="row"><label>Guardar eventos faciais por (dias)<input type="number" name="retencao_eventos_dias" min="1" max="3650" value="${p.retencao_eventos_dias}"></label>
+        <label>Cadastro vence após (dias, 0 = sem prazo)<input type="number" name="retencao_cadastro_dias" min="0" max="3650" value="${p.retencao_cadastro_dias}"></label>
+        <label>Similaridade mínima<input type="number" name="similaridade_minima" step="0.01" min="0.3" max="0.95" value="${p.similaridade_minima}"></label></div>
+      <label class="inline"><input type="checkbox" name="exige_validacao" ${p.exige_validacao ? "checked" : ""}> Correspondências exigem validação humana</label>
+      <label class="inline"><input type="checkbox" name="aviso_no_local" ${p.aviso_no_local ? "checked" : ""}> Há aviso de reconhecimento facial no local</label>
+      <label>Observações<textarea name="observacoes" rows="2">${esc(p.observacoes)}</textarea></label>
+      ${can("face.config") ? `<button class="primary">Salvar política</button>` : ""}</form></details>`);
+  wrap.append(policy);
+  if (can("face.validate")) {
+    const rev = await api("/api/face/review").catch(() => []);
+    const vp = panel(`Validação humana (${rev.length})`, "face", rev.length ? `<div class="people">${rev.map((r) => `<div class="card" style="padding:10px">
+      ${r.snapshot ? `<img class="full" src="/media/snapshots/${r.snapshot}" loading="lazy" alt="">` : ""}
+      <div><b>${esc(r.data.name || "")}</b> · ${Math.round((r.data.similarity || 0) * 100)}%</div><small class="muted">${esc(r.camera)} · ${fmtTime(r.ts)}</small>
+      <div class="toolbar" style="margin:8px 0 0"><button data-v="${r.id}" data-r="confirmado">Confirmar</button><button data-v="${r.id}" data-r="falso_positivo">Falso positivo</button></div></div>`).join("")}</div>` : `<div class="empty">Nenhuma correspondência aguardando validação.</div>`);
+    wrap.append(vp);
+  }
+  page().append(wrap);
+  $("#fpol", wrap)?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const b = Object.fromEntries(new FormData(f));
+    b.exige_validacao = f.exige_validacao.checked; b.aviso_no_local = f.aviso_no_local.checked;
+    for (const k of ["retencao_eventos_dias", "retencao_cadastro_dias"]) b[k] = Number(b[k]);
+    b.similaridade_minima = Number(b.similaridade_minima);
+    try { await api("/api/face/policy", { method: "PUT", body: b }); toast("Política salva"); renderTab(state.active); } catch (err) { showError(err); }
+  });
+  $$("[data-v]", wrap).forEach((b) => b.addEventListener("click", async () => {
+    try { await api(`/api/events/${b.dataset.v}/action`, { method: "POST", body: { action: "validate", result: b.dataset.r } }); b.closest(".card").remove(); } catch (err) { showError(err); }
+  }));
+  return BASE.pessoas(params);
+};
+
+// ------------------------------------------------------------------ Vision LPR
+routes["placas"] = async (params) => {
+  const wrap = h(`<div class="stack" style="margin-bottom:16px"><div class="seg-tabs lpr-tabs"><button data-t="leituras" class="on">Leituras e cadastro</button><button data-t="passagens">Entradas e saídas</button><button data-t="regras">Regras</button>${can("lpr.review") ? `<button data-t="revisao">Revisão</button>` : ""}</div><div id="lt"></div></div>`);
+  page().append(wrap);
+  const box = $("#lt", wrap);
+  const tabs = {
+    async passagens() {
+      const [inside] = await Promise.all([api("/api/lpr/inside")]);
+      box.innerHTML = "";
+      const f = h(`<form class="card row"><label>De<input type="date" name="start" value="${daysAgo(0)}"></label><label>Até<input type="date" name="end" value="${today()}"></label>
+        <label>Placa<input name="plate"></label><label>Sentido<select name="direction"><option value="">Todos</option><option value="entrada">Entrada</option><option value="saida">Saída</option></select></label>
+        <button class="primary">Buscar</button>${can("reports.export") ? `<button type="button" data-x="pdf">PDF</button><button type="button" data-x="xlsx">Excel</button><button type="button" data-x="csv">CSV</button>` : ""}</form>`);
+      const res = h(`<div class="panel" style="margin-top:12px"></div>`);
+      const ins = panel(`No local agora (${inside.length})`, "car", table([["plate", "Placa"], ["owner", "Responsável"], ["list", "Lista"], ["camera", "Entrou por"], ["ts", "Entrada", fmtTime], ["tempo", "Há"]], inside, "Nenhum veículo com entrada sem saída."));
+      ins.style.marginTop = "12px";
+      box.append(f, res, ins);
+      const load = async () => {
+        const q = new URLSearchParams(new FormData(f));
+        const rows = await api(`/api/lpr/passages?${q}`);
+        res.innerHTML = table([["hora", "Data e hora"], ["plate", "Placa"], ["direction", "Sentido"], ["camera", "Câmera"], ["list", "Lista", (v) => esc(v || "não cadastrada")], ["owner", "Responsável"], ["permanencia", "Permanência"]], rows, "Nenhuma passagem. Defina o sentido (entrada/saída) da câmera em Cercas e analíticos → Placas.");
+      };
+      f.addEventListener("submit", (e) => { e.preventDefault(); load().catch(showError); });
+      $$("[data-x]", f).forEach((b) => b.addEventListener("click", () => download(withCompany(`/api/reports/export?kind=placas&fmt=${b.dataset.x}&start=${f.start.value}&end=${f.end.value}`))));
+      await load();
+    },
+    async regras() {
+      const rules = await api("/api/lpr/rules");
+      const LISTS = { bloqueada: "Bloqueada", monitorada: "Monitorada", permitida: "Permitida", visitante: "Visitante", nao_cadastrada: "Não cadastrada", vencida: "Autorização vencida" };
+      box.innerHTML = "";
+      const p = panel("Regras de alerta", "plate", table([["name", "Regra"], ["lists", "Listas", (v) => v.map((x) => LISTS[x] || x).join(", ")],
+        ["cameras", "Câmeras", (v) => (v ? v.map(camName).map(esc).join(", ") : "todas")], ["sector", "Setor", (v) => esc(v || "todos")],
+        ["direction", "Sentido"], ["priority", "Prioridade", prioBadge], ["active", "Ativa", (v) => (v ? "sim" : "não")],
+        ["id", "", (v) => (can("lpr.manage") ? `<button class="danger" data-d="${v}">Excluir</button>` : "")]], rules, "Sem regras: placas bloqueadas e monitoradas já geram alerta automaticamente.") +
+        (can("lpr.manage") ? `<form id="rf" class="stack" style="margin-top:14px"><h4>Nova regra</h4><div class="row"><label>Nome<input name="name" required placeholder="Ex.: Não cadastrados na saída do estacionamento"></label>
+          <label>Sentido<select name="direction"><option value="ambos">Ambos</option><option value="entrada">Entrada</option><option value="saida">Saída</option></select></label>
+          <label>Prioridade<select name="priority">${Object.entries(PRIO).map(([k, v]) => `<option value="${k}" ${k === "alta" ? "selected" : ""}>${v}</option>`).join("")}</select></label></div>
+          <div class="checks">${Object.entries(LISTS).map(([k, v]) => `<label class="inline"><input type="checkbox" name="lists" value="${k}" ${k === "bloqueada" ? "checked" : ""}> ${v}</label>`).join("")}</div>
+          <div class="row"><label>Câmeras (nenhuma = todas)<select name="cameras" multiple size="4">${state.cameras.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select></label><label>Setor<input name="sector" placeholder="opcional"></label></div>
+          <button class="primary">Criar regra</button></form>` : ""));
+      box.append(p);
+      $("#rf", box)?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const f = e.target;
+        const cams = [...f.cameras.selectedOptions].map((o) => Number(o.value));
+        const b = { name: f.name.value, direction: f.direction.value, priority: f.priority.value, sector: f.sector.value,
+          lists: $$("input[name=lists]:checked", f).map((i) => i.value), cameras: cams.length ? cams : null };
+        try { await api("/api/lpr/rules", { method: "POST", body: b }); tabs.regras(); } catch (err) { showError(err); }
+      });
+      $$("[data-d]", box).forEach((b) => b.addEventListener("click", async () => { await api(`/api/lpr/rules/${b.dataset.d}`, { method: "DELETE" }).catch(showError); tabs.regras(); }));
+    },
+    async revisao() {
+      const rows = await api("/api/lpr/review");
+      box.innerHTML = "";
+      box.append(panel(`Leituras para conferir (${rows.length})`, "plate", rows.length ? `<div class="people">${rows.map((r) => `<div class="card" style="padding:10px">
+        ${r.snapshot ? `<img class="full" src="/media/snapshots/${r.snapshot}" loading="lazy" alt="">` : ""}
+        <div><b class="plate-txt">${esc(r.data.plate || "")}</b> · ${Math.round((r.data.confidence || 0) * 100)}% · ${esc(state.eventTypes[r.type] || r.type)}</div><small class="muted">${esc(r.camera)} · ${fmtTime(r.ts)}</small>
+        <div class="toolbar" style="margin:8px 0 0"><button data-ok="${r.id}">Correta</button><button data-fix="${r.id}" data-p="${esc(r.data.plate || "")}">Corrigir</button><button data-fp="${r.id}">Falsa leitura</button></div></div>`).join("")}</div>` : `<div class="empty">Nada para revisar.</div>`));
+      const act = (id, body) => api(`/api/events/${id}/action`, { method: "POST", body });
+      $$("[data-ok]", box).forEach((b) => b.addEventListener("click", async () => { await act(b.dataset.ok, { action: "validate", result: "confirmado" }).catch(showError); b.closest(".card").remove(); }));
+      $$("[data-fp]", box).forEach((b) => b.addEventListener("click", async () => { await act(b.dataset.fp, { action: "validate", result: "falso_positivo" }).catch(showError); b.closest(".card").remove(); }));
+      $$("[data-fix]", box).forEach((b) => b.addEventListener("click", async () => {
+        const p = prompt("Placa correta:", b.dataset.p);
+        if (!p) return;
+        try { await api("/api/lpr/corrections", { method: "POST", body: { event_id: Number(b.dataset.fix), plate: p } }); b.closest(".card").remove(); toast("Placa corrigida"); } catch (err) { showError(err); }
+      }));
+    },
+  };
+  const holder = h(`<div></div>`);
+  let cleanup = null;
+  const show = async (t) => {
+    $$(".lpr-tabs button", wrap).forEach((b) => b.classList.toggle("on", b.dataset.t === t));
+    if (t === "leituras") { box.innerHTML = ""; box.append(holder); holder.classList.remove("hidden"); return; }
+    holder.remove();
+    await tabs[t]().catch(showError);
+    paintIcons(box);
+  };
+  $$(".lpr-tabs button", wrap).forEach((b) => b.addEventListener("click", () => show(b.dataset.t)));
+  box.append(holder);
+  const prev = renderTarget;
+  renderTarget = holder;
+  try { cleanup = await BASE.placas(params); } finally { renderTarget = prev; }
+  return cleanup;
+};
+
+// ------------------------------------------------------------------ Vision Flow
+routes["contagem"] = async (params) => {
+  const p = panel("Relatório de fluxo", "chart", `<form id="ff" class="row"><label>De<input type="date" name="start" value="${daysAgo(6)}"></label><label>Até<input type="date" name="end" value="${today()}"></label>
+    <label>Agrupar por<select name="group"><option value="hour">Hora</option><option value="day" selected>Dia</option><option value="week">Semana</option><option value="month">Mês</option></select></label>
+    <label>Câmera<select name="camera_id"><option value="">Todas</option>${state.cameras.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select></label>
+    <button class="primary">Ver</button>${can("reports.export") ? `<button type="button" data-x="pdf">PDF</button><button type="button" data-x="xlsx">Excel</button><button type="button" data-x="csv">CSV</button>` : ""}</form>
+    <div class="kpis" id="fk" style="margin-top:12px"></div><div id="fc"></div><div id="ft"></div>`);
+  p.style.marginBottom = "16px";
+  page().append(p);
+  const f = $("#ff", p);
+  const load = async () => {
+    const q = new URLSearchParams(new FormData(f));
+    if (!f.camera_id.value) q.delete("camera_id");
+    const r = await api(`/api/flow/report?${q}`);
+    const k = $("#fk", p);
+    k.innerHTML = "";
+    k.append(kpi({ label: "Entradas", value: fmtNum(r.total_in), icon: "chart", color: "green" }), kpi({ label: "Saídas", value: fmtNum(r.total_out), icon: "chart", color: "violet" }),
+      kpi({ label: "Pico", value: r.peak ? fmtNum(r.peak.total) : "—", icon: "pulse", color: "red", foot: r.peak ? esc(r.peak.periodo) : "" }));
+    $("#fc", p).replaceChildren(r.series.length > 1 ? lineChart([{ name: "Entradas", color: "#00a888", values: r.series.map((s) => s.entradas) }, { name: "Saídas", color: "#a371f7", values: r.series.map((s) => s.saidas) }], r.series.map((s) => s.periodo)) : h(`<div class="empty">${r.series.length ? "Um único período no intervalo." : "Sem contagens no período. Crie linhas de contagem em Cercas e analíticos."}</div>`));
+    $("#ft", p).innerHTML = table([["periodo", "Período"], ["camera", "Câmera"], ["entradas", "Entradas"], ["saidas", "Saídas"], ["total", "Total"], ["saldo", "Saldo"]], r.rows.slice(0, 300));
+    paintIcons(p);
+  };
+  f.addEventListener("submit", (e) => { e.preventDefault(); load().catch(showError); });
+  $$("[data-x]", f).forEach((b) => b.addEventListener("click", () => download(withCompany(`/api/reports/export?kind=fluxo&fmt=${b.dataset.x}&start=${f.start.value}&end=${f.end.value}&group=${f.group.value}`))));
+  await load();
+  return BASE.contagem(params);
+};
+
+// ------------------------------------------------------------------ Vision Heatmap
+routes["heatmap"] = async () => {
+  const cams = state.cameras;
+  const el = h(`<div class="stack" style="max-width:1500px"><form id="hf" class="card row">
+      <label>Câmera<select name="cam">${cams.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select></label>
+      <label>Mapa<select name="kind"><option value="passagem">Circulação (por onde passam)</option><option value="permanencia">Permanência (onde ficam paradas)</option></select></label>
+      <label>De<input type="date" name="start" value="${daysAgo(6)}"></label><label>Até<input type="date" name="end" value="${today()}"></label>
+      <label>Comparar com: de<input type="date" name="cstart" value="${daysAgo(13)}"></label><label>até<input type="date" name="cend" value="${daysAgo(7)}"></label>
+      <button class="primary">Ver</button></form>
+    <div class="grid-2"><div class="panel"><div class="panel-head"><h3>Período</h3></div><img class="heat-img" id="h1" alt=""><div id="s1"></div></div>
+      <div class="panel"><div class="panel-head"><h3>Comparação</h3></div><img class="heat-img" id="h2" alt=""><div id="s2"></div></div></div></div>`);
+  page().append(el);
+  if (!cams.length) { el.replaceChildren(h(`<div class="empty">Cadastre câmeras e ligue os analíticos para gerar mapas de calor.</div>`)); return; }
+  const f = $("#hf", el);
+  const stat = (s, ch) => `<div class="kpis" style="margin-top:10px">
+    <div class="kpi"><div class="kpi-label">Pessoas</div><div class="kpi-value">${fmtNum(s.people)}</div><div class="kpi-foot">${ch?.people != null ? `${ch.people > 0 ? "+" : ""}${String(ch.people).replace(".", ",")}% vs. comparação` : ""}</div></div>
+    <div class="kpi"><div class="kpi-label">Permanência média</div><div class="kpi-value">${fmtDur(s.avg_dwell_seconds)}</div><div class="kpi-foot">total ${fmtDur(s.dwell_seconds)}</div></div>
+    <div class="kpi"><div class="kpi-label">Passagens</div><div class="kpi-value">${fmtNum(s.passages)}</div><div class="kpi-foot">${ch?.passages != null ? `${ch.passages > 0 ? "+" : ""}${String(ch.passages).replace(".", ",")}%` : ""}</div></div></div>`;
+  const load = async () => {
+    const cid = f.cam.value;
+    const q = `start=${f.start.value}&end=${f.end.value}&compare_start=${f.cstart.value}&compare_end=${f.cend.value}`;
+    const r = await api(`/api/heatmap/${cid}/stats?${q}`);
+    $("#h1", el).src = withCompany(`/api/cameras/${cid}/heatmap.jpg?kind=${f.kind.value}&start=${f.start.value}&end=${f.end.value}&t=${Date.now()}`);
+    $("#h2", el).src = withCompany(`/api/cameras/${cid}/heatmap.jpg?kind=${f.kind.value}&start=${f.cstart.value}&end=${f.cend.value}&t=${Date.now()}`);
+    $("#s1", el).innerHTML = stat(r.period, r.change);
+    $("#s2", el).innerHTML = r.compare ? stat(r.compare) : "";
+  };
+  f.addEventListener("submit", (e) => { e.preventDefault(); load().catch(showError); });
+  await load();
+};
+
+// ------------------------------------------------------------------ Relatórios (exportação)
+routes["relatorios"] = async (params) => {
+  const kinds = await api("/api/reports/kinds");
+  const p = panel("Exportar relatório", "report", `<form id="rx" class="row"><label>Relatório<select name="kind">${kinds.map((k) => `<option value="${k.kind}">${esc(k.title)}</option>`).join("")}</select></label>
+    <label>De<input type="date" name="start" value="${daysAgo(6)}"></label><label>Até<input type="date" name="end" value="${today()}"></label>
+    <label>Agrupar (fluxo)<select name="group"><option value="hour">Hora</option><option value="day" selected>Dia</option><option value="week">Semana</option><option value="month">Mês</option></select></label>
+    <button class="primary">Visualizar</button>${can("reports.export") ? `<button type="button" data-x="pdf">PDF</button><button type="button" data-x="xlsx">Excel</button><button type="button" data-x="csv">CSV</button>` : ""}</form><div id="rp" style="margin-top:12px"></div>`);
+  p.style.marginBottom = "16px";
+  page().append(p);
+  const f = $("#rx", p);
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const r = await api(`/api/reports/data?${new URLSearchParams(new FormData(f))}`);
+      $("#rp", p).innerHTML = `<p class="muted">${esc(r.subtitle)} · ${fmtNum(r.total)} linha(s)${r.total > r.rows.length ? ` (mostrando ${r.rows.length})` : ""}</p>` +
+        table(r.columns.map((c) => [c.key, c.label]), r.rows);
+    } catch (err) { showError(err); }
+  });
+  $$("[data-x]", f).forEach((b) => b.addEventListener("click", () => download(withCompany(`/api/reports/export?${new URLSearchParams(new FormData(f))}&fmt=${b.dataset.x}`))));
+  return BASE.relatorios(params);
+};
+
+// ------------------------------------------------------------------ Configurações + backup
+routes["sistema"] = async (params) => {
+  if (state.user.superadmin) {
+    const p = panel("Backup", "folder", `<p class="muted" style="font-size:13px">Backup automático todo dia às 03:30 (os 14 mais recentes ficam em <code>data\\backups</code>). Inclui banco de dados, chave de cifragem das senhas, licença e fotos do cadastro facial — guarde em local seguro.
+      Para restaurar, use no servidor o atalho <b>Restaurar backup do Vision IA</b> (menu Iniciar) ou rode <code>vision_ia.py --restaurar arquivo.zip</code> com o serviço parado.</p><div id="bl"></div><button class="primary" id="bnow">Fazer backup agora</button>`);
+    p.style.marginBottom = "16px";
+    page().append(p);
+    const load = async () => {
+      const rows = await api("/api/backups");
+      $("#bl", p).innerHTML = table([["name", "Arquivo"], ["ts", "Data", fmtTime], ["size", "Tamanho", fmtBytes], ["name", "", (v) => `<a href="/api/backups/${encodeURIComponent(v)}" download>Baixar</a>`]], rows.slice(0, 5), "Nenhum backup ainda.");
+    };
+    $("#bnow", p).addEventListener("click", async () => { try { await api("/api/backups", { method: "POST" }); toast("Backup criado"); load(); } catch (err) { showError(err); } });
+    await load();
+  }
+  return BASE.sistema(params);
+};

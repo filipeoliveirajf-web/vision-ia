@@ -15,11 +15,12 @@ from datetime import datetime, timedelta
 import cv2
 import numpy as np
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import auth, config, db, desempenho, events, recorder, stats
+from . import acesso, auditoria, auth, config, db, desempenho, empresas, events, licenca, recorder, seguranca, stats
+from .acesso import need, need_any
 from .analytics import AIService, merged_config
 from .ai.runtime import plan as ai_plan, providers
 from .camera import manager
@@ -37,12 +38,19 @@ async def lifespan(app: FastAPI):
     plates_log.init()
     stats.init()
     auth.ensure_admin()
+    empresas.ensure_default()
+    seguranca.seal_stored()
+    licenca.state(force=True)
     config.forget_admin_password()
     events.bus.loop = asyncio.get_running_loop()
     manager.start_all()
     from . import server
     server.start()
     threading.Thread(target=recorder.maintenance_loop, args=(_stop,), daemon=True).start()
+    from . import api_operacao, saude
+    saude.set_provider(_health_provider)
+    saude.start(_stop)
+    threading.Thread(target=api_operacao.backup_loop, args=(_stop,), daemon=True).start()
     yield
     _stop.set()
     manager.stop_all()
@@ -52,41 +60,15 @@ async def lifespan(app: FastAPI):
         log.exception("estatísticas")
 
 
-app = FastAPI(title=config.APP_NAME, lifespan=lifespan)
-User = Depends(auth.current_user)
-Admin = Depends(auth.require_admin)
+app = FastAPI(title=f"{config.APP_NAME} API", version=config.VERSION, lifespan=lifespan,
+              docs_url="/api/docs", redoc_url="/api/redoc", openapi_url="/api/openapi.json",
+              description="API do Vision IA. Autenticação por sessão (POST /api/login). Todas as rotas exigem "
+                          "login e permissão do perfil; módulos FACE, LPR, FLOW e HEATMAP exigem licença.")
+from .api_acesso import router as _acesso_router  # noqa: E402
+from .api_operacao import router as _operacao_router  # noqa: E402
+from . import saude as _saude  # noqa: E402
 
-
-# ====================================================================== login
-class LoginIn(BaseModel):
-    username: str
-    password: str
-    remember: bool = False
-
-
-@app.post("/api/login")
-def login(body: LoginIn):
-    u = db.one("SELECT * FROM users WHERE username = ?", (body.username,))
-    if not u or not auth.verify_password(body.password, u["password_hash"]):
-        time.sleep(1)
-        raise HTTPException(401, "Usuário ou senha inválidos")
-    resp = JSONResponse({"username": u["username"], "role": u["role"]})
-    seconds = auth.REMEMBER_SECONDS if body.remember else auth.SESSION_SECONDS
-    resp.set_cookie(auth.COOKIE, auth.make_token(u, seconds), httponly=True, samesite="strict",
-                    max_age=seconds)
-    return resp
-
-
-@app.post("/api/logout")
-def logout():
-    resp = JSONResponse({"ok": True})
-    resp.delete_cookie(auth.COOKIE)
-    return resp
-
-
-@app.get("/api/me")
-def me(user=User):
-    return {**user, "app_name": config.APP_NAME}
+_saude.install_middleware(app)
 
 
 @app.get("/api/info")
@@ -107,7 +89,7 @@ class PingIn(BaseModel):
 
 
 @app.get("/api/server")
-def server_status(_=User):
+def server_status(_=need("dashboard.view")):
     from . import server
 
     return {**server.public_info(), "addresses": server.addresses(), "discovery_port": server.DISCOVERY_PORT,
@@ -115,67 +97,18 @@ def server_status(_=User):
 
 
 @app.put("/api/server")
-def server_rename(body: ServerIn, _=Admin):
+def server_rename(body: ServerIn, _=need("settings.manage")):
     from . import server
 
     return server.set_name(body.name)
 
 
 @app.post("/api/clients/ping")
-def client_ping(body: PingIn, request: Request, user=User):
+def client_ping(body: PingIn, request: Request, user=Depends(auth.current_user)):
     from . import server
 
     ip = request.client.host if request.client else ""
     server.ping(user, ip, body.station, request.headers.get("user-agent", ""), body.window)
-    return {"ok": True}
-
-
-class PasswordIn(BaseModel):
-    current: str
-    new: str
-
-
-@app.post("/api/me/password")
-def change_password(body: PasswordIn, user=User):
-    u = db.one("SELECT * FROM users WHERE id = ?", (user["id"],))
-    if not auth.verify_password(body.current, u["password_hash"]):
-        raise HTTPException(400, "Senha atual incorreta")
-    if len(body.new) < 8:
-        raise HTTPException(400, "A nova senha precisa ter ao menos 8 caracteres")
-    db.execute("UPDATE users SET password_hash = ? WHERE id = ?", (auth.hash_password(body.new), user["id"]))
-    return {"ok": True}
-
-
-class UserIn(BaseModel):
-    username: str
-    password: str
-    role: str = "operador"
-
-
-@app.get("/api/users")
-def list_users(_=Admin):
-    return db.query("SELECT id, username, role, created_at FROM users ORDER BY id")
-
-
-@app.post("/api/users")
-def create_user(body: UserIn, _=Admin):
-    if body.role not in ("admin", "operador"):
-        raise HTTPException(400, "Perfil inválido")
-    if len(body.password) < 8:
-        raise HTTPException(400, "A senha precisa ter ao menos 8 caracteres")
-    try:
-        uid = db.execute("INSERT INTO users (username, password_hash, role, created_at) VALUES (?,?,?,?)",
-                         (body.username, auth.hash_password(body.password), body.role, time.time()))
-    except Exception:
-        raise HTTPException(400, "Usuário já existe")
-    return {"id": uid}
-
-
-@app.delete("/api/users/{uid}")
-def delete_user(uid: int, user=Admin):
-    if uid == user["id"]:
-        raise HTTPException(400, "Você não pode excluir o próprio usuário")
-    db.execute("DELETE FROM users WHERE id = ?", (uid,))
     return {"ok": True}
 
 
@@ -190,6 +123,28 @@ class CameraIn(BaseModel):
     onvif_port: int = 80
     live_stream: str = "auto"
     analytics_stream: str = "sub"
+    unit_id: int | None = None
+    building: str = ""
+    floor: str = ""
+    sector: str = ""
+    area: str = ""
+    purpose: str = ""
+    location: str = ""
+    notes: str = ""
+    company_id: int | None = None
+
+
+CAMERA_ORG = ("unit_id", "building", "floor", "sector", "area", "purpose", "location", "notes")
+
+
+def _org_values(body: CameraIn, ctx) -> tuple:
+    if body.unit_id:
+        u = db.one("SELECT company_id FROM units WHERE id = ?", (body.unit_id,))
+        if not u:
+            raise HTTPException(400, "Unidade inválida")
+        ctx.own_company(u["company_id"])
+    return (body.unit_id or None, body.building.strip()[:80], body.floor.strip()[:40], body.sector.strip()[:80],
+            body.area.strip()[:80], body.purpose.strip()[:120], body.location.strip()[:200], body.notes.strip()[:500])
 
 
 def _camera_out(c: dict, recorders: dict | None = None) -> dict:
@@ -199,6 +154,9 @@ def _camera_out(c: dict, recorders: dict | None = None) -> dict:
                                                                  (c["recorder_id"],))
         c["recorder"] = {"id": rec["id"], "name": rec["name"], "brand": rec["brand"]} if rec else None
     c["analytics"] = merged_config(json.loads(c["analytics"] or "{}"))
+    # A senha da câmera nunca sai do servidor (a interface mostra ******** e mantém a guardada)
+    c["main_url"] = seguranca.mask_url(seguranca.open_url(c["main_url"]))
+    c["sub_url"] = seguranca.mask_url(seguranca.open_url(c["sub_url"]))
     w = manager.get(c["id"])
     c["status"] = w.status() if w else {"online": False}
     return c
@@ -209,50 +167,111 @@ def _stream(value: str, default: str) -> str:
 
 
 @app.get("/api/cameras")
-def list_cameras(_=User):
+def list_cameras(ctx=need("cameras.view")):
     recs = {r["id"]: r for r in db.query("SELECT id, name, brand FROM recorders")}
-    return [_camera_out(c, recs) for c in db.query("SELECT * FROM cameras ORDER BY id")]
+    s_, a_ = ctx.camera_sql("id")
+    units = {u["id"]: u["name"] for u in db.query("SELECT id, name FROM units")}
+    out = []
+    for c in db.query("SELECT * FROM cameras WHERE 1=1" + s_ + " ORDER BY id", tuple(a_)):
+        c = _camera_out(c, recs)
+        c["unit_name"] = units.get(c.get("unit_id"))
+        out.append(c)
+    return out
+
+
+def _check_url(url: str | None):
+    if url and not re.match(r"^(rtsp|rtsps|http|https|rtmp)://|^[A-Za-z]:[\\/]|^/", url.strip()):
+        raise HTTPException(400, "Endereço inválido: use rtsp://, http:// ou o caminho de um arquivo")
 
 
 @app.post("/api/cameras")
-def create_camera(body: CameraIn, _=Admin):
+def create_camera(body: CameraIn, ctx=need("cameras.manage")):
+    _check_url(body.main_url)
+    _check_url(body.sub_url)
+    company = body.company_id if ctx.superadmin and body.company_id else ctx.new_company_id()
+    try:
+        licenca.check_cameras(1, company)
+    except licenca.LicenseError as e:
+        raise HTTPException(402, str(e))
     cid = db.execute(
         "INSERT INTO cameras (name, main_url, sub_url, enabled, record, analytics, created_at, group_name, onvif_port, "
-        "live_stream, analytics_stream) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-        (body.name, body.main_url, body.sub_url or None, int(body.enabled), int(body.record), "{}", time.time(),
-         body.group_name.strip() or "Grupo Padrão", body.onvif_port, _stream(body.live_stream, "auto"),
-         _stream(body.analytics_stream, "sub")))
+        "live_stream, analytics_stream, company_id, unit_id, building, floor, sector, area, purpose, location, notes) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (body.name, seguranca.seal_url(body.main_url), seguranca.seal_url(body.sub_url or None), int(body.enabled),
+         int(body.record), "{}", time.time(), body.group_name.strip() or "Grupo Padrão", body.onvif_port,
+         _stream(body.live_stream, "auto"), _stream(body.analytics_stream, "sub"), company, *_org_values(body, ctx)))
     manager.restart(cid)
+    auditoria.log_action(ctx, "camera_criada", body.name, {"id": cid, "endereco": seguranca.mask_url(body.main_url)},
+                         company_id=company)
     return _camera_out(db.one("SELECT * FROM cameras WHERE id = ?", (cid,)))
 
 
 @app.put("/api/cameras/{cid}")
-def update_camera(cid: int, body: CameraIn, _=Admin):
+def update_camera(cid: int, body: CameraIn, ctx=need("cameras.manage")):
+    ctx.check_camera(cid)
+    old = db.one("SELECT * FROM cameras WHERE id = ?", (cid,))
+    main_url = seguranca.keep_password(body.main_url, old["main_url"])
+    sub_url = seguranca.keep_password(body.sub_url or None, old["sub_url"] or old["main_url"])
+    _check_url(main_url)
+    _check_url(sub_url)
+    company = body.company_id if ctx.superadmin and body.company_id else old["company_id"]
     db.execute("UPDATE cameras SET name=?, main_url=?, sub_url=?, enabled=?, record=?, group_name=?, onvif_port=?, "
-               "live_stream=?, analytics_stream=? WHERE id=?",
-               (body.name, body.main_url, body.sub_url or None, int(body.enabled), int(body.record),
-                body.group_name.strip() or "Grupo Padrão", body.onvif_port, _stream(body.live_stream, "auto"),
-                _stream(body.analytics_stream, "sub"), cid))
+               "live_stream=?, analytics_stream=?, company_id=?, unit_id=?, building=?, floor=?, sector=?, area=?, "
+               "purpose=?, location=?, notes=? WHERE id=?",
+               (body.name, seguranca.seal_url(main_url), seguranca.seal_url(sub_url), int(body.enabled),
+                int(body.record), body.group_name.strip() or "Grupo Padrão", body.onvif_port,
+                _stream(body.live_stream, "auto"), _stream(body.analytics_stream, "sub"), company,
+                *_org_values(body, ctx), cid))
     onvif.forget(cid)
     from . import ptz
     ptz.forget(cid)
     manager.restart(cid)
+    auditoria.log_action(ctx, "camera_alterada", body.name, {"id": cid}, company_id=company)
     return _camera_out(db.one("SELECT * FROM cameras WHERE id = ?", (cid,)))
 
 
 @app.delete("/api/cameras/{cid}")
-def delete_camera(cid: int, _=Admin):
+def delete_camera(cid: int, ctx=need("cameras.manage")):
+    ctx.check_camera(cid)
+    c = db.one("SELECT name, company_id FROM cameras WHERE id = ?", (cid,))
     manager.remove(cid)
     db.execute("DELETE FROM cameras WHERE id = ?", (cid,))
+    auditoria.log_action(ctx, "camera_excluida", c["name"], {"id": cid}, company_id=c["company_id"])
     return {"ok": True}
 
 
+ANALYTICS_MODULES = {"lpr": "LPR", "face": "FACE"}
+
+
 @app.put("/api/cameras/{cid}/analytics")
-def update_analytics(cid: int, cfg: dict, _=Admin):
-    if not db.one("SELECT id FROM cameras WHERE id = ?", (cid,)):
-        raise HTTPException(404, "Câmera não encontrada")
+def update_analytics(cid: int, cfg: dict, ctx=need("analytics.manage")):
+    ctx.check_camera(cid)
+    cam = db.one("SELECT company_id, analytics FROM cameras WHERE id = ?", (cid,))
     cfg = merged_config(cfg)
+    old = merged_config(json.loads(cam["analytics"] or "{}"))
+    # Módulos pagos só podem ser ligados com licença (e o facial só com a política LGPD preenchida)
+    for key, mod in ANALYTICS_MODULES.items():
+        if cfg[key].get("enabled") and not old[key].get("enabled") and not licenca.module_ok(mod, cam["company_id"]):
+            raise HTTPException(402, f"Módulo {mod} não licenciado para esta empresa")
+    if cfg.get("lines") and cfg["lines"] != old.get("lines") and not licenca.module_ok("FLOW", cam["company_id"]):
+        raise HTTPException(402, "Linhas de contagem exigem o módulo FLOW")
+    if cfg.get("enabled") and not old.get("enabled"):
+        limit = int(licenca.state().get("max_cameras_ia") or 0)
+        if limit:
+            using = sum(1 for r in db.query("SELECT id, analytics FROM cameras WHERE id != ?", (cid,))
+                        if json.loads(r["analytics"] or "{}").get("enabled"))
+            if using >= limit:
+                raise HTTPException(402, f"Limite da licença: {limit} câmera(s) com analíticos")
+    if cfg["face"].get("enabled") and not old["face"].get("enabled"):
+        pol = empresas.face_policy(cam["company_id"])
+        if not (pol.get("finalidade") and pol.get("base_legal")):
+            raise HTTPException(400, "Antes de ligar o reconhecimento facial, registre a finalidade e a base legal "
+                                     "(LGPD) em Vision Face → Política de uso")
     db.execute("UPDATE cameras SET analytics = ? WHERE id = ?", (db.dumps(cfg), cid))
+    auditoria.log_action(ctx, "analiticos_alterados", str(cid),
+                         {"ligado": cfg.get("enabled"), "placas": cfg["lpr"].get("enabled"),
+                          "rostos": cfg["face"].get("enabled"), "linhas": len(cfg.get("lines") or []),
+                          "zonas": len(cfg.get("zones") or [])}, company_id=cam["company_id"])
     w = manager.get(cid)
     if w:
         w.analytics.update_config(cfg)
@@ -260,12 +279,13 @@ def update_analytics(cid: int, cfg: dict, _=Admin):
 
 
 @app.post("/api/cameras/{cid}/lpr/test")
-def lpr_test(cid: int, _=Admin):
+def lpr_test(cid: int, ctx=need("lpr.manage")):
     """Lê as placas da imagem atual da câmera (fluxo principal) e devolve o resultado com a foto marcada."""
     import base64
 
     from .analytics import roi_pixels
 
+    ctx.check_camera(cid)
     w = manager.get(cid)
     if not w:
         raise HTTPException(404, "Câmera não encontrada ou desativada")
@@ -338,21 +358,32 @@ def lpr_test(cid: int, _=Admin):
 
 class ProbeIn(BaseModel):
     url: str
+    camera_id: int | None = None
+
+
+def _with_saved_password(url: str, camera_id: int | None, ctx) -> str:
+    """Teste de uma câmera já cadastrada sem redigitar a senha (campo com ********)."""
+    if camera_id and seguranca.MASK in (url or ""):
+        ctx.check_camera(camera_id)
+        c = db.one("SELECT main_url FROM cameras WHERE id = ?", (camera_id,))
+        return seguranca.keep_password(url, c["main_url"]) if c else url
+    return url
 
 
 @app.post("/api/cameras/probe")
-def probe_camera(body: ProbeIn, _=Admin):
+def probe_camera(body: ProbeIn, ctx=need("cameras.manage")):
     """Testa a conexão com a câmera e informa codec e resolução."""
     from .video import probe
 
-    info, err = probe(body.url)
+    info, err = probe(_with_saved_password(body.url, body.camera_id, ctx))
     if not info:
         return {"ok": False, "error": err}
     return {"ok": True, "streams": [{**info, "codec_type": "video"}]}
 
 
 @app.get("/api/cameras/{cid}/snapshot.jpg")
-def snapshot(cid: int, overlay: bool = False, _=User):
+def snapshot(cid: int, overlay: bool = False, ctx=need_any("live.view", "playback.view", "analytics.manage")):
+    ctx.check_camera(cid)
     w = manager.get(cid)
     if w and (w.frame is None or time.time() - w.frame_ts > 3 or not w.decoding):
         w.touch(15)  # câmera em espera: liga o vídeo e aguarda a primeira imagem
@@ -367,8 +398,9 @@ def snapshot(cid: int, overlay: bool = False, _=User):
 
 
 @app.get("/api/cameras/{cid}/live")
-async def live(cid: int, overlay: bool = True, fps: float = 10, _=User):
+async def live(cid: int, overlay: bool = True, fps: float = 10, ctx=need("live.view")):
     """Vídeo ao vivo em MJPEG (funciona em qualquer navegador)."""
+    ctx.check_camera(cid)
     w = manager.get(cid)
     if not w:
         raise HTTPException(404, "Câmera não encontrada")
@@ -402,9 +434,11 @@ async def live_ws(ws: WebSocket):
     e recebe mensagens binárias: 4 bytes com o id da câmera, 1 byte (analíticos sim/não) e a imagem JPEG.
     """
     user = auth.read_token(ws.cookies.get(auth.COOKIE))
-    if not user:
+    ctx = acesso.build(None, user, ws.headers.get("x-empresa")) if user else None
+    if not user or user["must_change"] or not ctx.can("live.view"):
         await ws.close(code=4401)
         return
+    allowed = ctx.camera_ids()
     await ws.accept()
     subs: dict[tuple[int, bool], dict] = {}
 
@@ -413,6 +447,8 @@ async def live_ws(ws: WebSocket):
             msg = await ws.receive_json()
             new = {}
             for s in msg.get("subs", [])[:64]:
+                if allowed is not None and int(s["cam"]) not in allowed:
+                    continue
                 key = (int(s["cam"]), bool(s.get("overlay")), bool(s.get("hd")))
                 st = subs.get(key, {"seq": -1, "t": 0.0})
                 st["fps"] = max(1.0, min(25.0, float(s.get("fps", 8))))
@@ -459,8 +495,22 @@ async def live_ws(ws: WebSocket):
 # ====================================================================== eventos
 @app.get("/api/events")
 def list_events(camera_id: int | None = None, type: str | None = None, since: float | None = None,
-                until: float | None = None, q: str | None = None, limit: int = 100, offset: int = 0, _=User):
+                until: float | None = None, q: str | None = None, limit: int = 100, offset: int = 0,
+                status: str | None = None, priority: str | None = None, category: str | None = None,
+                ctx=need("events.view")):
     sql, args = "SELECT * FROM events WHERE 1=1", []
+    s_, a_ = _event_scope(ctx)
+    sql += s_
+    args += a_
+    if status:
+        st = status.split(",")
+        sql += f" AND status IN ({','.join('?' * len(st))})"; args += st
+    if priority:
+        pr = priority.split(",")
+        sql += f" AND priority IN ({','.join('?' * len(pr))})"; args += pr
+    if category:
+        ca = category.split(",")
+        sql += f" AND category IN ({','.join('?' * len(ca))})"; args += ca
     if camera_id:
         sql += " AND camera_id = ?"; args.append(camera_id)
     if type:
@@ -477,28 +527,42 @@ def list_events(camera_id: int | None = None, type: str | None = None, since: fl
     rows = db.query(sql, tuple(args))
     for r in rows:
         r["data"] = json.loads(r["data"] or "{}")
+    if type and any(t.startswith("rosto") for t in type.split(",")):
+        auditoria.log_action(ctx, "face_consulta", "eventos faciais", {"filtro": type, "q": q})
     return rows
 
 
+_event_scope = acesso.event_scope
+
+
 @app.get("/api/event-types")
-def event_types(_=User):
+def event_types(_=need("events.view")):
     return events.EVENT_TYPES
 
 
 @app.post("/api/events/{eid}/ack")
-def ack_event(eid: int, user=User):
-    db.execute("UPDATE events SET acknowledged = 1, ack_ts = COALESCE(ack_ts, ?), ack_by = COALESCE(ack_by, ?) "
-               "WHERE id = ?", (time.time(), user["username"], eid))
+def ack_event(eid: int, ctx=need("events.handle")):
+    s_, a_ = _event_scope(ctx)
+    if not db.one("SELECT id FROM events WHERE id = ?" + s_, (eid, *a_)):
+        raise HTTPException(404, "Evento não encontrado")
+    db.execute("UPDATE events SET acknowledged = 1, ack_ts = COALESCE(ack_ts, ?), ack_by = COALESCE(ack_by, ?), "
+               "status = CASE WHEN status = 'novo' THEN 'em_atendimento' ELSE status END, "
+               "assigned_to = COALESCE(assigned_to, ?) WHERE id = ?",
+               (time.time(), ctx.username, ctx.username, eid))
+    db.execute("INSERT INTO event_notes (event_id, ts, username, action, text) VALUES (?,?,?,?,?)",
+               (eid, time.time(), ctx.username, "status", "Reconhecido"))
     return {"ok": True}
 
 
 @app.post("/api/events/ack-all")
-def ack_all_alerts(user=User):
+def ack_all_alerts(ctx=need("events.handle")):
     """Reconhece todos os alertas pendentes de hoje."""
     d0 = _day_start()
-    db.execute(f"UPDATE events SET acknowledged = 1, ack_ts = ?, ack_by = ? WHERE acknowledged = 0 AND ts >= ? "
-                   f"AND type IN ({','.join('?' * len(events.ALERT_TYPES))})",
-                   (time.time(), user["username"], d0, *events.ALERT_TYPES))
+    s_, a_ = _event_scope(ctx)
+    db.execute(f"UPDATE events SET acknowledged = 1, ack_ts = ?, ack_by = ?, "
+               f"status = CASE WHEN status = 'novo' THEN 'em_atendimento' ELSE status END "
+               f"WHERE acknowledged = 0 AND ts >= ? AND type IN ({','.join('?' * len(events.ALERT_TYPES))})" + s_,
+               (time.time(), ctx.username, d0, *events.ALERT_TYPES, *a_))
     return {"ok": True}
 
 
@@ -509,37 +573,44 @@ def _day_start(ts: float | None = None) -> float:
 
 
 @app.get("/api/dashboard")
-def dashboard(_=User):
+def dashboard(ctx=need("dashboard.view")):
     from .ai.detector import VEHICLES
 
     now = time.time()
     d0 = _day_start(now)
     day = datetime.fromtimestamp(now).strftime("%Y-%m-%d")
-    cams = db.query("SELECT id, name, enabled, record, analytics FROM cameras")
+    cs_, ca_ = ctx.camera_sql("id")
+    cams = db.query("SELECT id, name, enabled, record, analytics FROM cameras WHERE 1=1" + cs_, tuple(ca_))
+    es_, ea_ = _event_scope(ctx)
+    cam_ids = [c["id"] for c in cams] if ctx.camera_ids() is not None else None
     status = {c["id"]: (manager.get(c["id"]).status() if manager.get(c["id"]) else None) for c in cams}
     online = sum(1 for st in status.values() if st and st["online"])
     recording = sum(1 for st in status.values() if st and st["recording"])
     with_ai = sum(1 for c in cams if c["enabled"] and json.loads(c["analytics"] or "{}").get("enabled"))
     q1 = lambda sql, args=(): (db.one(sql, args) or {}).get("n") or 0  # noqa: E731
     alert_in = f"type IN ({','.join('?' * len(events.ALERT_TYPES))})"
-    ev_today = q1("SELECT COUNT(*) AS n FROM events WHERE ts >= ?", (d0,))
-    ev_yday = q1("SELECT COUNT(*) AS n FROM events WHERE ts >= ? AND ts < ?", (d0 - 86400, now - 86400))
-    alerts_today = q1(f"SELECT COUNT(*) AS n FROM events WHERE ts >= ? AND {alert_in}", (d0, *events.ALERT_TYPES))
-    alerts_open = q1(f"SELECT COUNT(*) AS n FROM events WHERE ts >= ? AND acknowledged = 0 AND {alert_in}",
-                     (d0, *events.ALERT_TYPES))
+    ev_today = q1("SELECT COUNT(*) AS n FROM events WHERE ts >= ?" + es_, (d0, *ea_))
+    ev_yday = q1("SELECT COUNT(*) AS n FROM events WHERE ts >= ? AND ts < ?" + es_, (d0 - 86400, now - 86400, *ea_))
+    alerts_today = q1(f"SELECT COUNT(*) AS n FROM events WHERE ts >= ? AND {alert_in}" + es_,
+                      (d0, *events.ALERT_TYPES, *ea_))
+    alerts_open = q1(f"SELECT COUNT(*) AS n FROM events WHERE ts >= ? AND acknowledged = 0 AND {alert_in}" + es_,
+                     (d0, *events.ALERT_TYPES, *ea_))
     resp = db.one(f"SELECT AVG(ack_ts - ts) AS s, COUNT(*) AS n FROM events WHERE ack_ts IS NOT NULL AND ts >= ? "
-                  f"AND {alert_in}", (now - 7 * 86400, *events.ALERT_TYPES)) or {}
+                  f"AND {alert_in}" + es_, (now - 7 * 86400, *events.ALERT_TYPES, *ea_)) or {}
     by_type = {r["type"]: r["n"] for r in db.query(
-        "SELECT type, COUNT(*) AS n FROM events WHERE ts >= ? GROUP BY type", (d0,))}
+        "SELECT type, COUNT(*) AS n FROM events WHERE ts >= ?" + es_ + " GROUP BY type", (d0, *ea_))}
     ev_hour = [0] * 24
-    for r in db.query("SELECT ts FROM events WHERE ts >= ?", (d0,)):
+    for r in db.query("SELECT ts FROM events WHERE ts >= ?" + es_, (d0, *ea_)):
         ev_hour[min(23, datetime.fromtimestamp(r["ts"]).hour)] += 1
-    act = stats.activity_by_hour(day)
+    act = stats.activity_by_hour(day, cameras=cam_ids)
     people = act.get("pessoa", [0] * 24)
     vehicles = [sum(act.get(lb, [0] * 24)[h] for lb in VEHICLES) for h in range(24)]
-    plates_today = q1("SELECT COUNT(*) AS n FROM plate_reads WHERE day = ?", (day,))
-    timeline = db.query("SELECT id, ts, camera_id, type, title, snapshot, acknowledged, data FROM events "
-                        "WHERE ts >= ? ORDER BY ts DESC LIMIT 500", (d0,))
+    plates_today = 0
+    if ctx.can("lpr.view"):
+        plates_today = sum(1 for r in db.query("SELECT cameras FROM plate_reads WHERE day = ?", (day,))
+                           if cam_ids is None or set(json.loads(r["cameras"] or "[]")) & set(cam_ids))
+    timeline = db.query("SELECT id, ts, camera_id, type, title, snapshot, acknowledged, data, status, priority "
+                        "FROM events WHERE ts >= ?" + es_ + " ORDER BY ts DESC LIMIT 500", (d0, *ea_))
     for r in timeline:
         r["data"] = json.loads(r["data"] or "{}")
     return {
@@ -559,21 +630,27 @@ def dashboard(_=User):
             "rostos_desconhecidos": by_type.get("rosto_desconhecido", 0),
             "placas_bloqueadas": by_type.get("placa_bloqueada", 0),
         },
-        "heat_cameras": stats.heat_cameras([day]),
+        "heat_cameras": [c for c in stats.heat_cameras([day]) if cam_ids is None or c in cam_ids]
+        if ctx.can("heatmap.view") else [],
+        "infra": _saude.dashboard_summary() if ctx.can("servers.view") else None,
         "timeline": timeline,
     }
 
 
 @app.get("/api/analytics")
-def analytics_summary(day: str | None = None, camera_id: int | None = None, _=User):
+def analytics_summary(day: str | None = None, camera_id: int | None = None, ctx=need("dashboard.view")):
     """Movimentação por hora e por tipo, eventos e tendência dos últimos 7 dias."""
     try:
         d = datetime.strptime(day, "%Y-%m-%d") if day else datetime.now()
     except ValueError:
         raise HTTPException(400, "Data inválida (use AAAA-MM-DD)")
     day = d.strftime("%Y-%m-%d")
+    if camera_id:
+        ctx.check_camera(camera_id)
+    cam_ids = None if camera_id or ctx.camera_ids() is None else sorted(ctx.camera_ids())
     t0 = d.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-    sql, args = "SELECT ts, type FROM events WHERE ts >= ? AND ts < ?", [t0, t0 + 86400]
+    es_, ea_ = _event_scope(ctx)
+    sql, args = "SELECT ts, type FROM events WHERE ts >= ? AND ts < ?" + es_, [t0, t0 + 86400, *ea_]
     if camera_id:
         sql += " AND camera_id = ?"; args.append(camera_id)
     ev_hour, by_type = [0] * 24, {}
@@ -581,10 +658,10 @@ def analytics_summary(day: str | None = None, camera_id: int | None = None, _=Us
         ev_hour[min(23, datetime.fromtimestamp(r["ts"]).hour)] += 1
         by_type[r["type"]] = by_type.get(r["type"], 0) + 1
     week_from = (d - timedelta(days=6)).strftime("%Y-%m-%d")
-    totals = stats.activity_totals(week_from, day, camera_id)
+    totals = stats.activity_totals(week_from, day, camera_id, cameras=cam_ids)
     week = [{"day": (d - timedelta(days=i)).strftime("%Y-%m-%d"),
              "labels": totals.get((d - timedelta(days=i)).strftime("%Y-%m-%d"), {})} for i in range(6, -1, -1)]
-    return {"day": day, "by_hour": stats.activity_by_hour(day, camera_id), "events_by_hour": ev_hour,
+    return {"day": day, "by_hour": stats.activity_by_hour(day, camera_id, cameras=cam_ids), "events_by_hour": ev_hour,
             "events_by_type": by_type, "week": week}
 
 
@@ -594,20 +671,34 @@ def _days_back(n: int) -> list[str]:
 
 
 @app.get("/api/heatmap/cameras")
-def heatmap_cameras(days: int = 1, _=User):
-    return stats.heat_cameras(_days_back(days))
+def heatmap_cameras(days: int = 1, ctx=need("heatmap.view")):
+    ids = ctx.camera_ids()
+    return [c for c in stats.heat_cameras(_days_back(days)) if ids is None or c in ids]
 
 
 @app.get("/api/cameras/{cid}/heatmap.jpg")
-def heatmap_image(cid: int, days: int = 1, _=User):
+def heatmap_image(cid: int, days: int = 1, kind: str = "passagem", start: str | None = None, end: str | None = None,
+                  ctx=need("heatmap.view")):
+    ctx.check_camera(cid)
     w = manager.get(cid)
     live = w.frame if w and w.frame is not None and time.time() - w.frame_ts < 10 else None
-    return Response(stats.render_heatmap(cid, _days_back(days), live), media_type="image/jpeg",
+    day_list = _day_range(start, end) if start and end else _days_back(days)
+    return Response(stats.render_heatmap(cid, day_list, live, kind), media_type="image/jpeg",
                     headers={"Cache-Control": "no-store"})
 
 
+def _day_range(start: str, end: str) -> list[str]:
+    try:
+        d1, d2 = datetime.strptime(start, "%Y-%m-%d"), datetime.strptime(end, "%Y-%m-%d")
+    except ValueError:
+        raise HTTPException(400, "Datas inválidas (use AAAA-MM-DD)")
+    if d2 < d1:
+        d1, d2 = d2, d1
+    return [(d1 + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(min(366, (d2 - d1).days + 1))]
+
+
 # ====================================================================== relatórios
-def _report_rows(start: str, end: str) -> list[dict]:
+def _report_rows(start: str, end: str, ctx=None) -> list[dict]:
     from .ai.detector import VEHICLES
 
     try:
@@ -633,7 +724,10 @@ def _report_rows(start: str, end: str) -> list[dict]:
             "rosto_bloqueado": "rostos_conhecidos", "rosto_desconhecido": "rostos_desconhecidos",
             "camera_offline": "quedas_camera"}
     resp: dict[str, list[float]] = {}
-    for r in db.query("SELECT ts, type, acknowledged, ack_ts FROM events WHERE ts >= ? AND ts < ?", (t1, t2)):
+    es_, ea_ = _event_scope(ctx) if ctx else ("", [])
+    cam_ids = sorted(ctx.camera_ids()) if ctx and ctx.camera_ids() is not None else None
+    for r in db.query("SELECT ts, type, acknowledged, ack_ts FROM events WHERE ts >= ? AND ts < ?" + es_,
+                      (t1, t2, *ea_)):
         k = datetime.fromtimestamp(r["ts"]).strftime("%Y-%m-%d")
         row = rows.get(k)
         if not row:
@@ -649,17 +743,19 @@ def _report_rows(start: str, end: str) -> list[dict]:
             row[tmap[r["type"]]] += 1
     for k, v in resp.items():
         rows[k]["tempo_resposta_s"] = round(sum(v) / len(v), 1)
-    for r in db.query("SELECT day, COUNT(*) AS n, SUM(count) AS total FROM plate_reads WHERE day BETWEEN ? AND ? "
-                      "GROUP BY day", (d1.strftime("%Y-%m-%d"), d2.strftime("%Y-%m-%d"))):
-        if r["day"] in rows:
-            rows[r["day"]]["placas_distintas"] = r["n"]
-            rows[r["day"]]["placas_lidas"] = r["total"] or 0
-    for k, labels in stats.activity_totals(d1.strftime("%Y-%m-%d"), d2.strftime("%Y-%m-%d")).items():
+    if not ctx or ctx.can("lpr.view"):
+        for r in db.query("SELECT day, cameras, count FROM plate_reads WHERE day BETWEEN ? AND ?",
+                          (d1.strftime("%Y-%m-%d"), d2.strftime("%Y-%m-%d"))):
+            if r["day"] in rows and (cam_ids is None or set(json.loads(r["cameras"] or "[]")) & set(cam_ids)):
+                rows[r["day"]]["placas_distintas"] += 1
+                rows[r["day"]]["placas_lidas"] += r["count"] or 0
+    for k, labels in stats.activity_totals(d1.strftime("%Y-%m-%d"), d2.strftime("%Y-%m-%d"), cameras=cam_ids).items():
         if k in rows:
             rows[k]["pessoas"] = labels.get("pessoa", 0)
             rows[k]["veiculos"] = sum(labels.get(lb, 0) for lb in VEHICLES)
-    for r in db.query("SELECT bucket, direction, SUM(value) AS n FROM counts WHERE bucket >= ? AND bucket < ? "
-                      "GROUP BY bucket, direction", (t1, t2)):
+    cs_, ca_ = ctx.camera_sql("camera_id") if ctx else ("", [])
+    for r in db.query("SELECT bucket, direction, SUM(value) AS n FROM counts WHERE bucket >= ? AND bucket < ?" + cs_ +
+                      " GROUP BY bucket, direction", (t1, t2, *ca_)):
         k = datetime.fromtimestamp(r["bucket"]).strftime("%Y-%m-%d")
         if k in rows:
             rows[k]["entradas" if r["direction"] == "entrada" else "saidas"] += r["n"]
@@ -667,27 +763,38 @@ def _report_rows(start: str, end: str) -> list[dict]:
 
 
 @app.get("/api/reports")
-def reports(start: str, end: str, _=User):
-    rows = _report_rows(start, end)
+def reports(start: str, end: str, ctx=need("reports.view")):
+    rows = _report_rows(start, end, ctx)
     keys = [k for k in rows[0] if k != "dia"] if rows else []
     totals = {k: sum(r[k] for r in rows if isinstance(r[k], (int, float)) and k != "tempo_resposta_s") for k in keys}
     resp = [r["tempo_resposta_s"] for r in rows if r["tempo_resposta_s"] is not None]
     totals["tempo_resposta_s"] = round(sum(resp) / len(resp), 1) if resp else None
-    top = db.query("SELECT plate, SUM(count) AS n, COUNT(*) AS dias FROM plate_reads WHERE day BETWEEN ? AND ? "
-                   "GROUP BY plate ORDER BY n DESC LIMIT 10", (min(start, end), max(start, end)))
-    cams = db.query("SELECT camera_id, COUNT(*) AS n FROM events WHERE ts >= ? AND ts < ? AND camera_id IS NOT NULL "
-                    "GROUP BY camera_id ORDER BY n DESC LIMIT 10",
+    top = []
+    ids = ctx.camera_ids()
+    if ctx.can("lpr.view"):
+        agg: dict[str, list[int]] = {}
+        for r in db.query("SELECT plate, count, cameras FROM plate_reads WHERE day BETWEEN ? AND ?",
+                          (min(start, end), max(start, end))):
+            if ids is None or set(json.loads(r["cameras"] or "[]")) & ids:
+                a = agg.setdefault(r["plate"], [0, 0])
+                a[0] += r["count"] or 0
+                a[1] += 1
+        top = [{"plate": p, "n": v[0], "dias": v[1]} for p, v in sorted(agg.items(), key=lambda kv: -kv[1][0])[:10]]
+    es_, ea_ = _event_scope(ctx)
+    cams = db.query("SELECT camera_id, COUNT(*) AS n FROM events WHERE ts >= ? AND ts < ? AND camera_id IS NOT NULL" + es_ +
+                    " GROUP BY camera_id ORDER BY n DESC LIMIT 10",
                     (datetime.strptime(min(start, end), "%Y-%m-%d").timestamp(),
-                     (datetime.strptime(max(start, end), "%Y-%m-%d") + timedelta(days=1)).timestamp()))
+                     (datetime.strptime(max(start, end), "%Y-%m-%d") + timedelta(days=1)).timestamp(), *ea_))
     return {"rows": rows, "totals": totals, "top_plates": top, "top_cameras": cams}
 
 
 @app.get("/api/reports.csv")
-def reports_csv(start: str, end: str, _=User):
+def reports_csv(start: str, end: str, ctx=need("reports.export")):
     import csv
     import io
 
-    rows = _report_rows(start, end)
+    rows = _report_rows(start, end, ctx)
+    auditoria.log_action(ctx, "relatorio_exportado", "resumo diário", {"inicio": start, "fim": end, "formato": "csv"})
     buf = io.StringIO()
     if rows:
         wr = csv.DictWriter(buf, fieldnames=list(rows[0]), delimiter=";")
@@ -700,8 +807,22 @@ def reports_csv(start: str, end: str, _=User):
 
 
 @app.get("/api/events/stream")
-async def event_stream(request: Request, _=User):
+async def event_stream(request: Request, ctx=need("events.view")):
     q = events.bus.subscribe()
+    allowed = ctx.camera_ids()
+
+    def visible(p: dict) -> bool:
+        if p.get("kind") == "notify":
+            return p.get("user") == ctx.username
+        cam = p.get("camera_id") if "camera_id" in p else (p.get("event") or {}).get("camera_id")
+        if cam is not None and allowed is not None and cam not in allowed:
+            return False
+        if cam is None and ctx.company_id is not None:
+            comp = (p.get("event") or {}).get("company_id")
+            if comp not in (None, ctx.company_id):
+                return False
+        t = (p.get("event") or {}).get("type") or ""
+        return ctx.event_type_ok(t)
 
     async def gen():
         try:
@@ -709,6 +830,8 @@ async def event_stream(request: Request, _=User):
             while not await request.is_disconnected():
                 try:
                     payload = await asyncio.wait_for(q.get(), timeout=15)
+                    if not visible(payload):
+                        continue
                     yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
                 except asyncio.TimeoutError:
                     yield ": ping\n\n"
@@ -719,9 +842,19 @@ async def event_stream(request: Request, _=User):
 
 
 @app.get("/media/snapshots/{day}/{name}")
-def snapshot_file(day: str, name: str, _=User):
+def snapshot_file(day: str, name: str, ctx=need("events.view")):
     p = (config.SNAPSHOTS_DIR / day / name).resolve()
     if config.SNAPSHOTS_DIR.resolve() not in p.parents or not p.exists():
+        raise HTTPException(404)
+    # Evidência: só de câmeras que o usuário pode ver (o nome do arquivo começa pelo id da câmera)
+    cam = name.split("_", 1)[0]
+    if cam.isdigit() and int(cam):
+        ctx.check_camera(int(cam))
+        if "_rosto" in name and not ctx.can("face.view"):
+            raise HTTPException(404)
+        if "_placa" in name and not ctx.can("lpr.view"):
+            raise HTTPException(404)
+    elif ctx.company_id is not None and not ctx.superadmin:
         raise HTTPException(404)
     return FileResponse(p, media_type="image/jpeg")
 
@@ -729,15 +862,19 @@ def snapshot_file(day: str, name: str, _=User):
 # ====================================================================== contagem
 @app.get("/api/counts")
 def counts(camera_id: int | None = None, since: float | None = None, until: float | None = None,
-           group: str = "hour", _=User):
-    size = {"minute": 60, "hour": 3600, "day": 86400}.get(group, 3600)
+           group: str = "hour", ctx=need("flow.view")):
+    size = {"minute": 60, "hour": 3600, "day": 86400, "week": 7 * 86400}.get(group, 3600)
     since = since or time.time() - 86400
     until = until or time.time()
     sql = f"""SELECT camera_id, rule_id, (bucket / {size}) * {size} AS t, label, direction, SUM(value) AS n
               FROM counts WHERE bucket >= ? AND bucket <= ?"""
     args: list = [int(since), int(until)]
     if camera_id:
+        ctx.check_camera(camera_id)
         sql += " AND camera_id = ?"; args.append(camera_id)
+    s_, a_ = ctx.camera_sql("camera_id")
+    sql += s_
+    args += a_
     sql += " GROUP BY camera_id, rule_id, t, label, direction ORDER BY t"
     return db.query(sql, tuple(args))
 
@@ -751,8 +888,18 @@ def _person_out(p: dict) -> dict:
 
 
 @app.get("/api/persons")
-def list_persons(_=User):
-    return [_person_out(p) for p in db.query("SELECT * FROM persons ORDER BY name")]
+def list_persons(ctx=need("face.view")):
+    s_, a_ = ctx.company_sql()
+    auditoria.log_action(ctx, "face_consulta", "cadastro de pessoas")
+    return [_person_out(p) for p in db.query("SELECT * FROM persons WHERE 1=1" + s_ + " ORDER BY name", tuple(a_))]
+
+
+def _person_check(ctx, pid: int) -> dict:
+    p = db.one("SELECT * FROM persons WHERE id = ?", (pid,))
+    if not p:
+        raise HTTPException(404)
+    ctx.own_company(p["company_id"])
+    return p
 
 
 def _enroll(person_id: int, image: np.ndarray) -> str:
@@ -784,10 +931,20 @@ def _decode_upload(data: bytes) -> np.ndarray:
 
 @app.post("/api/persons")
 async def create_person(name: str = Form(...), list: str = Form("conhecido"), notes: str = Form(""),
-                        photos: list[UploadFile] = File(...), _=Admin):
-    images = [_decode_upload(await f.read()) for f in photos]
-    pid = db.execute("INSERT INTO persons (name, list, notes, created_at) VALUES (?,?,?,?)",
-                     (name, list, notes, time.time()))
+                        legal_basis: str = Form(""), purpose: str = Form(""), consent: bool = Form(False),
+                        photos: list[UploadFile] = File(...), ctx=need("face.manage")):
+    company = ctx.new_company_id()
+    pol = empresas.face_policy(company)
+    if not (pol.get("finalidade") and pol.get("base_legal")):
+        raise HTTPException(400, "Registre antes a finalidade e a base legal do reconhecimento facial "
+                                 "(Vision Face → Política de uso)")
+    images = [_decode_upload(await f.read()) for f in photos[:10]]
+    days = int(pol.get("retencao_cadastro_dias") or 0)
+    pid = db.execute("INSERT INTO persons (name, list, notes, created_at, company_id, legal_basis, purpose, consent, "
+                     "expires_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                     (name, list, notes, time.time(), company, legal_basis or pol.get("base_legal"),
+                      purpose or pol.get("finalidade"), int(consent), time.time() + days * 86400 if days else None))
+    auditoria.log_action(ctx, "pessoa_criada", name, {"id": pid, "lista": list, "fotos": len(images)})
     errors = []
     for i, img in enumerate(images):
         try:
@@ -802,23 +959,31 @@ async def create_person(name: str = Form(...), list: str = Form("conhecido"), no
 
 
 @app.post("/api/persons/{pid}/photos")
-async def add_person_photo(pid: int, photo: UploadFile = File(...), _=Admin):
-    if not db.one("SELECT id FROM persons WHERE id = ?", (pid,)):
-        raise HTTPException(404)
+async def add_person_photo(pid: int, photo: UploadFile = File(...), ctx=need("face.manage")):
+    _person_check(ctx, pid)
+    auditoria.log_action(ctx, "pessoa_alterada", str(pid), {"foto": "adicionada"})
     await asyncio.to_thread(_enroll, pid, _decode_upload(await photo.read()))
     AIService.reload_gallery()
     return _person_out(db.one("SELECT * FROM persons WHERE id = ?", (pid,)))
 
 
 @app.post("/api/persons/from-event/{eid}")
-async def person_from_event(eid: int, name: str = Form(...), list: str = Form("conhecido"), _=Admin):
+async def person_from_event(eid: int, name: str = Form(...), list: str = Form("conhecido"), ctx=need("face.manage")):
     """Cadastra uma pessoa a partir da foto de um evento (ex.: rosto desconhecido)."""
-    e = db.one("SELECT * FROM events WHERE id = ?", (eid,))
+    s_, a_ = _event_scope(ctx)
+    e = db.one("SELECT * FROM events WHERE id = ?" + s_, (eid, *a_))
     if not e or not e["snapshot"]:
         raise HTTPException(404, "Evento sem foto")
+    company = e.get("company_id") or ctx.new_company_id()
+    pol = empresas.face_policy(company)
+    if not (pol.get("finalidade") and pol.get("base_legal")):
+        raise HTTPException(400, "Registre antes a finalidade e a base legal (Vision Face → Política de uso)")
     img = cv2.imread(str(config.SNAPSHOTS_DIR / e["snapshot"]))
-    pid = db.execute("INSERT INTO persons (name, list, notes, created_at) VALUES (?,?,?,?)",
-                     (name, list, f"Cadastrado pelo evento {eid}", time.time()))
+    pid = db.execute("INSERT INTO persons (name, list, notes, created_at, company_id, legal_basis, purpose) "
+                     "VALUES (?,?,?,?,?,?,?)",
+                     (name, list, f"Cadastrado pelo evento {eid}", time.time(), company, pol.get("base_legal"),
+                      pol.get("finalidade")))
+    auditoria.log_action(ctx, "pessoa_criada", name, {"id": pid, "evento": eid})
     try:
         await asyncio.to_thread(_enroll, pid, img)
     except HTTPException:
@@ -835,26 +1000,29 @@ class PersonUpdate(BaseModel):
 
 
 @app.put("/api/persons/{pid}")
-def update_person(pid: int, body: PersonUpdate, _=Admin):
+def update_person(pid: int, body: PersonUpdate, ctx=need("face.manage")):
+    _person_check(ctx, pid)
+    auditoria.log_action(ctx, "pessoa_alterada", body.name, {"id": pid, "lista": body.list})
     db.execute("UPDATE persons SET name=?, list=?, notes=? WHERE id=?", (body.name, body.list, body.notes, pid))
     return _person_out(db.one("SELECT * FROM persons WHERE id = ?", (pid,)))
 
 
 @app.delete("/api/persons/{pid}")
-def delete_person(pid: int, _=Admin):
-    for r in db.query("SELECT photo FROM face_embeddings WHERE person_id = ?", (pid,)):
-        if r["photo"]:
-            (config.FACES_DIR / r["photo"]).unlink(missing_ok=True)
-    db.execute("DELETE FROM persons WHERE id = ?", (pid,))
-    AIService.reload_gallery()
+def delete_person(pid: int, ctx=need("face.manage")):
+    p = _person_check(ctx, pid)
+    auditoria.log_action(ctx, "pessoa_excluida", p["name"], {"id": pid})
+    _saude.delete_person(pid)
     return {"ok": True}
 
 
 @app.get("/media/faces/{name}")
-def face_file(name: str, _=User):
+def face_file(name: str, ctx=need("face.view")):
     p = (config.FACES_DIR / name).resolve()
     if config.FACES_DIR.resolve() != p.parent or not p.exists():
         raise HTTPException(404)
+    pid = name.split("_", 1)[0]
+    if pid.isdigit():
+        _person_check(ctx, int(pid))
     return FileResponse(p, media_type="image/jpeg")
 
 
@@ -864,6 +1032,21 @@ class PlateIn(BaseModel):
     list: str = "permitida"
     owner: str = ""
     notes: str = ""
+    model: str = ""
+    color: str = ""
+    unit: str = ""
+    valid_until: float | None = None
+
+
+PLATE_LISTS = ("permitida", "bloqueada", "monitorada", "visitante")
+
+
+def _plate_check(ctx, pid: int) -> dict:
+    p = db.one("SELECT * FROM plates WHERE id = ?", (pid,))
+    if not p:
+        raise HTTPException(404)
+    ctx.own_company(p["company_id"])
+    return p
 
 
 def _norm_plate(p: str) -> str:
@@ -871,41 +1054,62 @@ def _norm_plate(p: str) -> str:
 
 
 @app.get("/api/plates")
-def list_plates(_=User):
-    return db.query("SELECT * FROM plates ORDER BY plate")
+def list_plates(ctx=need("lpr.view")):
+    s_, a_ = ctx.company_sql()
+    return db.query("SELECT * FROM plates WHERE 1=1" + s_ + " ORDER BY plate", tuple(a_))
 
 
 @app.post("/api/plates")
-def create_plate(body: PlateIn, _=Admin):
+def create_plate(body: PlateIn, ctx=need("lpr.manage")):
+    plate = _norm_plate(body.plate)
+    if not re.fullmatch(r"[A-Z0-9]{5,8}", plate):
+        raise HTTPException(400, "Placa inválida")
+    if body.list not in PLATE_LISTS:
+        raise HTTPException(400, "Lista inválida")
     try:
-        pid = db.execute("INSERT INTO plates (plate, list, owner, notes, created_at) VALUES (?,?,?,?,?)",
-                         (_norm_plate(body.plate), body.list, body.owner, body.notes, time.time()))
+        pid = db.execute("INSERT INTO plates (plate, list, owner, notes, created_at, company_id, model, color, unit, "
+                         "valid_until) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                         (plate, body.list, body.owner, body.notes, time.time(), ctx.new_company_id(),
+                          body.model, body.color, body.unit, body.valid_until))
     except Exception:
         raise HTTPException(400, "Placa já cadastrada")
+    auditoria.log_action(ctx, "placa_cadastrada", plate, {"lista": body.list})
     return db.one("SELECT * FROM plates WHERE id = ?", (pid,))
 
 
 @app.put("/api/plates/{pid}")
-def update_plate(pid: int, body: PlateIn, _=Admin):
-    db.execute("UPDATE plates SET plate=?, list=?, owner=?, notes=? WHERE id=?",
-               (_norm_plate(body.plate), body.list, body.owner, body.notes, pid))
+def update_plate(pid: int, body: PlateIn, ctx=need("lpr.manage")):
+    old = _plate_check(ctx, pid)
+    if body.list not in PLATE_LISTS:
+        raise HTTPException(400, "Lista inválida")
+    db.execute("UPDATE plates SET plate=?, list=?, owner=?, notes=?, model=?, color=?, unit=?, valid_until=? WHERE id=?",
+               (_norm_plate(body.plate), body.list, body.owner, body.notes, body.model, body.color, body.unit,
+                body.valid_until, pid))
+    auditoria.log_action(ctx, "placa_alterada", old["plate"], {"lista": [old["list"], body.list]})
     return db.one("SELECT * FROM plates WHERE id = ?", (pid,))
 
 
 @app.delete("/api/plates/{pid}")
-def delete_plate(pid: int, _=Admin):
+def delete_plate(pid: int, ctx=need("lpr.manage")):
+    old = _plate_check(ctx, pid)
     db.execute("DELETE FROM plates WHERE id = ?", (pid,))
+    auditoria.log_action(ctx, "placa_excluida", old["plate"])
     return {"ok": True}
 
 
 # ====================================================================== registro diário de placas
 @app.get("/api/plate-reads")
 def plate_reads(q: str = "", since: str | None = None, until: str | None = None, camera_id: int | None = None,
-                limit: int = 300, _=User):
+                limit: int = 300, ctx=need("lpr.view")):
     from . import plates_log
 
-    rows = plates_log.search(q, since, until, camera_id, limit)
-    lists = {r["plate"]: r for r in db.query("SELECT plate, list, owner FROM plates")}
+    if camera_id:
+        ctx.check_camera(camera_id)
+    ids = ctx.camera_ids()
+    rows = [r for r in plates_log.search(q, since, until, camera_id, limit)
+            if ids is None or set(r["cameras"]) & ids]
+    s_, a_ = ctx.company_sql()
+    lists = {r["plate"]: r for r in db.query("SELECT plate, list, owner FROM plates WHERE 1=1" + s_, tuple(a_))}
     for r in rows:
         info = lists.get(r["plate"])
         r["list"], r["owner"] = (info["list"], info["owner"]) if info else (None, None)
@@ -914,7 +1118,7 @@ def plate_reads(q: str = "", since: str | None = None, until: str | None = None,
 
 @app.get("/api/plate-reads.csv")
 def plate_reads_csv(q: str = "", since: str | None = None, until: str | None = None, camera_id: int | None = None,
-                    _=User):
+                    ctx=need("lpr.view", "reports.export")):
     import csv
     import io
     from datetime import datetime
@@ -922,10 +1126,14 @@ def plate_reads_csv(q: str = "", since: str | None = None, until: str | None = N
     from . import plates_log
 
     names = {c["id"]: c["name"] for c in db.query("SELECT id, name FROM cameras")}
+    ids = ctx.camera_ids()
+    auditoria.log_action(ctx, "relatorio_exportado", "placas", {"formato": "csv", "q": q})
     buf = io.StringIO()
     wr = csv.writer(buf, delimiter=";")
     wr.writerow(["Placa", "Dia", "Primeira leitura", "Última leitura", "Leituras", "Câmeras", "Confiança"])
     for r in plates_log.search(q, since, until, camera_id, 2000):
+        if ids is not None and not set(r["cameras"]) & ids:
+            continue
         wr.writerow([r["plate"], datetime.strptime(r["day"], "%Y-%m-%d").strftime("%d/%m/%Y"),
                      datetime.fromtimestamp(r["first_ts"]).strftime("%H:%M:%S"),
                      datetime.fromtimestamp(r["last_ts"]).strftime("%H:%M:%S"), r["count"],
@@ -937,14 +1145,16 @@ def plate_reads_csv(q: str = "", since: str | None = None, until: str | None = N
 
 # ====================================================================== gravações
 @app.get("/api/recordings/days")
-def recording_days(camera_id: int, _=User):
+def recording_days(camera_id: int, ctx=need("playback.view")):
+    ctx.check_camera(camera_id)
     rows = db.query("SELECT DISTINCT date(start_ts, 'unixepoch', 'localtime') AS d FROM recordings "
                     "WHERE camera_id = ? ORDER BY d DESC", (camera_id,))
     return [r["d"] for r in rows]
 
 
 @app.get("/api/recordings")
-def list_recordings(camera_id: int, date: str | None = None, _=User):
+def list_recordings(camera_id: int, date: str | None = None, ctx=need("playback.view")):
+    ctx.check_camera(camera_id)
     day = datetime.strptime(date, "%Y-%m-%d") if date else datetime.now().replace(hour=0, minute=0, second=0)
     start = day.timestamp()
     rows = db.query("SELECT * FROM recordings WHERE camera_id = ? AND start_ts >= ? AND start_ts < ? "
@@ -955,7 +1165,11 @@ def list_recordings(camera_id: int, date: str | None = None, _=User):
 
 
 @app.get("/media/recordings/{cam}/{day}/{name}")
-def recording_file(cam: str, day: str, name: str, _=User):
+def recording_file(cam: str, day: str, name: str, ctx=need("playback.view")):
+    if cam.isdigit():
+        ctx.check_camera(int(cam))
+    elif ctx.camera_ids() is not None:
+        raise HTTPException(404)
     try:
         p = recorder.segment_path(f"{cam}/{day}/{name}")
     except ValueError:
@@ -972,8 +1186,12 @@ class ExportIn(BaseModel):
 
 
 @app.post("/api/recordings/export")
-def export_clip(body: ExportIn, _=User):
+def export_clip(body: ExportIn, ctx=need("recordings.export")):
     """Gera um único MP4 do intervalo pedido (para entregar como prova, por exemplo)."""
+    ctx.check_camera(body.camera_id)
+    auditoria.log_action(ctx, "video_exportado", str(body.camera_id),
+                         {"inicio": datetime.fromtimestamp(body.start).isoformat(),
+                          "fim": datetime.fromtimestamp(body.end).isoformat()})
     if body.end <= body.start or body.end - body.start > 3 * 3600:
         raise HTTPException(400, "Intervalo inválido (máximo 3 horas)")
     segs = db.query("SELECT * FROM recordings WHERE camera_id = ? AND end_ts >= ? AND start_ts <= ? "
@@ -999,7 +1217,7 @@ def export_clip(body: ExportIn, _=User):
 
 # ====================================================================== sistema
 @app.get("/api/system")
-def system(_=User):
+def system(ctx=need("dashboard.view")):
     import os
 
     load = os.getloadavg() if hasattr(os, "getloadavg") else (0, 0, 0)
@@ -1012,7 +1230,8 @@ def system(_=User):
         "cpu_count": os.cpu_count(),
         "load": load,
         "storage": recorder.storage_info(),
-        "cameras": {cid: w.status() for cid, w in manager.workers.items()},
+        "cameras": {cid: w.status() for cid, w in manager.workers.items()
+                    if ctx.camera_ids() is None or cid in ctx.camera_ids()},
         "ai": ai_status(),
     }
 
@@ -1053,13 +1272,14 @@ class AISettingsIn(BaseModel):
 
 
 @app.get("/api/ai/settings")
-def get_ai_settings(_=User):
+def get_ai_settings(_=need("dashboard.view")):
     return {**desempenho.get(), "models": list(desempenho.MODELS),
             "env_model": bool(__import__("os").environ.get("VMS_DETECTOR_MODEL"))}
 
 
 @app.put("/api/ai/settings")
-def put_ai_settings(body: AISettingsIn, _=Admin):
+def put_ai_settings(body: AISettingsIn, ctx=need("settings.manage")):
+    auditoria.log_action(ctx, "configuracao", "desempenho da IA", body.model_dump())
     if body.model is not None and body.model not in desempenho.MODELS:
         raise HTTPException(400, "Modelo desconhecido")
     out = desempenho.update(model=body.model, motion_saver=body.motion_saver)
@@ -1071,12 +1291,17 @@ def put_ai_settings(body: AISettingsIn, _=Admin):
 
 # ====================================================================== busca de câmeras na rede
 @app.get("/api/discovery")
-def discover_cameras(_=Admin):
+def discover_cameras(_=need("cameras.manage")):
     from urllib.parse import urlparse
 
     from . import discovery
 
-    hosts = {urlparse(c["main_url"]).hostname for c in db.query("SELECT main_url FROM cameras")}
+    hosts = set()
+    for c in db.query("SELECT main_url FROM cameras"):
+        try:
+            hosts.add(urlparse(c["main_url"]).hostname)
+        except ValueError:
+            pass
     return discovery.discover({h for h in hosts if h})
 
 
@@ -1085,12 +1310,24 @@ class OnvifStreamsIn(BaseModel):
     onvif_port: int = 80
     username: str = ""
     password: str = ""
+    camera_id: int | None = None
+
+
+def _saved_password(password: str, camera_id: int | None, ctx) -> str:
+    if password == seguranca.MASK and camera_id:
+        ctx.check_camera(camera_id)
+        from .onvif import credentials_from_rtsp
+
+        c = db.one("SELECT main_url FROM cameras WHERE id = ?", (camera_id,))
+        return credentials_from_rtsp(seguranca.open_url(c["main_url"]))[2] if c else ""
+    return password
 
 
 @app.post("/api/discovery/streams")
-def discover_streams(body: OnvifStreamsIn, _=Admin):
+def discover_streams(body: OnvifStreamsIn, ctx=need("cameras.manage")):
     """Pergunta à câmera (ONVIF) os endereços RTSP exatos."""
-    cam = onvif.OnvifCamera(body.ip.strip(), body.onvif_port, body.username, body.password)
+    cam = onvif.OnvifCamera(body.ip.strip(), body.onvif_port, body.username,
+                            _saved_password(body.password, body.camera_id, ctx))
     try:
         return cam.stream_uris()
     except onvif.OnvifError as e:
@@ -1104,15 +1341,20 @@ class RtspDetectIn(BaseModel):
     password: str = ""
     channel: int = 1
     brand: str = ""
+    camera_id: int | None = None
 
 
 @app.post("/api/discovery/rtsp")
-def discover_rtsp(body: RtspDetectIn, _=Admin):
+def discover_rtsp(body: RtspDetectIn, ctx=need("cameras.manage")):
     """Acha o endereço RTSP da câmera sem ONVIF (testa os caminhos dos fabricantes direto na porta RTSP)."""
     from . import rtsp_detect
 
     try:
-        return rtsp_detect.detect(body.ip, body.port, body.username, body.password, body.channel, body.brand)
+        r = rtsp_detect.detect(body.ip, body.port, body.username,
+                               _saved_password(body.password, body.camera_id, ctx), body.channel, body.brand)
+        if body.camera_id and body.password == seguranca.MASK:
+            r["main_url"], r["sub_url"] = seguranca.mask_url(r["main_url"]), seguranca.mask_url(r["sub_url"])
+        return r
     except rtsp_detect.DetectError as e:
         raise HTTPException(400, str(e))
 
@@ -1137,7 +1379,7 @@ def _recorder_call(fn):
 
 
 @app.post("/api/recorders/scan")
-def scan_recorder(body: RecorderIn, _=Admin):
+def scan_recorder(body: RecorderIn, _=need("cameras.manage")):
     """Lê os canais do gravador (com os nomes cadastrados nele)."""
     from . import nvr
 
@@ -1150,7 +1392,7 @@ class ProbeManyIn(BaseModel):
 
 
 @app.post("/api/recorders/probe")
-def probe_many(body: ProbeManyIn, _=Admin):
+def probe_many(body: ProbeManyIn, _=need("cameras.manage")):
     """Testa vários canais ao mesmo tempo (quais têm câmera ligada)."""
     from concurrent.futures import ThreadPoolExecutor
 
@@ -1182,23 +1424,30 @@ class RecorderImport(RecorderIn):
 
 
 @app.post("/api/recorders")
-def import_recorder(body: RecorderImport, _=Admin):
+def import_recorder(body: RecorderImport, ctx=need("cameras.manage")):
     """Cadastra o gravador e todas as câmeras escolhidas de uma vez."""
     if not body.channels:
         raise HTTPException(400, "Escolha pelo menos um canal")
+    company = ctx.new_company_id()
+    try:
+        licenca.check_cameras(len(body.channels), company)
+    except licenca.LicenseError as e:
+        raise HTTPException(402, str(e))
     rid = db.execute(
-        "INSERT INTO recorders (name, brand, host, http_port, rtsp_port, username, password, model, created_at) "
-        "VALUES (?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO recorders (name, brand, host, http_port, rtsp_port, username, password, model, created_at, "
+        "company_id) VALUES (?,?,?,?,?,?,?,?,?,?)",
         (body.name.strip() or body.host, body.brand, body.host.strip(), body.http_port, body.rtsp_port,
-         body.username, body.password, body.model, time.time()))
+         body.username, seguranca.encrypt(body.password), body.model, time.time(), company))
+    auditoria.log_action(ctx, "gravador_criado", body.name or body.host, {"canais": len(body.channels)})
     group = body.group_name.strip() or body.name.strip() or body.host
     ids = []
     for ch in body.channels:
         cid = db.execute(
             "INSERT INTO cameras (name, main_url, sub_url, enabled, record, analytics, created_at, group_name, "
-            "onvif_port, recorder_id, channel) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            (ch.name.strip() or f"Canal {ch.channel}", ch.main_url, ch.sub_url or None, 1, int(body.record), "{}",
-             time.time(), group, body.http_port, rid, ch.channel))
+            "onvif_port, recorder_id, channel, company_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (ch.name.strip() or f"Canal {ch.channel}", seguranca.seal_url(ch.main_url),
+             seguranca.seal_url(ch.sub_url or None), 1, int(body.record), "{}", time.time(), group, body.http_port, rid,
+             ch.channel, company))
         ids.append(cid)
     for cid in ids:
         manager.restart(cid)
@@ -1206,14 +1455,21 @@ def import_recorder(body: RecorderImport, _=Admin):
 
 
 @app.get("/api/recorders")
-def list_recorders(_=User):
-    rows = db.query("SELECT r.id, r.name, r.brand, r.host, r.http_port, r.rtsp_port, r.model, "
-                    "(SELECT COUNT(*) FROM cameras c WHERE c.recorder_id = r.id) AS cameras FROM recorders r ORDER BY r.name")
+def list_recorders(ctx=need("cameras.view")):
+    s_, a_ = ctx.company_sql("r.company_id")
+    rows = db.query("SELECT r.id, r.name, r.brand, r.host, r.http_port, r.rtsp_port, r.model, r.company_id, "
+                    "(SELECT COUNT(*) FROM cameras c WHERE c.recorder_id = r.id) AS cameras FROM recorders r WHERE 1=1"
+                    + s_ + " ORDER BY r.name", tuple(a_))
     return rows
 
 
 @app.delete("/api/recorders/{rid}")
-def delete_recorder(rid: int, cameras: bool = False, _=Admin):
+def delete_recorder(rid: int, cameras: bool = False, ctx=need("cameras.manage")):
+    rec = db.one("SELECT * FROM recorders WHERE id = ?", (rid,))
+    if not rec:
+        raise HTTPException(404)
+    ctx.own_company(rec["company_id"])
+    auditoria.log_action(ctx, "gravador_excluido", rec["name"], {"cameras_removidas": cameras})
     if cameras:
         for c in db.query("SELECT id FROM cameras WHERE recorder_id = ?", (rid,)):
             manager.remove(c["id"])
@@ -1240,9 +1496,10 @@ def _camera_recorder(cid: int):
 
 
 @app.get("/api/cameras/{cid}/dvr/records")
-def dvr_records(cid: int, date: str, _=User):
+def dvr_records(cid: int, date: str, ctx=need("playback.view")):
     from . import nvr
 
+    ctx.check_camera(cid)
     cam, rec = _camera_recorder(cid)
     start, end = nvr.day_bounds(date)
     return {"segments": _recorder_call(lambda: rec.find_records(cam["channel"], start, end))}
@@ -1255,11 +1512,14 @@ async def dvr_play(ws: WebSocket, cid: int, start: float):
 
     from .video import FFmpegReader
 
-    if not auth.read_token(ws.cookies.get(auth.COOKIE)):
+    user = auth.read_token(ws.cookies.get(auth.COOKIE))
+    ctx = acesso.build(None, user) if user else None
+    if not user or user["must_change"] or not ctx.can("playback.view"):
         await ws.close(code=4401)
         return
     await ws.accept()
     try:
+        ctx.check_camera(cid)
         cam, rec = _camera_recorder(cid)
     except HTTPException as e:
         await ws.send_json({"error": e.detail})
@@ -1296,8 +1556,10 @@ async def dvr_play(ws: WebSocket, cid: int, start: float):
 
 
 @app.get("/api/cameras/{cid}/dvr/export")
-def dvr_export(cid: int, start: float, end: float, _=User):
+def dvr_export(cid: int, start: float, end: float, ctx=need("recordings.export")):
     """Baixa um trecho da gravação do DVR/NVR em MP4."""
+    ctx.check_camera(cid)
+    auditoria.log_action(ctx, "video_exportado", str(cid), {"origem": "gravador", "inicio": start, "fim": end})
     from datetime import datetime
 
     from .recorder import _ffmpeg_input_args
@@ -1356,7 +1618,8 @@ class PtzMove(BaseModel):
 
 
 @app.get("/api/cameras/{cid}/ptz")
-def ptz_info(cid: int, _=User):
+def ptz_info(cid: int, ctx=need("live.view")):
+    ctx.check_camera(cid)
     try:
         c = _ptz(cid)
     except HTTPException as e:
@@ -1367,27 +1630,31 @@ def ptz_info(cid: int, _=User):
 
 
 @app.post("/api/cameras/{cid}/ptz/move")
-def ptz_move(cid: int, body: PtzMove, _=User):
+def ptz_move(cid: int, body: PtzMove, ctx=need("ptz.control")):
+    ctx.check_camera(cid)
     c = _ptz(cid)
     _ptz_call(lambda: c.move(body.pan, body.tilt, body.zoom, body.focus, body.iris))
     return {"ok": True}
 
 
 @app.post("/api/cameras/{cid}/ptz/stop")
-def ptz_stop(cid: int, _=User):
+def ptz_stop(cid: int, ctx=need("ptz.control")):
+    ctx.check_camera(cid)
     c = _ptz(cid)
     _ptz_call(c.stop)
     return {"ok": True}
 
 
 @app.get("/api/cameras/{cid}/ptz/presets")
-def ptz_presets(cid: int, _=User):
+def ptz_presets(cid: int, ctx=need("ptz.control")):
+    ctx.check_camera(cid)
     c = _ptz(cid)
     return _ptz_call(c.presets)
 
 
 @app.post("/api/cameras/{cid}/ptz/presets/{token}/goto")
-def ptz_goto(cid: int, token: str, _=User):
+def ptz_goto(cid: int, token: str, ctx=need("ptz.control")):
+    ctx.check_camera(cid)
     c = _ptz(cid)
     _ptz_call(lambda: c.goto_preset(token))
     return {"ok": True}
@@ -1398,7 +1665,8 @@ class PresetIn(BaseModel):
 
 
 @app.post("/api/cameras/{cid}/ptz/presets")
-def ptz_set_preset(cid: int, body: PresetIn, _=Admin):
+def ptz_set_preset(cid: int, body: PresetIn, ctx=need("ptz.manage")):
+    ctx.check_camera(cid)
     c = _ptz(cid)
     token = _ptz_call(lambda: c.set_preset(body.name))
     return {"token": token}
@@ -1433,7 +1701,7 @@ def _valid_layout(body: LayoutIn) -> dict:
 
 
 @app.get("/api/layouts")
-def list_layouts(user=User):
+def list_layouts(user=Depends(auth.current_user)):
     rows = db.query("SELECT id, name, data FROM layouts WHERE user_id = ? ORDER BY id", (user["id"],))
     for r in rows:
         r.update(json.loads(r.pop("data")))
@@ -1441,7 +1709,7 @@ def list_layouts(user=User):
 
 
 @app.post("/api/layouts")
-def save_layout(body: LayoutIn, user=User):
+def save_layout(body: LayoutIn, user=Depends(auth.current_user)):
     data = _valid_layout(body)
     lid = db.execute("INSERT INTO layouts (user_id, name, data, created_at) VALUES (?,?,?,?)",
                      (user["id"], body.name.strip()[:40] or "Meu mosaico", db.dumps(data), time.time()))
@@ -1449,7 +1717,7 @@ def save_layout(body: LayoutIn, user=User):
 
 
 @app.delete("/api/layouts/{lid}")
-def delete_layout(lid: int, user=User):
+def delete_layout(lid: int, user=Depends(auth.current_user)):
     db.execute("DELETE FROM layouts WHERE id = ? AND user_id = ?", (lid, user["id"]))
     return {"ok": True}
 
@@ -1461,7 +1729,7 @@ class ViewIn(BaseModel):
 
 
 @app.get("/api/views")
-def list_views(user=User):
+def list_views(user=Depends(auth.current_user)):
     rows = db.query("SELECT id, name, data FROM views WHERE user_id = ? ORDER BY name", (user["id"],))
     for r in rows:
         r["data"] = json.loads(r["data"])
@@ -1469,7 +1737,7 @@ def list_views(user=User):
 
 
 @app.post("/api/views")
-def save_view(body: ViewIn, user=User):
+def save_view(body: ViewIn, user=Depends(auth.current_user)):
     name = body.name.strip()[:60] or "Mosaico"
     existing = db.one("SELECT id FROM views WHERE user_id = ? AND name = ?", (user["id"], name))
     if existing:
@@ -1481,7 +1749,7 @@ def save_view(body: ViewIn, user=User):
 
 
 @app.delete("/api/views/{vid}")
-def delete_view(vid: int, user=User):
+def delete_view(vid: int, user=Depends(auth.current_user)):
     db.execute("DELETE FROM views WHERE id = ? AND user_id = ?", (vid, user["id"]))
     return {"ok": True}
 
@@ -1493,14 +1761,15 @@ class AutostartIn(BaseModel):
 
 
 @app.get("/api/system/autostart")
-def get_autostart(_=User):
+def get_autostart(_=need("dashboard.view")):
     from . import autostart
 
     return autostart.status()
 
 
 @app.put("/api/system/autostart")
-def put_autostart(body: AutostartIn, _=Admin):
+def put_autostart(body: AutostartIn, ctx=need("settings.manage")):
+    auditoria.log_action(ctx, "configuracao", "abrir ao iniciar", body.model_dump())
     from . import autostart
 
     try:
@@ -1520,3 +1789,26 @@ def index():
     for ext in (".js", ".css"):
         html = html.replace(f'{ext}"', f'{ext}?v={config.VERSION}"')
     return Response(html, media_type="text/html", headers={"Cache-Control": "no-store"})
+
+
+def _health_provider() -> dict:
+    """Estado das câmeras e da IA para a amostra de saúde do servidor (Servidores e /metrics)."""
+    workers = list(manager.workers.values())
+    states = {w.id: bool(w.online) for w in workers}
+    fps = 0.0
+    queue = 0
+    try:
+        a = ai_status()
+        fps = float(a.get("done_fps") or 0)
+        queue = sum(int(e.get("queue") or 0) for e in (a.get("engines") or {}).values() if isinstance(e, dict))
+        behind, ai_cams = a.get("behind", 0), a.get("cameras", 0)
+    except Exception:  # noqa: BLE001
+        behind = ai_cams = 0
+    return {"cameras_total": len(workers), "cameras_online": sum(states.values()), "camera_states": states,
+            "fps": fps, "ai_queue": queue, "ai_behind": behind, "ai_cameras": ai_cams,
+            "recording": sum(1 for w in workers if getattr(w, "record_enabled", False))}
+
+
+# Rotas da plataforma (depois das antigas: /api/events/stream precisa vir antes de /api/events/{id})
+app.include_router(_acesso_router)
+app.include_router(_operacao_router)

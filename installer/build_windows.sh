@@ -76,6 +76,9 @@ done
 
 # Atalhos de apoio (.cmd com quebras de linha do Windows)
 for f in installer/cmd/*.cmd; do sed 's/$/\r/' "$f" > "$STAGE/scripts/$(basename "$f")"; done
+# Dados de demonstração (fictícios) e manuais
+cp scripts/dados_demonstracao.py "$STAGE/scripts/"
+cp -r docs "$STAGE/docs" && rm -f "$STAGE/docs/LICENCIAMENTO_FORNECEDOR.md"  # guia interno do fornecedor
 
 # 5) Ícone, licenças e avisos
 "$ROOT/.venv/bin/python" installer/make_icon.py "$STAGE/vision-ia.ico"

@@ -12,6 +12,8 @@ const CLASS_NAMES = { pessoa: "Pessoa", carro: "Carro", moto: "Moto", onibus: "�
 const SEVERITY = {
   intrusao: "alta", placa_bloqueada: "alta", rosto_bloqueado: "alta", camera_offline: "alta", lotacao: "media",
   permanencia: "media", linha: "baixa", placa: "baixa", rosto_conhecido: "baixa", rosto_desconhecido: "media", camera_online: "baixa",
+  placa_monitorada: "media", placa_nao_autorizada: "alta", gravacao_falha: "alta", disco_cheio: "alta",
+  servidor_sobrecarga: "media", processamento_atraso: "media", licenca_vencendo: "media",
 };
 
 // ------------------------------------------------------------------ utilitários
@@ -22,18 +24,24 @@ function h(html) { const t = document.createElement("template"); t.innerHTML = h
 function fmtTime(ts) { return new Date(ts * 1000).toLocaleString("pt-BR"); }
 function fmtHour(ts) { return new Date(ts * 1000).toLocaleTimeString("pt-BR"); }
 function fmtBytes(n) { const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; } return `${n.toFixed(1)} ${u[i]}`; }
-function camName(id) { return state.cameras.find((c) => c.id === id)?.name ?? `Câmera ${id}`; }
+function camName(id) { if (id == null) return "Sistema"; return state.cameras.find((c) => c.id === id)?.name ?? `Câmera ${id}`; }
 function uid() { return Math.random().toString(36).slice(2, 8); }
 function today() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
 
+// Permissões do perfil (o servidor confere de novo em cada chamada)
+function can(perm) { return !!state.user?.perms?.includes(perm); }
+function unlicensed(perm) { return !!state.user?.perms_unlicensed?.includes(perm); }
+function companyParam() { return state.company ? `empresa=${state.company}` : ""; }
+
 async function api(path, opts = {}) {
   const o = { ...opts, headers: { ...(opts.headers || {}) } };
+  if (state.company) o.headers["x-empresa"] = String(state.company);
   if (o.body && !(o.body instanceof FormData) && typeof o.body !== "string") {
     o.body = JSON.stringify(o.body);
     o.headers["content-type"] = "application/json";
   }
   const r = await fetch(path, o);
-  if (r.status === 401) { showLogin(); throw new Error("Sessão expirada"); }
+  if (r.status === 401 && !path.startsWith("/api/login")) { showLogin(); throw new Error("Sessão expirada"); }
   if (!r.ok) {
     let msg = r.statusText;
     try { const j = await r.json(); msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch {}
@@ -71,10 +79,26 @@ $("#login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
   try {
-    await api("/api/login", { method: "POST", body: { username: f.get("username"), password: f.get("password"), remember: !!f.get("remember") } });
+    const r = await api("/api/login", { method: "POST", body: { username: f.get("username"), password: f.get("password"), remember: !!f.get("remember"), code: f.get("code") || "" } });
+    if (r.mfa_required) {
+      $("#login-code-wrap").classList.remove("hidden");
+      $("#login-error").textContent = "";
+      $("#login-info").textContent = "Digite o código de 6 dígitos do aplicativo autenticador (ou um código de recuperação).";
+      $("#login-code").focus();
+      return;
+    }
     $("#login-error").textContent = "";
+    $("#login-info").textContent = "";
+    $("#login-code-wrap").classList.add("hidden");
+    e.target.code.value = "";
     boot();
   } catch (err) { $("#login-error").textContent = err.message; }
+});
+$("#login-forgot").addEventListener("click", (e) => {
+  e.preventDefault();
+  $("#login-info").innerHTML = "Peça ao administrador para redefinir sua senha em <b>Usuários → Redefinir senha</b>. " +
+    "Se for o único administrador, no computador servidor abra o <b>Prompt de Comando</b> na pasta do Vision IA e rode " +
+    "<code>VisionIA.exe --redefinir-senha seu_usuario</code>: será gerada uma senha temporária.";
 });
 $("#logout").addEventListener("click", async () => { await api("/api/logout", { method: "POST" }); showLogin(); });
 
@@ -84,7 +108,10 @@ async function boot() {
   if (typeof windowTitle === "function") windowTitle(state.user.app_name);
   else document.title = state.user.app_name;
   $("#user-name").textContent = state.user.username;
-  $("#user-role").textContent = state.user.role === "admin" ? "Administrador" : "Operador";
+  $("#user-role").textContent = state.user.role_name + (state.user.company ? ` · ${state.user.company.name}` : "");
+  if (state.user.must_change) { forcePasswordChange(); return; }
+  if (typeof setupCompanySwitch === "function") await setupCompanySwitch();
+  if (typeof licenseBanner === "function") licenseBanner();
   $("#user-avatar").textContent = (state.user.username || "?").slice(0, 1).toUpperCase();
   $("#sidenav").innerHTML = ""; // o menu depende do perfil do usuário
   $("#login").classList.add("hidden");
@@ -100,11 +127,12 @@ async function loadCameras() { state.cameras = await api("/api/cameras"); }
 // ------------------------------------------------------------------ eventos em tempo real
 function connectEvents() {
   state.es?.close();
-  state.es = new EventSource("/api/events/stream");
+  state.es = new EventSource("/api/events/stream" + (state.company ? `?${companyParam()}` : ""));
   state.es.onmessage = (m) => {
     const p = JSON.parse(m.data);
     if (p.kind === "event") onEvent(p.event);
     if (p.kind === "count") document.dispatchEvent(new CustomEvent("vms-count", { detail: p }));
+    if (p.kind === "notify") toast(`${p.title}: ${p.text}`, "media");
   };
 }
 function onEvent(ev) {
@@ -133,8 +161,9 @@ function showEvent(ev) {
     <div class="toolbar" style="margin-top:12px">
       ${SEVERITY[ev.type] === "alta" ? (ev.acknowledged ? `<span class="badge ok">Alerta reconhecido</span>` : `<button class="primary" id="ev-ack">Reconhecer alerta</button>`) : ""}
       ${ev.camera_id ? `<button id="ev-rec">Ver gravação deste momento</button>` : ""}
-      ${faceTypes.includes(ev.type) && state.user.role === "admin" ? `<button id="ev-enroll">Cadastrar esta pessoa</button>` : ""}
-      ${ev.type.startsWith("placa") && state.user.role === "admin" ? `<button id="ev-plate">Cadastrar esta placa</button>` : ""}
+      ${faceTypes.includes(ev.type) && can("face.manage") ? `<button id="ev-enroll">Cadastrar esta pessoa</button>` : ""}
+      ${ev.type.startsWith("placa") && can("lpr.manage") ? `<button id="ev-plate">Cadastrar esta placa</button>` : ""}
+      ${can("events.handle") ? `<button id="ev-center">Atender na central de eventos</button>` : ""}
     </div>`);
   $("#ev-ack", body)?.addEventListener("click", async (e) => {
     try {
@@ -144,6 +173,7 @@ function showEvent(ev) {
       document.dispatchEvent(new CustomEvent("vms-ack", { detail: ev }));
     } catch (err) { showError(err); }
   });
+  $("#ev-center", body)?.addEventListener("click", () => { closeModal(); openEventCenter(ev.id); });
   $("#ev-rec", body)?.addEventListener("click", () => {
     closeModal();
     const d = new Date(ev.ts * 1000);
@@ -525,12 +555,14 @@ routes["analiticos"] = async (params) => {
       <label>Onde procurar as placas<select data-k="mode"><option value="veiculos" ${cfg.lpr.mode === "veiculos" ? "selected" : ""}>Nos veículos detectados (câmera de visão geral)</option>
         <option value="quadro_inteiro" ${cfg.lpr.mode === "quadro_inteiro" ? "selected" : ""}>Na área de leitura / imagem inteira (portaria, câmera dedicada)</option></select></label>
       <label>Confiança mínima (0,6 recomendado)<input type="number" step="0.05" min="0.3" max="1" data-k="min_confidence" value="${cfg.lpr.min_confidence}"></label>
+      <label>Sentido desta câmera (entradas e saídas)<select data-k="direction"><option value="ambos" ${(cfg.lpr.direction || "ambos") === "ambos" ? "selected" : ""}>Ambos / não se aplica</option>
+        <option value="entrada" ${cfg.lpr.direction === "entrada" ? "selected" : ""}>Entrada</option><option value="saida" ${cfg.lpr.direction === "saida" ? "selected" : ""}>Saída</option></select></label>
       <div class="row"><button class="auto" id="lpr-roi">${cfg.lpr.roi ? "Redesenhar área de leitura" : "Desenhar área de leitura"}</button>
         ${cfg.lpr.roi ? '<button class="auto" id="lpr-roi-del">Usar imagem inteira</button>' : ""}
         <button class="auto primary" id="lpr-test">Testar leitura agora</button></div>
       <p class="muted" style="font-size:12px;margin:0">As placas são lidas no <b>fluxo principal</b> (alta resolução), mesmo que a detecção use o fluxo extra.
         Para boa leitura a placa deve ter ~100 px de largura na imagem. A área de leitura (ex.: faixa do portão) deixa a leitura mais precisa e leve.</p></div>`);
-    bind(lpr, cfg.lpr, "enabled"); bind(lpr, cfg.lpr, "mode"); bind(lpr, cfg.lpr, "min_confidence", Number);
+    bind(lpr, cfg.lpr, "enabled"); bind(lpr, cfg.lpr, "mode"); bind(lpr, cfg.lpr, "min_confidence", Number); bind(lpr, cfg.lpr, "direction");
     $("#lpr-roi", lpr).addEventListener("click", () => {
       tool = "roi"; drawing = { points: [] };
       $("#hint", el).textContent = "Área de leitura: clique em um canto e depois no canto oposto do retângulo.";
@@ -598,7 +630,7 @@ routes["analiticos"] = async (params) => {
 // ------------------------------------------------------------------ Pessoas
 const LISTS_P = { conhecido: "Conhecido", vip: "VIP", bloqueado: "Bloqueado" };
 routes["pessoas"] = async () => {
-  const isAdmin = state.user.role === "admin";
+  const isAdmin = can("face.manage");
   const people = await api("/api/persons");
   const el = h(`<div>
     <div class="toolbar"><h2>Pessoas cadastradas</h2>${isAdmin ? `<button class="primary" id="add">Cadastrar pessoa</button>` : ""}</div>
@@ -611,7 +643,7 @@ routes["pessoas"] = async () => {
       <div class="toolbar" style="margin:0"><strong>${esc(p.name)}</strong><span class="badge ${p.list === "bloqueado" ? "danger" : p.list === "vip" ? "warn" : "ok"}">${LISTS_P[p.list] || p.list}</span></div>
       <div class="photos">${p.photos.map((f) => `<img src="/media/faces/${f}" alt="">`).join("")}</div>
       ${p.notes ? `<p class="muted">${esc(p.notes)}</p>` : ""}
-      ${isAdmin ? `<div class="toolbar" style="margin:0"><label class="auto"><span class="link" style="color:var(--accent);cursor:pointer">+ Foto</span><input type="file" accept="image/*" class="hidden ph"></label><button class="danger del">Excluir</button></div>` : ""}</div>`);
+      ${isAdmin ? `<div class="toolbar" style="margin:0"><label class="auto"><span class="link" style="color:var(--accent);cursor:pointer">+ Foto</span><input type="file" accept="image/*" class="hidden ph"></label><a href="/api/persons/${p.id}/export" title="Exportar os dados do titular (LGPD)">Dados do titular</a><button class="danger del">Excluir</button></div>` : ""}</div>`);
     $(".ph", card)?.addEventListener("change", async (e) => {
       const fd = new FormData(); fd.append("photo", e.target.files[0]);
       try { await api(`/api/persons/${p.id}/photos`, { method: "POST", body: fd }); toast("Foto adicionada"); route(); } catch (err) { showError(err); }
@@ -644,7 +676,7 @@ routes["pessoas"] = async () => {
 // ------------------------------------------------------------------ Placas
 const LISTS_V = { permitida: "Permitida", monitorada: "Monitorada", bloqueada: "Bloqueada" };
 routes["placas"] = async () => {
-  const isAdmin = state.user.role === "admin";
+  const isAdmin = can("lpr.manage");
   const plates = await api("/api/plates");
   const el = h(`<div>
     <div class="toolbar"><h2>Placas cadastradas</h2></div>
@@ -672,7 +704,7 @@ routes["placas"] = async () => {
 // ------------------------------------------------------------------ Sistema
 routes["sistema"] = async () => {
   const s = await api("/api/system");
-  const isAdmin = state.user.role === "admin";
+  const isAdmin = can("settings.manage");
   const st = s.storage;
   const el = h(`<div>
     <div class="toolbar"><h2>Configurações do sistema</h2><button class="auto" id="go-users">Usuários e senha</button></div>
