@@ -149,10 +149,13 @@ def _org_values(body: CameraIn, ctx) -> tuple:
 
 def _camera_out(c: dict, recorders: dict | None = None) -> dict:
     c = dict(c)
+    rec = None
     if c.get("recorder_id"):
         rec = (recorders or {}).get(c["recorder_id"]) or db.one("SELECT id, name, brand FROM recorders WHERE id = ?",
                                                                  (c["recorder_id"],))
         c["recorder"] = {"id": rec["id"], "name": rec["name"], "brand": rec["brand"]} if rec else None
+    # Aparelho de onde dá para assistir as gravações (gravador importado ou o NVD do endereço RTSP)
+    c["dvr"] = _dvr_label(c, rec)
     c["analytics"] = merged_config(json.loads(c["analytics"] or "{}"))
     # A senha da câmera nunca sai do servidor (a interface mostra ******** e mantém a guardada)
     c["main_url"] = seguranca.mask_url(seguranca.open_url(c["main_url"]))
@@ -1480,19 +1483,50 @@ def delete_recorder(rid: int, cameras: bool = False, ctx=need("cameras.manage"))
     return {"ok": True}
 
 
-def _camera_recorder(cid: int):
+def _device_of(cam: dict, rec_row: dict | None):
+    """Aparelho que guarda as gravações da câmera e o canal dela nele (ou None).
+
+    - Câmera importada de um gravador Intelbras/Dahua ou Hikvision: o gravador cadastrado.
+    - Gravador que entrou como ONVIF, mas o endereço é do padrão Intelbras/Hikvision: usa a API do fabricante.
+    - Câmera cadastrada direto pelo endereço RTSP do NVD/NVR (ou de uma câmera com cartão): o próprio aparelho.
+    """
     from . import nvr
 
+    by_url = nvr.device_from_url(seguranca.open_url(cam.get("main_url")))
+    if by_url and cam.get("onvif_port"):
+        by_url[0].http_port = int(cam["onvif_port"])  # nos Intelbras/Dahua e Hikvision, ONVIF e HTTP usam a mesma porta
+    if rec_row and cam.get("channel"):
+        r = nvr.from_row(rec_row)
+        if r.supports_playback():
+            return r, cam["channel"]
+        if by_url and by_url[0].host == r.host:
+            r.brand = by_url[0].brand
+            return r, cam["channel"]
+    return by_url
+
+
+def _dvr_label(cam: dict, rec_row: dict | None) -> dict | None:
+    from . import nvr
+
+    url = seguranca.open_url(cam.get("main_url"))
+    if rec_row and cam.get("channel") and (rec_row["brand"] in ("intelbras", "hikvision") or nvr.device_from_url(url)):
+        return {"name": rec_row["name"], "channel": cam["channel"]}
+    dev = nvr.device_from_url(url)
+    if dev:
+        return {"name": f"{'Intelbras/Dahua' if dev[0].brand == 'intelbras' else 'Hikvision'} {dev[0].host}",
+                "channel": dev[1]}
+    return None
+
+
+def _camera_recorder(cid: int):
     cam = db.one("SELECT * FROM cameras WHERE id = ?", (cid,))
     if not cam:
         raise HTTPException(404, "Câmera não encontrada")
     rec = db.one("SELECT * FROM recorders WHERE id = ?", (cam["recorder_id"],)) if cam.get("recorder_id") else None
-    if not rec or not cam.get("channel"):
-        raise HTTPException(400, "Esta câmera não está ligada a um DVR/NVR")
-    r = nvr.from_row(rec)
-    if not r.supports_playback():
-        raise HTTPException(400, "Gravações do aparelho disponíveis só para Intelbras/Dahua e Hikvision")
-    return cam, r
+    dev = _device_of(cam, rec)
+    if not dev:
+        raise HTTPException(400, "Esta câmera não está ligada a um DVR/NVR Intelbras/Dahua ou Hikvision")
+    return cam, dev[0], dev[1]
 
 
 @app.get("/api/cameras/{cid}/dvr/records")
@@ -1500,9 +1534,14 @@ def dvr_records(cid: int, date: str, ctx=need("playback.view")):
     from . import nvr
 
     ctx.check_camera(cid)
-    cam, rec = _camera_recorder(cid)
+    cam, rec, ch = _camera_recorder(cid)
     start, end = nvr.day_bounds(date)
-    return {"segments": _recorder_call(lambda: rec.find_records(cam["channel"], start, end))}
+    try:
+        return {"segments": rec.find_records(ch, start, end)}
+    except nvr.RecorderError as e:
+        # A lista vem pela API HTTP; o vídeo vem pelo RTSP. Sem a lista, ainda dá para assistir por horário.
+        log.warning("lista de gravações do gravador %s (canal %s): %s", rec.host, ch, e)
+        return {"segments": [], "warning": str(e)}
 
 
 @app.websocket("/api/cameras/{cid}/dvr/play")
@@ -1520,13 +1559,13 @@ async def dvr_play(ws: WebSocket, cid: int, start: float):
     await ws.accept()
     try:
         ctx.check_camera(cid)
-        cam, rec = _camera_recorder(cid)
+        cam, rec, ch = _camera_recorder(cid)
     except HTTPException as e:
         await ws.send_json({"error": e.detail})
         await ws.close()
         return
     begin = datetime.fromtimestamp(start)
-    url = rec.playback_url(cam["channel"], begin, begin.replace(hour=23, minute=59, second=59))
+    url = rec.playback_url(ch, begin, begin.replace(hour=23, minute=59, second=59))
     reader = FFmpegReader(url)
     try:
         if not await asyncio.to_thread(reader.open):
@@ -1566,8 +1605,8 @@ def dvr_export(cid: int, start: float, end: float, ctx=need("recordings.export")
 
     if end <= start or end - start > 30 * 60:
         raise HTTPException(400, "Intervalo inválido (máximo 30 minutos)")
-    cam, rec = _camera_recorder(cid)
-    url = rec.playback_url(cam["channel"], datetime.fromtimestamp(start), datetime.fromtimestamp(end))
+    cam, rec, ch = _camera_recorder(cid)
+    url = rec.playback_url(ch, datetime.fromtimestamp(start), datetime.fromtimestamp(end))
     out_dir = config.DATA_DIR / "exports"
     out_dir.mkdir(exist_ok=True)
     safe = re.sub(r'[\\/:*?"<>|\s]+', "_", cam["name"]).strip("._") or "camera"

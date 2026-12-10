@@ -66,6 +66,23 @@ saldo e gráfico; exporta em PDF, Excel e CSV.
 Mapa de **circulação** (por onde as pessoas passam) ou de **permanência** (onde ficam paradas), por
 período, com **comparação** lado a lado com outro período, total de pessoas e permanência média.
 
+## Reprodução das gravações do DVR/NVR (Intelbras NVD, Hikvision)
+
+Em **Reprodução**, escolha a câmera e, em "Gravações de", o **Gravador**. Funciona para:
+
+- câmeras importadas em **Gravadores → Adicionar DVR/NVR**;
+- câmeras cadastradas direto pelo endereço RTSP do gravador (Intelbras/Dahua
+  `rtsp://usuário:senha@IP:554/cam/realmonitor?channel=N...`, Hikvision `/Streaming/Channels/N01`):
+  o Vision IA reconhece o aparelho e o canal pelo próprio endereço.
+
+A lista dos trechos gravados vem da API HTTP do gravador (CGI ou, nos firmwares Intelbras com o CGI
+desligado, a mesma API da página web do aparelho). O vídeo vem pelo RTSP. Se a lista não puder ser lida
+(porta HTTP diferente, API bloqueada), aparece o aviso e ainda dá para **clicar no horário** na linha do tempo
+para assistir e exportar.
+
+Se nada abrir: confira usuário e senha (os mesmos do ao vivo), a porta RTSP (554) e se o relógio do
+gravador está certo (as gravações são pedidas pelo horário do aparelho).
+
 ## Relatórios
 
 Eventos, leituras de placa, entradas/saídas, fluxo, disponibilidade das câmeras, resumo gerencial,

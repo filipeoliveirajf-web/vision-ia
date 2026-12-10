@@ -44,8 +44,8 @@ routes["gravacoes"] = async (params) => {
 
   function fillSources() {
     const c = camera();
-    const dvr = c?.recorder && ["intelbras", "hikvision"].includes(c.recorder.brand);
-    src.innerHTML = `<option value="local">Vision IA (este computador)</option>${dvr ? `<option value="dvr">DVR/NVR: ${esc(c.recorder.name)}</option>` : ""}`;
+    const dvr = !!c?.dvr;
+    src.innerHTML = `<option value="local">Vision IA (este computador)</option>${dvr ? `<option value="dvr">Gravador: ${esc(c.dvr.name)} · canal ${c.dvr.channel}</option>` : ""}`;
     // Câmera de gravador que não grava no Vision IA: começa pelas gravações do aparelho
     if (dvr && (!c.record || params.get("src") === "dvr")) src.value = "dvr";
     src.disabled = !dvr;
@@ -77,7 +77,7 @@ routes["gravacoes"] = async (params) => {
       if (dvr) {
         const r = await api(`/api/cameras/${cam.value}/dvr/records?date=${day.value}`);
         const evts = await api(`/api/recordings?camera_id=${cam.value}&date=${day.value}`).then((x) => x.events).catch(() => []);
-        data = { segments: r.segments.map((s) => ({ start_ts: s.start, end_ts: s.end })), events: evts };
+        data = { segments: r.segments.map((s) => ({ start_ts: s.start, end_ts: s.end })), events: evts, warning: r.warning };
       } else {
         data = await api(`/api/recordings?camera_id=${cam.value}&date=${day.value}`);
       }
@@ -95,10 +95,16 @@ routes["gravacoes"] = async (params) => {
       tl.append(h(`<div class="evt" title="${esc(fmtHour(e.ts) + " " + e.title)}" style="left:${((e.ts - dayStart) / 86400) * 100}%"></div>`));
     }
     tl.append(h(`<div class="cursor" style="left:0"></div>`));
-    $("#info", el).textContent = data.segments.length
-      ? `${data.segments.length} trecho(s) gravado(s)${dvr ? " no DVR/NVR" : ""} e ${data.events.length} evento(s) neste dia. Clique na linha do tempo para assistir.`
-      : `Sem gravações neste dia${dvr ? " no DVR/NVR" : ""}.`;
-    dMsg.textContent = data.segments.length ? "Clique na linha do tempo para assistir." : "Sem gravações neste dia.";
+    if (dvr && data.warning) {
+      // A lista vem pela API HTTP do gravador; o vídeo vem pelo RTSP (pode funcionar mesmo assim)
+      $("#info", el).textContent = `Não consegui listar as gravações do gravador (${data.warning}). Clique na linha do tempo no horário desejado para assistir mesmo assim.`;
+      dMsg.textContent = "Clique na linha do tempo no horário que deseja assistir.";
+    } else {
+      $("#info", el).textContent = data.segments.length
+        ? `${data.segments.length} trecho(s) gravado(s)${dvr ? " no DVR/NVR" : ""} e ${data.events.length} evento(s) neste dia. Clique na linha do tempo para assistir.`
+        : `Sem gravações neste dia${dvr ? " no DVR/NVR (pela lista do aparelho). Se souber que há, clique no horário para tentar assistir" : ""}.`;
+      dMsg.textContent = data.segments.length ? "Clique na linha do tempo para assistir." : dvr ? "Clique no horário para tentar assistir." : "Sem gravações neste dia.";
+    }
     dMsg.classList.remove("hidden");
   }
 
@@ -127,9 +133,10 @@ routes["gravacoes"] = async (params) => {
 
   // ---------------- gravações do DVR/NVR
   function playDvr(ts) {
+    // Sem a lista do aparelho (ou fora dela), pede ao gravador a partir do horário clicado mesmo assim
     const seg = data.segments.find((s) => ts >= s.start_ts && ts < s.end_ts) || data.segments.find((s) => s.start_ts >= ts);
-    if (!seg) { toast("Sem gravação nesse horário"); return; }
-    ts = Math.max(ts, seg.start_ts);
+    if (seg) ts = Math.max(ts, seg.start_ts);
+    else if (data.segments.length && !data.warning) { toast("Sem gravação nesse horário na lista do gravador; tentando assim mesmo…"); }
     stopDvr();
     paused = false;
     $("#dvr-pause", el).textContent = "Pausar";
