@@ -11,7 +11,8 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from . import acesso, auditoria, auth, config, contratos, db, empresas, licenca, seguranca
-from .acesso import ROLES, need
+from . import perfis
+from .acesso import need
 
 router = APIRouter()
 
@@ -63,7 +64,7 @@ def _me(ctx: acesso.Ctx) -> dict:
     blocked = sorted(p for p in ctx.perms if not ctx.can(p))
     return {
         "id": u["id"], "username": u["username"], "full_name": u.get("full_name") or "", "role": u["role"],
-        "role_name": ROLES.get(u["role"], {}).get("name", u["role"]), "perms": perms, "perms_unlicensed": blocked,
+        "role_name": _role_name(u["role"]), "perms": perms, "perms_unlicensed": blocked,
         "company": {"id": company["id"], "name": company["name"]} if company else None,
         "superadmin": ctx.superadmin, "must_change": bool(u.get("must_change")),
         "mfa_enabled": bool(u.get("mfa_enabled")), "app_name": config.APP_NAME, "version": config.VERSION,
@@ -167,17 +168,26 @@ def mfa_disable(body: CodeIn, request: Request):
 
 
 # ====================================================================== perfis e usuários
-@router.get("/api/roles")
-def roles(ctx=need("users.view")):
-    return {"roles": [{"id": k, "name": v["name"], "perms": sorted(v["perms"])} for k, v in ROLES.items()],
-            "permissions": acesso.PERMISSIONS, "modules": acesso.PERM_MODULE}
+def _role_name(role_id: str) -> str:
+    r = acesso.get_role(role_id)
+    return r["name"] if r else role_id
+
+
+def _json_list(raw) -> list:
+    try:
+        v = json.loads(raw or "[]")
+        return v if isinstance(v, list) else []
+    except ValueError:
+        return []
 
 
 def _user_out(u: dict) -> dict:
     out = {k: u.get(k) for k in ("id", "username", "role", "company_id", "full_name", "email", "active",
                                   "mfa_enabled", "must_change", "last_login", "created_at")}
-    out["role_name"] = ROLES.get(u["role"], {}).get("name", u["role"])
+    out["role_name"] = _role_name(u["role"])
     out["scope"] = json.loads(u.get("scope") or "{}")
+    out["perm_grant"] = _json_list(u.get("perm_grant"))
+    out["perm_deny"] = _json_list(u.get("perm_deny"))
     return out
 
 
@@ -197,13 +207,12 @@ class UserIn(BaseModel):
     scope: ScopeIn = ScopeIn()
     active: bool = True
     must_change: bool = True
+    perm_grant: list[str] = []
+    perm_deny: list[str] = []
 
 
 def _check_role(ctx: acesso.Ctx, role: str):
-    if role not in ROLES:
-        raise HTTPException(400, "Perfil inválido")
-    if role == "superadmin" and not ctx.superadmin:
-        raise HTTPException(403, "Só um superadministrador cria outro superadministrador")
+    perfis.check_assignable(ctx, role)
 
 
 def _target_user(ctx: acesso.Ctx, uid: int) -> dict:
@@ -254,10 +263,10 @@ def create_user(body: UserIn, ctx=need("users.manage")):
         raise HTTPException(400, "Usuário já existe")
     uid = db.execute(
         "INSERT INTO users (username, password_hash, role, created_at, company_id, full_name, email, scope, active, "
-        "must_change, password_changed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        "must_change, password_changed_at, perm_grant, perm_deny) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (body.username, auth.hash_password(password), body.role, time.time(), company, body.full_name.strip(),
          body.email.strip(), _scope_json(body.scope), int(body.active), int(body.must_change or bool(temp)),
-         time.time()))
+         time.time(), *_overrides(ctx, body.role, body.perm_grant, body.perm_deny)))
     auditoria.log_action(ctx, "usuario_criado", body.username, {"perfil": body.role, "empresa": company})
     return {"id": uid, "temporary_password": temp}
 
@@ -269,6 +278,23 @@ class UserUpdate(BaseModel):
     company_id: int | None = None
     scope: ScopeIn = ScopeIn()
     active: bool = True
+    perm_grant: list[str] = []
+    perm_deny: list[str] = []
+
+
+def _overrides(ctx: acesso.Ctx, role: str, grant: list[str], deny: list[str]) -> tuple[str, str]:
+    """Exceções individuais: liberar (só o que quem edita possui) e bloquear permissões do perfil."""
+    if role == "superadmin":
+        return "[]", "[]"
+    bad = (set(grant) | set(deny)) - set(acesso.PERMISSIONS)
+    if bad:
+        raise HTTPException(400, f"Permissão desconhecida: {sorted(bad)[0]}")
+    if set(grant) & perfis.SUPER_ONLY:
+        raise HTTPException(400, "A permissão de empresas é exclusiva do superadministrador")
+    if not ctx.superadmin and (set(grant) - ctx.perms):
+        raise HTTPException(403, "Você não pode liberar uma permissão que não possui")
+    grant = sorted(set(grant) - set(deny))
+    return json.dumps(grant), json.dumps(sorted(set(deny)))
 
 
 @router.put("/api/users/{uid}")
@@ -279,13 +305,18 @@ def update_user(uid: int, body: UserUpdate, ctx=need("users.manage")):
         raise HTTPException(400, "Você não pode mudar o próprio perfil nem se desativar")
     company = None if body.role == "superadmin" else (
         body.company_id if ctx.superadmin and body.company_id else (u["company_id"] or ctx.new_company_id()))
-    db.execute("UPDATE users SET role=?, full_name=?, email=?, company_id=?, scope=?, active=? WHERE id=?",
+    if not ctx.superadmin and (acesso.user_perms(u) - ctx.perms):
+        raise HTTPException(403, "Este usuário tem permissões que você não possui")
+    grant, deny = _overrides(ctx, body.role, body.perm_grant, body.perm_deny)
+    db.execute("UPDATE users SET role=?, full_name=?, email=?, company_id=?, scope=?, active=?, perm_grant=?, "
+               "perm_deny=? WHERE id=?",
                (body.role, body.full_name.strip(), body.email.strip(), company, _scope_json(body.scope),
-                int(body.active), uid))
+                int(body.active), grant, deny, uid))
     if not body.active:
         auth.revoke_user(uid)
     auditoria.log_action(ctx, "usuario_alterado", u["username"],
-                         {"perfil": [u["role"], body.role], "ativo": body.active, "escopo": body.scope.model_dump()})
+                         {"perfil": [u["role"], body.role], "ativo": body.active, "escopo": body.scope.model_dump(),
+                          "liberadas": json.loads(grant), "bloqueadas": json.loads(deny)})
     return _user_out(db.one("SELECT * FROM users WHERE id = ?", (uid,)))
 
 

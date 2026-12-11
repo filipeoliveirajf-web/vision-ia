@@ -247,6 +247,17 @@ CREATE TABLE IF NOT EXISTS atividade_ia (
     vehicles INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (camera_id, bucket)
 );
+CREATE TABLE IF NOT EXISTS perfis (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    description TEXT NOT NULL DEFAULT '',
+    perms TEXT NOT NULL DEFAULT '[]',     -- lista JSON de permissões
+    base TEXT,                            -- perfil de onde foi copiado (informativo)
+    created_at REAL NOT NULL,
+    created_by TEXT,
+    updated_at REAL,
+    updated_by TEXT
+);
 CREATE TABLE IF NOT EXISTS exports (
     id INTEGER PRIMARY KEY,
     ts REAL NOT NULL,                    -- quando foi exportado
@@ -296,6 +307,9 @@ CREATE TABLE IF NOT EXISTS system_metrics (
 
 # Colunas adicionadas depois da primeira versão (atualização automática do banco)
 MIGRATIONS = [
+    # 0.18: exceções de permissão por usuário (liberar / bloquear além do perfil)
+    ("users", "perm_grant", "TEXT"),
+    ("users", "perm_deny", "TEXT"),
     # 0.14: contrato do cliente (plano, vigência, situação comercial e assinatura de integridade)
     ("companies", "plan", "TEXT"),
     ("companies", "price", "REAL"),

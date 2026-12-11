@@ -10,6 +10,7 @@ Demais perfis: sempre presos à própria empresa e, se configurado, a câmeras/s
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass, field
 
 from fastapi import Depends, HTTPException, Request
@@ -46,6 +47,7 @@ PERMISSIONS = {
     "reports.export": "Exportar relatórios (PDF, Excel, CSV)",
     "users.view": "Ver usuários",
     "users.manage": "Cadastrar usuários e permissões",
+    "roles.manage": "Criar e editar perfis de acesso",
     "companies.manage": "Cadastrar empresas e unidades",
     "license.view": "Ver licença",
     "license.manage": "Instalar e renovar licenças",
@@ -63,7 +65,7 @@ READ_ONLY_CORE = {"dashboard.view", "live.view", "ptz.control", "playback.view",
                   "snapshots.export", "exports.history",
                   "cameras.view",
                   "events.view", "events.handle", "events.assign", "users.view", "license.view", "license.manage",
-                  "audit.view", "servers.view", "reports.view", "reports.export"}
+                  "audit.view", "servers.view", "reports.view", "reports.export", "roles.manage"}
 
 ALL = set(PERMISSIONS)
 ROLES = {
@@ -91,6 +93,60 @@ ROLE_ORDER = list(ROLES)
 
 def role_rank(role: str) -> int:
     return ROLE_ORDER.index(role) if role in ROLE_ORDER else len(ROLE_ORDER)
+
+
+# ------------------------------------------------------------------ perfis personalizados
+# Um perfil próprio fica na tabela `perfis` e é gravado em users.role como "perfil:<id>".
+CUSTOM_PREFIX = "perfil:"
+_custom_cache: dict = {"t": 0.0, "roles": {}}
+
+
+def invalidate_roles():
+    _custom_cache["t"] = 0.0
+
+
+def _custom_roles() -> dict:
+    if time.time() - _custom_cache["t"] > 5:
+        roles = {}
+        try:
+            for r in db.query("SELECT id, name, description, perms FROM perfis"):
+                try:
+                    perms = set(json.loads(r["perms"] or "[]")) & ALL
+                except ValueError:
+                    perms = set()
+                perms.discard("companies.manage")   # nunca por perfil próprio: só o superadministrador
+                roles[CUSTOM_PREFIX + str(r["id"])] = {"name": r["name"], "perms": perms, "custom": True,
+                                                       "description": r["description"] or ""}
+        except Exception:  # noqa: BLE001  (banco ainda sem a tabela)
+            pass
+        _custom_cache.update(t=time.time(), roles=roles)
+    return _custom_cache["roles"]
+
+
+def get_role(role_id: str) -> dict | None:
+    """Perfil padrão do sistema ou perfil próprio; None se não existir."""
+    if role_id in ROLES:
+        return ROLES[role_id]
+    return _custom_roles().get(role_id)
+
+
+def all_roles() -> dict:
+    return {**ROLES, **_custom_roles()}
+
+
+def user_perms(user: dict) -> set:
+    """Permissões efetivas: as do perfil, mais as exceções individuais (liberar / bloquear)."""
+    role = get_role(user.get("role") or "") or ROLES["leitura"]
+    perms = set(role["perms"])
+    if user.get("role") == "superadmin":
+        return perms
+    for key, op in (("perm_grant", "add"), ("perm_deny", "sub")):
+        try:
+            extra = set(json.loads(user.get(key) or "[]")) & ALL
+        except ValueError:
+            extra = set()
+        perms = perms | extra if op == "add" else perms - extra
+    return perms
 
 
 # ------------------------------------------------------------------ contexto da requisição
@@ -207,7 +263,6 @@ class Ctx:
 
 
 def build(request: Request | None, user: dict, company_header: str | None = None) -> Ctx:
-    role = ROLES.get(user["role"]) or ROLES["leitura"]
     scope = {}
     try:
         scope = json.loads(user.get("scope") or "{}")
@@ -223,7 +278,7 @@ def build(request: Request | None, user: dict, company_header: str | None = None
 
         company = empresas.default_company_id()
     ip = request.client.host if request is not None and request.client else ""
-    return Ctx(user=user, perms=set(role["perms"]), company_id=company, scope=scope, ip=ip)
+    return Ctx(user=user, perms=user_perms(user), company_id=company, scope=scope, ip=ip)
 
 
 def ctx_from_request(request: Request) -> Ctx:

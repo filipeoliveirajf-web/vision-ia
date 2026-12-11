@@ -147,6 +147,23 @@ Tela inicial do ambiente Cliente. Atualiza sozinha (intervalo definido pelo admi
 - A latência é medida pela própria estação (3 chamadas ao servidor) e o aviso de relógio aparece se a diferença passar de 2 s.
 - Temperatura e GPU só aparecem quando o sistema operacional/placa informam (NVIDIA via `nvidia-smi`); caso contrário mostram "indisponível".
 
+## Perfis e permissões personalizados (Usuários)
+
+Em **Usuários → Perfis de acesso** ficam os 7 perfis padrão (marcados *Padrão*, não editáveis) e os perfis
+próprios da instalação.
+
+- **Novo perfil**: dê um nome, escolha opcionalmente um perfil para começar e marque, uma a uma, as
+  permissões (agrupadas por área, com "marcar todas" por grupo). **Duplicar** copia qualquer perfil para editar.
+- Perfil próprio aparece no cadastro de usuário, em *Perfis personalizados*. A alteração vale **na hora**, inclusive
+  para quem já está conectado (as permissões são conferidas no servidor a cada requisição).
+- **Permissões individuais**: no cadastro do usuário, a seção *Permissões individuais* parte do perfil escolhido;
+  marque ou desmarque para liberar ou bloquear algo só para aquela pessoa (aparece o selo *ajustado* na lista).
+- Só quem tem a permissão **Criar e editar perfis de acesso** (`roles.manage`) mexe nos perfis.
+- **Sem escalada de privilégio**: ninguém concede o que não possui, nem atribui um perfil com permissões acima das
+  suas, nem edita quem tem mais poder. Perfil próprio nunca é superadministrador nem recebe a gestão de empresas.
+- Perfil em uso não pode ser excluído (troque o perfil dos usuários antes). Tudo é registrado na auditoria
+  (perfil criado, alterado com permissões liberadas/removidas e usuários afetados, excluído).
+
 ## Reprodução (módulo Reprodução)
 
 - **Filtros:** uma ou várias câmeras (até 16), data, horário inicial/final e origem (servidor Vision IA ou DVR/NVR).

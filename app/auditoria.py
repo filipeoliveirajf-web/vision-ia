@@ -16,6 +16,8 @@ ACTIONS = {
     "mfa_ativado": "Verificação em duas etapas ativada", "mfa_desativado": "Verificação em duas etapas desativada",
     "sessao_encerrada": "Sessão encerrada",
     "usuario_criado": "Usuário criado", "usuario_alterado": "Usuário alterado", "usuario_excluido": "Usuário excluído",
+    "perfil_criado": "Perfil de acesso criado", "perfil_alterado": "Perfil de acesso alterado",
+    "perfil_excluido": "Perfil de acesso excluído",
     "empresa_criada": "Empresa criada", "empresa_alterada": "Empresa alterada", "empresa_excluida": "Empresa excluída",
     "contrato_alterado": "Contrato do cliente alterado", "contrato_situacao": "Situação do cliente alterada",
     "unidade_criada": "Unidade criada", "unidade_alterada": "Unidade alterada", "unidade_excluida": "Unidade excluída",

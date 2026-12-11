@@ -159,6 +159,11 @@ routes["usuarios"] = async () => {
   const roles = rolesInfo.roles;
   const roleName = Object.fromEntries(roles.map((r) => [r.id, r.name]));
   const compName = Object.fromEntries(comps.map((c) => [c.id, c.name]));
+  const roleOptions = (sel) => {
+    const opt = (r) => `<option value="${esc(r.id)}" ${r.id === sel ? "selected" : ""}>${esc(r.name)}</option>`;
+    const custom = roles.filter((r) => !r.builtin);
+    return `<optgroup label="Perfis padrão">${roles.filter((r) => r.builtin).map(opt).join("")}</optgroup>` + (custom.length ? `<optgroup label="Perfis personalizados">${custom.map(opt).join("")}</optgroup>` : "");
+  };
   const el = h(`<div class="stack" style="max-width:1300px"></div>`);
   const list = panel("Usuários", "users", `<div id="ul"></div>`, manage ? `<button class="primary" id="u-new" style="margin-left:auto">Novo usuário</button>` : "");
   el.append(list);
@@ -171,7 +176,7 @@ routes["usuarios"] = async () => {
   };
   $("#ul", el).innerHTML = table([
     ["username", "Usuário", (v, u) => `<b>${esc(v)}</b>${u.id === state.user.id ? ' <small class="muted">(você)</small>' : ""}<br><small class="muted">${esc(u.full_name || "")}</small>`],
-    ["role", "Perfil", (v) => `<span class="badge">${esc(roleName[v] || v)}</span>`],
+    ["role", "Perfil", (v, u) => `<span class="badge">${esc(roleName[v] || v)}</span>${(u.perm_grant?.length || u.perm_deny?.length) ? ' <span class="badge warn" title="Tem permissões individuais">ajustado</span>' : ""}`],
     ...(state.user.superadmin ? [["company_id", "Empresa", (v) => esc(compName[v] || (v ? `#${v}` : "—"))]] : []),
     ["scope", "Acesso a câmeras", (v) => esc(scopeText(v))],
     ["active", "Situação", (v, u) => (v ? `<span class="badge ok">ativo</span>` : `<span class="badge">inativo</span>`) + (u.mfa_enabled ? ' <span class="badge">2 etapas</span>' : "") + (u.must_change ? ' <span class="badge warn">trocar senha</span>' : "")],
@@ -180,8 +185,9 @@ routes["usuarios"] = async () => {
   ], users);
   // Matriz de permissões dos perfis
   const perms = rolesInfo.permissions;
-  const matrix = panel("Perfis e permissões", "lock", `<details><summary>Ver o que cada perfil pode fazer</summary><div class="table-wrap"><table class="data matrix"><thead><tr><th>Permissão</th>${roles.map((r) => `<th>${esc(r.name)}</th>`).join("")}</tr></thead>
+  const matrix = panel("Comparar perfis", "lock", `<details><summary>Ver lado a lado o que cada perfil pode fazer</summary><div class="table-wrap"><table class="data matrix"><thead><tr><th>Permissão</th>${roles.map((r) => `<th>${esc(r.name)}</th>`).join("")}</tr></thead>
     <tbody>${Object.entries(perms).map(([p, label]) => `<tr><td>${esc(label)}${rolesInfo.modules[p] ? ` <small class="muted">(${esc(MOD_NAMES[rolesInfo.modules[p]] || rolesInfo.modules[p])})</small>` : ""}</td>${roles.map((r) => `<td>${r.perms.includes(p) ? "✔" : ""}</td>`).join("")}</tr>`).join("")}</tbody></table></div></details>`);
+  el.append(perfisPanel(rolesInfo, () => renderTab(state.active)));
   el.append(matrix);
   page().append(el);
   if (!manage) return;
@@ -190,9 +196,9 @@ routes["usuarios"] = async () => {
     const sc = u.scope || {};
     const body = openModal(`<h3>${u.id ? `Editar ${esc(u.username)}` : "Novo usuário"}</h3>
       <form id="uf" class="stack">
-        <div class="row">${u.id ? "" : `<label>Usuário<input name="username" required pattern="[A-Za-z0-9._@-]+" autocomplete="off"></label>`}
+        <div class="row">${u.id ? "" : `<label>Usuário<input name="username" required pattern="[A-Za-z0-9._@\\-]+" autocomplete="off"></label>`}
           <label>Nome completo<input name="full_name" value="${esc(u.full_name || "")}"></label><label>E-mail<input name="email" type="email" value="${esc(u.email || "")}"></label></div>
-        <div class="row"><label>Perfil<select name="role">${roles.map((r) => `<option value="${r.id}" ${r.id === (u.role || "operador") ? "selected" : ""}>${esc(r.name)}</option>`).join("")}</select></label>
+        <div class="row"><label>Perfil<select name="role">${roleOptions(u.role || "operador")}</select></label>
           ${state.user.superadmin && comps.length ? `<label>Empresa<select name="company_id">${comps.map((c) => `<option value="${c.id}" ${c.id === u.company_id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>` : ""}
           ${u.id ? `<label class="inline"><input type="checkbox" name="active" ${u.active ? "checked" : ""}> Ativo</label>` : `<label>Senha (vazio = gerar temporária)<input name="password" type="password" autocomplete="new-password"></label>`}</div>
         <fieldset><legend>Câmeras que pode ver (vazio = todas da empresa)</legend>
@@ -200,7 +206,25 @@ routes["usuarios"] = async () => {
           <label>Unidades<select name="units" multiple size="3">${org.units.map((x) => `<option value="${x.id}" ${sc.units?.includes(x.id) ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
           <label>Câmeras específicas<select name="cameras" multiple size="5">${state.cameras.map((c) => `<option value="${c.id}" ${sc.cameras?.includes(c.id) ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>
         </fieldset>
+        <details class="pf-user" ${(u.perm_grant?.length || u.perm_deny?.length) ? "open" : ""}><summary>Permissões individuais <small class="muted" id="pf-ex"></small></summary>
+          <p class="muted"><small>Parte do perfil escolhido. Marque ou desmarque para liberar ou bloquear algo só para este usuário.</small></p><div id="pf-up"></div></details>
         <button class="primary">Salvar</button></form>`);
+    const roleOf = (id) => roles.find((r) => r.id === id);
+    const mineSet = state.user.superadmin ? null : new Set(rolesInfo.mine);
+    let baseSet = new Set(roleOf(u.role || "operador")?.perms || []);
+    const eff = new Set([...baseSet].filter((p) => !(u.perm_deny || []).includes(p)));
+    (u.perm_grant || []).forEach((p) => eff.add(p));
+    const upHost = $("#pf-up", body);
+    const exText = () => {
+      const g = [...eff].filter((p) => !baseSet.has(p)).length, d = [...baseSet].filter((p) => !eff.has(p)).length;
+      $("#pf-ex", body).textContent = g || d ? `(${g ? `+${g} liberada(s)` : ""}${g && d ? ", " : ""}${d ? `−${d} bloqueada(s)` : ""})` : "";
+    };
+    const paintPerms = () => { upHost.innerHTML = ""; upHost.append(permEditor(rolesInfo, eff, { allowed: mineSet, onChange: exText })); exText(); };
+    paintPerms();
+    $("select[name=role]", body).addEventListener("change", (e) => {
+      baseSet = new Set(roleOf(e.target.value)?.perms || []);
+      eff.clear(); baseSet.forEach((p) => eff.add(p)); paintPerms();
+    });
     $("#uf", body).addEventListener("submit", async (e) => {
       e.preventDefault();
       const f = e.target;
@@ -208,6 +232,8 @@ routes["usuarios"] = async () => {
       const b = { full_name: f.full_name.value, email: f.email.value, role: f.role.value,
         scope: { sectors: multi("sectors"), units: multi("units").map(Number), cameras: multi("cameras").map(Number) } };
       if (f.company_id) b.company_id = Number(f.company_id.value);
+      b.perm_grant = f.role.value === "superadmin" ? [] : [...eff].filter((p) => !baseSet.has(p));
+      b.perm_deny = f.role.value === "superadmin" ? [] : [...baseSet].filter((p) => !eff.has(p));
       try {
         if (u.id) { b.active = f.active.checked; await api(`/api/users/${u.id}`, { method: "PUT", body: b }); toast("Usuário atualizado"); }
         else {

@@ -829,3 +829,19 @@ legend { color: var(--muted); font-size: 12px; padding: 0 6px; }
 .pn-order { display: flex; flex-direction: column; gap: 4px; }
 .pn-oi { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); cursor: grab; }
 .pn-oi button { padding: 0 7px; } .pn-favs { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 4px 12px; max-height: 160px; overflow: auto; }
+
+/* ---- perfis e permissões (0.18) ---- */
+.pf-row{display:grid;grid-template-columns:minmax(220px,1fr) auto auto;gap:14px;align-items:center;padding:10px 4px;border-bottom:1px solid var(--line,#26303c)}
+.pf-row:last-child{border-bottom:0}
+.pf-meta{display:flex;gap:14px;color:var(--muted,#8b97a7);font-size:12px;white-space:nowrap}
+.pf-act{display:flex;gap:6px;flex-wrap:wrap}
+.pf-groups{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px;max-height:52vh;overflow:auto;padding-right:4px}
+.pf-group{border:1px solid var(--line,#26303c);border-radius:8px;padding:6px 10px 8px;margin:0}
+.pf-group legend{font-weight:600;padding:0 6px}
+.pf-group legend a{font-weight:400;font-size:11px;margin-left:8px}
+.pf-perm{display:flex;gap:7px;align-items:flex-start;padding:3px 0;font-size:13px}
+.pf-locked{opacity:.5}
+.pf-count{grid-column:1/-1;font-size:12px}
+.pf-form{min-width:min(900px,86vw)}
+.pf-user summary{cursor:pointer;font-weight:600;margin:4px 0}
+@media (max-width:760px){.pf-row{grid-template-columns:1fr}}

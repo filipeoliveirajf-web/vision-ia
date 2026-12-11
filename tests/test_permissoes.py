@@ -48,5 +48,5 @@ def test_admin_empresa_cannot_create_superadmin(app_client, users):
 def test_roles_list(app_client, users):
     login(app_client, *ADMIN)
     roles = app_client.get("/api/roles").json()["roles"]
-    assert [r["id"] for r in roles] == ["superadmin", "admin_empresa", "supervisor", "operador", "analista",
+    assert [r["id"] for r in roles if r["builtin"]] == ["superadmin", "admin_empresa", "supervisor", "operador", "analista",
                                         "auditor", "leitura"]

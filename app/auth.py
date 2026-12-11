@@ -24,7 +24,7 @@ SESSION_SECONDS = 12 * 3600
 REMEMBER_SECONDS = 30 * 86400  # "Manter conectado"
 _secret_file = config.DATA_DIR / "secret.key"
 USER_FIELDS = ("id, username, role, company_id, full_name, email, scope, must_change, mfa_enabled, active, "
-               "last_login")
+               "last_login, perm_grant, perm_deny")
 
 
 def _secret() -> bytes:
