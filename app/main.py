@@ -71,6 +71,7 @@ from .api_operacao import router as _operacao_router  # noqa: E402
 from .marcadores import router as _marcadores_router  # noqa: E402
 from .contratos import router as _contratos_router  # noqa: E402
 from .reproducao import router as _reproducao_router  # noqa: E402
+from .painel import router as _painel_router  # noqa: E402
 from . import saude as _saude  # noqa: E402
 
 _saude.install_middleware(app)
@@ -1946,3 +1947,4 @@ app.include_router(_operacao_router)
 app.include_router(_marcadores_router)
 app.include_router(_contratos_router)
 app.include_router(_reproducao_router)
+app.include_router(_painel_router)

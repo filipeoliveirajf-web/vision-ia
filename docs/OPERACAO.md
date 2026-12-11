@@ -132,6 +132,21 @@ para assistir e exportar.
 Se nada abrir: confira usuário e senha (os mesmos do ao vivo), a porta RTSP (554) e se o relógio do
 gravador está certo (as gravações são pedidas pelo horário do aparelho).
 
+## Dashboard (Painel)
+
+Tela inicial do ambiente Cliente. Atualiza sozinha (intervalo definido pelo administrador, de 5 s a 5 min) e quando chega um evento.
+
+- **Indicadores** (o administrador escolhe quais aparecem e a ordem): câmeras ativas, câmeras offline, eventos de hoje, alarmes pendentes, movimentações e veículos. Cada um mostra a variação contra ontem no mesmo horário e os últimos 7 dias.
+  - *Movimentações* e *veículos* vêm do registro de atividade da IA, por isso só contam câmeras com análise ligada (a partir da 0.16).
+  - *Alarmes pendentes* são os eventos de prioridade alta ainda sem reconhecimento (de qualquer dia).
+- **Gráfico de eventos:** hoje (por hora), 7 dias ou 30 dias, com movimento, alarmes, veículos e total. **Distribuição** por categoria no mesmo período.
+- **Câmeras em destaque:** uma principal ao vivo e miniaturas (as favoritas escolhidas em *Personalizar*, ou as primeiras online), com nome, localização e estado; abre o mosaico ou a Reprodução.
+- **Últimos eventos:** miniatura, tipo, câmera, data/hora, prioridade, detalhes e acesso à gravação daquele momento (desabilitado quando não há gravação).
+- **Saúde do sistema:** operadores veem só o estado (operacional / atenção / crítico), os motivos e a latência até o servidor. Quem tem a permissão *Ver saúde dos servidores* vê CPU, memória, disco, GPU, temperatura, processamento, fila da IA, FFmpeg e IA.
+- **Personalizar** (permissão *Configurações do servidor*): indicadores, ordem, painéis, intervalo de atualização, período padrão e câmeras favoritas. A configuração fica no servidor e vale para todas as estações; é registrada na auditoria.
+- A latência é medida pela própria estação (3 chamadas ao servidor) e o aviso de relógio aparece se a diferença passar de 2 s.
+- Temperatura e GPU só aparecem quando o sistema operacional/placa informam (NVIDIA via `nvidia-smi`); caso contrário mostram "indisponível".
+
 ## Reprodução (módulo Reprodução)
 
 - **Filtros:** uma ou várias câmeras (até 16), data, horário inicial/final e origem (servidor Vision IA ou DVR/NVR).
