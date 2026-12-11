@@ -42,14 +42,14 @@ def flush():
     if data:
         with db.transaction() as c:
             for (cam, b), (m, p, v) in data.items():
-                c.execute("""INSERT INTO activity (camera_id, bucket, motion, people, vehicles) VALUES (?,?,?,?,?)
+                c.execute("""INSERT INTO atividade_ia (camera_id, bucket, motion, people, vehicles) VALUES (?,?,?,?,?)
                              ON CONFLICT(camera_id, bucket) DO UPDATE SET motion = MAX(motion, excluded.motion),
                              people = MAX(people, excluded.people), vehicles = MAX(vehicles, excluded.vehicles)""",
                           (cam, b, m, p, v))
     if time.time() - _last_cleanup > 3600:
         _last_cleanup = time.time()
         days = max(KEEP_DAYS_MIN, config.RETENTION_DAYS or 0)
-        db.execute("DELETE FROM activity WHERE bucket < ?", (time.time() - days * 86400,))
+        db.execute("DELETE FROM atividade_ia WHERE bucket < ?", (time.time() - days * 86400,))
 
 
 KINDS = {"movimento": "motion > 0", "pessoa": "people > 0", "veiculo": "vehicles > 0"}
@@ -60,7 +60,7 @@ def intervals(camera_id: int, start: float, end: float, kind: str = "movimento",
     flush()
     cond = KINDS.get(kind, KINDS["movimento"])
     col = "people" if kind == "pessoa" else "vehicles" if kind == "veiculo" else "motion"
-    rows = db.query(f"SELECT bucket, {col} AS n FROM activity WHERE camera_id = ? AND bucket >= ? AND bucket < ? "
+    rows = db.query(f"SELECT bucket, {col} AS n FROM atividade_ia WHERE camera_id = ? AND bucket >= ? AND bucket < ? "
                     f"AND {cond} ORDER BY bucket", (camera_id, start - BUCKET, end))
     out: list[dict] = []
     for r in rows:

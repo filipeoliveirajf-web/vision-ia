@@ -190,7 +190,7 @@ def search(cameras: str, start: float, end: float, types: str = "", limit: int =
     counts: dict[str, int] = {}
     for m in moments:
         counts[m["type"]] = counts.get(m["type"], 0) + 1
-    ai_cams = [cid for cid in cams if db.one("SELECT 1 FROM activity WHERE camera_id = ? LIMIT 1", (cid,))]
+    ai_cams = [cid for cid in cams if db.one("SELECT 1 FROM atividade_ia WHERE camera_id = ? LIMIT 1", (cid,))]
     return {"moments": moments, "total": total, "counts": counts, "types": sorted(wanted),
             "activity_cameras": ai_cams}
 

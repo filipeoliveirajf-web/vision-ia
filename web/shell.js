@@ -644,6 +644,26 @@ routes["visualizacao"] = async (params) => {
     $("[data-a=tl]", tile)?.classList.add("on");
     return tl;
   }
+  // A linha do tempo abre sozinha quando o mouse fica sobre a câmera e fecha ao sair, a não ser que o
+  // operador a tenha fixado (botão "Linha do tempo") ou esteja assistindo uma gravação.
+  const hoverAuto = new Set();
+  const hoverTimers = {};
+  function hoverEnter(idx, cam) {
+    clearTimeout(hoverTimers[idx]);
+    if (tls[idx]) return;
+    hoverTimers[idx] = setTimeout(() => { if (!tls[idx] && openTimeline(idx, cam)) hoverAuto.add(idx); }, 250);
+  }
+  function hoverLeave(idx) {
+    clearTimeout(hoverTimers[idx]);
+    hoverTimers[idx] = setTimeout(() => {
+      const t = tls[idx];
+      if (!t || !hoverAuto.has(idx)) return;
+      if (t.mode !== "live") { hoverAuto.delete(idx); return; }       // está assistindo uma gravação: fica aberta
+      hostFor(idx).close();
+      hoverAuto.delete(idx);
+      $(`.vtile[data-idx="${idx}"] [data-a=tl]`, grid)?.classList.remove("on");
+    }, 700);
+  }
   function renderGrid() {
     stopStreams();
     for (const t of Object.values(tls)) t.detach();
@@ -686,6 +706,10 @@ routes["visualizacao"] = async (params) => {
       } else {
         tile.innerHTML = `<div class="vempty">${idx === v.sel ? "Quadro selecionado<br>Arraste uma câmera da lista" : ""}</div>`;
       }
+      if (cam && can("playback.view")) {
+        tile.addEventListener("mouseenter", () => hoverEnter(idx, cam));
+        tile.addEventListener("mouseleave", () => hoverLeave(idx));
+      }
       tile.addEventListener("click", () => select(idx));
       tile.addEventListener("dblclick", () => { if (cam || v.max !== null) { v.max = v.max === null ? idx : null; renderGrid(); } });
       if (cam && tls[idx]) tls[idx].attach(tile);
@@ -727,7 +751,8 @@ routes["visualizacao"] = async (params) => {
 
   async function tileAction(a, idx, cam) {
     if (a === "tl") {
-      if (tls[idx]) { hostFor(idx).close(); $(`.vtile[data-idx="${idx}"] [data-a=tl]`, grid)?.classList.remove("on"); }
+      if (tls[idx] && hoverAuto.has(idx)) { hoverAuto.delete(idx); toast("Linha do tempo fixada neste quadro. Clique de novo em “Linha do tempo” para fechar."); }   // aberta pelo mouse: vira fixa
+      else if (tls[idx]) { hostFor(idx).close(); $(`.vtile[data-idx="${idx}"] [data-a=tl]`, grid)?.classList.remove("on"); }
       else openTimeline(idx, cam);
       return;
     }

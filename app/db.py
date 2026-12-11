@@ -239,7 +239,7 @@ CREATE TABLE IF NOT EXISTS plate_passages (
 );
 CREATE INDEX IF NOT EXISTS idx_passages_ts ON plate_passages(ts);
 CREATE INDEX IF NOT EXISTS idx_passages_plate ON plate_passages(plate, ts);
-CREATE TABLE IF NOT EXISTS activity (
+CREATE TABLE IF NOT EXISTS atividade_ia (
     camera_id INTEGER NOT NULL,
     bucket INTEGER NOT NULL,             -- início do bloco de 10 s (epoch)
     motion INTEGER NOT NULL DEFAULT 0,

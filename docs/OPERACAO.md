@@ -68,6 +68,8 @@ período, com **comparação** lado a lado com outro período, total de pessoas 
 
 ## Linha do tempo no mosaico e marcadores
 
+A linha do tempo abre sozinha na parte de baixo do quadro quando o mouse passa sobre a câmera e fecha ao sair. Ela fica fixa ao clicar em "Linha do tempo" (clicar de novo fecha) ou enquanto uma gravação estiver sendo assistida.
+
 Cada quadro do **Monitoramento** tem a sua própria linha do tempo, sem abrir outra tela. Passe o mouse sobre a
 câmera e clique em **Linha do tempo**: os controles aparecem na parte de baixo do próprio quadro, e os outros
 quadros continuam ao vivo (cada câmera pode estar em um horário diferente).
@@ -129,6 +131,21 @@ para assistir e exportar.
 
 Se nada abrir: confira usuário e senha (os mesmos do ao vivo), a porta RTSP (554) e se o relógio do
 gravador está certo (as gravações são pedidas pelo horário do aparelho).
+
+## Reprodução (módulo Reprodução)
+
+- **Filtros:** uma ou várias câmeras (até 16), data, horário inicial/final e origem (servidor Vision IA ou DVR/NVR).
+  O "armazenamento local" é o disco do servidor: as estações Cliente nunca leem discos nem o banco diretamente.
+- **Linha do tempo de 24 h** (uma faixa por câmera): azul = gravação, verde = movimento, vermelho = alarmes/eventos, roxo = marcadores.
+  Roda do mouse (ou +/−) aproxima até 20 s; arrastar a régua desloca; arrastar o indicador busca o horário; campo "Ir para" aceita horas, minutos e segundos.
+  Os botões **[ Início** e **Fim ]** marcam o trecho que será exportado.
+- **Player:** reproduzir/pausar (espaço), ±10 s (setas), quadro a quadro (Shift + setas), 0,25x a 16x, captura de imagem, tela cheia, áudio do quadro selecionado, data/hora sobre o vídeo, grades de 1/4/9/16 câmeras sincronizadas pelo mesmo relógio.
+  Se uma câmera não tem gravação no instante, o quadro diz isso e oferece "Ir para a próxima".
+  Gravações H.265 são convertidas para H.264 em fluxo (veja a seção própria); nesse caso 8x/16x podem travar e, ao avançar quadro a quadro, a conversão recomeça do ponto pedido.
+- **Busca inteligente:** movimento, pessoas, veículos, reconhecimento facial, placas (LPR), eventos de analíticos e alarmes, consultando os eventos realmente armazenados. **Movimento, pessoas e veículos vêm do registro de atividade da IA (blocos de 10 s), que só existe para câmeras com análise ligada e a partir da versão 0.16.** Os resultados viram a faixa "Momentos importantes" (miniatura, câmera, data/hora, tipo); clicar leva ao instante.
+- **Exportação de evidências:** MP4 (uma ou várias câmeras; várias saem num ZIP com `manifesto.txt` e SHA-256) ou JPG, com data, hora e nome da câmera gravados na imagem.
+  Permissões: `recordings.export` (vídeo), `snapshots.export` (imagem), `exports.history` (ver o histórico de todos; sem ela cada um vê só o seu). Cada exportação fica no histórico e na auditoria.
+- DVR/NVR: reprodução só em 1x, sem quadro a quadro; exportação limitada a 30 minutos (o aparelho envia em tempo real).
 
 ## Hardware, aceleração de vídeo e fotos em disco (Painel do servidor)
 
