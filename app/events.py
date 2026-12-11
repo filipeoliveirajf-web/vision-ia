@@ -31,6 +31,7 @@ EVENT_TYPES = {
     "servidor_sobrecarga": "Servidor sobrecarregado",
     "processamento_atraso": "Atraso no processamento da IA",
     "licenca_vencendo": "Licença perto do vencimento",
+    "veiculo_divergencia": "Veículo diferente do cadastro (conferir)",
 }
 
 # Gravidade (a mesma usada na interface): "alta" conta como alerta no Painel Principal
@@ -39,6 +40,7 @@ SEVERITY = {
     "gravacao_falha": "alta", "disco_cheio": "alta", "placa_nao_autorizada": "alta",
     "lotacao": "media", "permanencia": "media", "rosto_desconhecido": "media", "placa_monitorada": "media",
     "servidor_sobrecarga": "media", "processamento_atraso": "media", "licenca_vencendo": "media",
+    "veiculo_divergencia": "media",
     "linha": "baixa", "placa": "baixa", "rosto_conhecido": "baixa", "camera_online": "baixa",
 }
 ALERT_TYPES = [k for k, v in SEVERITY.items() if v == "alta"]
@@ -46,7 +48,7 @@ ALERT_TYPES = [k for k, v in SEVERITY.items() if v == "alta"]
 # Central de eventos: categoria e prioridade padrão de cada tipo
 CATEGORY = {
     "intrusao": "seguranca", "permanencia": "seguranca", "lotacao": "seguranca", "linha": "fluxo",
-    "placa": "lpr", "placa_bloqueada": "lpr", "placa_monitorada": "lpr", "placa_nao_autorizada": "lpr",
+    "placa": "lpr", "veiculo_divergencia": "lpr", "placa_bloqueada": "lpr", "placa_monitorada": "lpr", "placa_nao_autorizada": "lpr",
     "rosto_conhecido": "face", "rosto_bloqueado": "face", "rosto_desconhecido": "face",
     "camera_offline": "dispositivo", "camera_online": "dispositivo", "gravacao_falha": "dispositivo",
     "disco_cheio": "sistema", "servidor_sobrecarga": "sistema", "processamento_atraso": "sistema",

@@ -72,7 +72,8 @@ from .marcadores import router as _marcadores_router  # noqa: E402
 from .contratos import router as _contratos_router  # noqa: E402
 from .reproducao import router as _reproducao_router  # noqa: E402
 from .painel import router as _painel_router
-from .perfis import router as _perfis_router  # noqa: E402
+from .perfis import router as _perfis_router
+from .veiculos import router as _veiculos_router  # noqa: E402
 from . import saude as _saude  # noqa: E402
 
 _saude.install_middleware(app)
@@ -824,6 +825,10 @@ async def event_stream(request: Request, ctx=need("events.view")):
     def visible(p: dict) -> bool:
         if p.get("kind") == "notify":
             return p.get("user") == ctx.username
+        if p.get("kind") == "vehicle":      # identificação visual: exige a permissão, a câmera e a empresa
+            if not ctx.can("vehicles.view") or (allowed is not None and p.get("camera_id") not in allowed):
+                return False
+            return ctx.company_id is None or p.get("company_id") in (None, ctx.company_id)
         cam = p.get("camera_id") if "camera_id" in p else (p.get("event") or {}).get("camera_id")
         if cam is not None and allowed is not None and cam not in allowed:
             return False
@@ -1950,3 +1955,4 @@ app.include_router(_contratos_router)
 app.include_router(_reproducao_router)
 app.include_router(_painel_router)
 app.include_router(_perfis_router)
+app.include_router(_veiculos_router)

@@ -31,7 +31,7 @@ GROUPS = [  # (prefixo, título) na ordem de exibição
     ("dashboard", "Painel"), ("live", "Ao vivo"), ("ptz", "PTZ"), ("playback", "Reprodução"),
     ("recordings", "Gravações"), ("snapshots", "Capturas"), ("exports", "Exportações"), ("markers", "Marcadores"),
     ("cameras", "Câmeras"), ("analytics", "Analíticos"), ("events", "Eventos"), ("face", "Reconhecimento facial"),
-    ("lpr", "Placas e veículos"), ("flow", "Fluxo e contagem"), ("heatmap", "Mapa de calor"),
+    ("lpr", "Placas e veículos"), ("vehicles", "Identificação visual de veículos"), ("flow", "Fluxo e contagem"), ("heatmap", "Mapa de calor"),
     ("reports", "Relatórios"), ("users", "Usuários"), ("roles", "Perfis"), ("companies", "Empresas"),
     ("license", "Licença"), ("audit", "Auditoria"), ("servers", "Servidores"), ("settings", "Configurações"),
 ]

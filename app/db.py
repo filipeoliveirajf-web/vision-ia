@@ -258,6 +258,59 @@ CREATE TABLE IF NOT EXISTS perfis (
     updated_at REAL,
     updated_by TEXT
 );
+CREATE TABLE IF NOT EXISTS vehicle_sightings (
+    id INTEGER PRIMARY KEY,
+    camera_id INTEGER,
+    track_id INTEGER,
+    company_id INTEGER,
+    ts_first REAL NOT NULL,
+    ts_last REAL NOT NULL,
+    plate TEXT,
+    plate_conf REAL,
+    category TEXT,
+    category_conf REAL,
+    color TEXT,
+    color_conf REAL,
+    low_light INTEGER NOT NULL DEFAULT 0,
+    make TEXT, make_conf REAL,
+    model TEXT, model_conf REAL,
+    generation TEXT, generation_conf REAL,
+    tier TEXT,                           -- alta / media / baixa (marca e modelo)
+    model_version TEXT,                  -- modelo VMMR usado (id@versão) ou NULL se não havia
+    vmmr_raw TEXT,                       -- melhores classes e pontuações do modelo (uso do administrador)
+    quality REAL,
+    analyses INTEGER NOT NULL DEFAULT 1,
+    crop_path TEXT,
+    image_path TEXT,
+    embedding BLOB,
+    emb_model TEXT,
+    sources TEXT NOT NULL DEFAULT '{}',  -- origem de cada informação
+    registry TEXT,                       -- dados cadastrais (local ou consulta externa) com origem
+    match_status TEXT,                   -- compativel / divergente / inconclusivo / sem_cadastro
+    match_detail TEXT,
+    review TEXT NOT NULL DEFAULT 'pendente',   -- pendente / confirmado / corrigido / descartado
+    review_by TEXT, review_ts REAL, correction TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_vs_ts ON vehicle_sightings(ts_last);
+CREATE INDEX IF NOT EXISTS idx_vs_plate ON vehicle_sightings(plate);
+CREATE INDEX IF NOT EXISTS idx_vs_cam ON vehicle_sightings(camera_id, ts_last);
+CREATE INDEX IF NOT EXISTS idx_vs_make ON vehicle_sightings(make, model);
+CREATE INDEX IF NOT EXISTS idx_vs_color ON vehicle_sightings(color);
+CREATE INDEX IF NOT EXISTS idx_vs_match ON vehicle_sightings(match_status);
+CREATE TABLE IF NOT EXISTS vehicle_failures (
+    id INTEGER PRIMARY KEY,
+    ts REAL NOT NULL,
+    camera_id INTEGER,
+    stage TEXT NOT NULL,                 -- vmmr / cor / reid / consulta / gravacao
+    error TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_vf_ts ON vehicle_failures(ts);
+CREATE TABLE IF NOT EXISTS vehicle_registry_cache (
+    plate TEXT PRIMARY KEY,
+    data TEXT NOT NULL,
+    source TEXT NOT NULL,
+    fetched_ts REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS exports (
     id INTEGER PRIMARY KEY,
     ts REAL NOT NULL,                    -- quando foi exportado

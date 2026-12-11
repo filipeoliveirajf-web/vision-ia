@@ -247,6 +247,16 @@ class CameraAnalytics:
             self._lpr(frame, tracks)
         if cfg["face"]["enabled"] and mods["FACE"] and detected:
             self._faces(frame, tracks)
+        # Identificação visual de veículos (marca, modelo, cor): só escolhe o melhor quadro; a inferência
+        # roda em fila própria, fora do caminho do vídeo
+        if mods["LPR"] and detected:
+            from . import veiculos
+
+            if veiculos.service.active_for(self.camera_id):
+                try:
+                    veiculos.service.observe(self, frame, tracks)
+                except Exception:  # noqa: BLE001
+                    log.exception("veículos")
 
         now = time.time()
         self.plate_overlay = [(ts, o) for ts, o in self.plate_overlay if now - ts < 2]

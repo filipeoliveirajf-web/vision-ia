@@ -53,6 +53,21 @@ def encrypt(text: str) -> str:
     return PREFIX + base64.urlsafe_b64encode(nonce + ct).decode().rstrip("=")
 
 
+_img_aes = AESGCM(_derive(b"imagens"))
+
+
+def encrypt_bytes(data: bytes) -> bytes:
+    """Cifra um arquivo (foto de veículo) com AES-256-GCM; a chave deriva do secret.key da instalação."""
+    nonce = secrets.token_bytes(12)
+    return b"VIMG1" + nonce + _img_aes.encrypt(nonce, data, b"vms-img")
+
+
+def decrypt_bytes(blob: bytes) -> bytes:
+    if not blob.startswith(b"VIMG1"):
+        return blob
+    return _img_aes.decrypt(blob[5:17], blob[17:], b"vms-img")
+
+
 def decrypt(value: str | None) -> str:
     if not value or not value.startswith(PREFIX):
         return value or ""

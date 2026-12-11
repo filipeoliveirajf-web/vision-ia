@@ -131,6 +131,7 @@ function connectEvents() {
   state.es.onmessage = (m) => {
     const p = JSON.parse(m.data);
     if (p.kind === "event") onEvent(p.event);
+    if (p.kind === "vehicle") document.dispatchEvent(new CustomEvent("vms-vehicle", { detail: p.sighting }));
     if (p.kind === "count") document.dispatchEvent(new CustomEvent("vms-count", { detail: p }));
     if (p.kind === "notify") toast(`${p.title}: ${p.text}`, "media");
   };

@@ -191,6 +191,8 @@ const MODULES = {
   eventos: { title: "Eventos", icon: "bell", sub: "Central de atendimento e histórico", perm: "events.view" },
   pessoas: { title: "Vision Face", icon: "face", sub: "Correspondências faciais, cadastro e LGPD", perm: "face.view", lic: "FACE" },
   placas: { title: "Vision LPR", icon: "plate", sub: "Placas, listas, regras, entradas e saídas", perm: "lpr.view", lic: "LPR" },
+  veiculos: { title: "Vision Vehicle", icon: "car", sub: "Marca, modelo, cor e categoria dos veículos", perm: "vehicles.view", lic: "LPR" },
+  veiculos_admin: { title: "Vision Vehicle: administração", icon: "car", sub: "Modelos de IA, limiares, consulta externa e desempenho", perm: "vehicles.manage", lic: "LPR" },
   contagem: { title: "Vision Flow", icon: "chart", sub: "Fluxo por hora, dia, semana e mês", perm: "flow.view", lic: "FLOW" },
   heatmap: { title: "Vision Heatmap", icon: "zone", sub: "Circulação, permanência e comparação", perm: "heatmap.view", lic: "HEATMAP" },
   analytics: { title: "Movimentação", icon: "pulse", sub: "Pessoas e veículos por hora", perm: "dashboard.view" },
@@ -212,7 +214,7 @@ const NAVS = {
   cliente: [
     [null, ["painel"]],
     ["Monitoramento", ["visualizacao", "gravacoes", "marcadores", "eventos"]],
-    ["Inteligência", ["pessoas", "placas", "contagem", "heatmap", "analytics"]],
+    ["Inteligência", ["pessoas", "placas", "veiculos", "contagem", "heatmap", "analytics"]],
     ["Gestão do cliente", ["cameras", "analiticos", "relatorios", "usuarios", "auditoria"]],
     ["Suporte", ["conta", "ajuda", "sobre"]],
   ],
@@ -220,7 +222,7 @@ const NAVS = {
   servidor: [
     [null, ["servidores"]],
     ["Comercial", ["empresas", "licenciamento"]],
-    ["Infraestrutura", ["cameras", "gravadores", "dispositivos", "analiticos", "sistema"]],
+    ["Infraestrutura", ["cameras", "gravadores", "dispositivos", "analiticos", "veiculos_admin", "sistema"]],
     ["Acesso e segurança", ["usuarios", "auditoria"]],
     ["Suporte", ["conta", "ajuda", "sobre"]],
   ],

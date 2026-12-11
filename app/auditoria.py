@@ -18,6 +18,8 @@ ACTIONS = {
     "usuario_criado": "Usuário criado", "usuario_alterado": "Usuário alterado", "usuario_excluido": "Usuário excluído",
     "perfil_criado": "Perfil de acesso criado", "perfil_alterado": "Perfil de acesso alterado",
     "perfil_excluido": "Perfil de acesso excluído",
+    "veiculo_consulta": "Consulta de veículos (IA visual)", "veiculo_consulta_externa": "Consulta externa de dados veiculares",
+    "veiculo_revisao": "Identificação de veículo conferida", "veiculo_modelo": "Modelo de IA de veículos alterado",
     "empresa_criada": "Empresa criada", "empresa_alterada": "Empresa alterada", "empresa_excluida": "Empresa excluída",
     "contrato_alterado": "Contrato do cliente alterado", "contrato_situacao": "Situação do cliente alterada",
     "unidade_criada": "Unidade criada", "unidade_alterada": "Unidade alterada", "unidade_excluida": "Unidade excluída",

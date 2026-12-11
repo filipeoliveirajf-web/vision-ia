@@ -164,6 +164,14 @@ próprios da instalação.
 - Perfil em uso não pode ser excluído (troque o perfil dos usuários antes). Tudo é registrado na auditoria
   (perfil criado, alterado com permissões liberadas/removidas e usuários afetados, excluído).
 
+## Vision Vehicle (inteligência veicular)
+
+- **Operador:** *Vision Vehicle* (menu Inteligência) lista passagens com foto, placa, marca, modelo, geração, cor, categoria e confiança, com filtros por marca, modelo, cor, categoria, placa, câmera e período. Clique no veículo para ver a cena, o recorte, a origem de cada dado, o histórico da placa e a gravação.
+- **Servidor:** *Vision Vehicle: administração* liga/desliga o módulo, escolhe câmeras, limiares, retenção, consulta externa e modelos de IA; mostra fila, latência, falhas e uso de CPU/RAM/GPU.
+- Marca/modelo/geração só aparecem após instalar um **pacote de modelo**; sem ele ficam "não identificado". Cor e categoria funcionam sem modelo.
+- Divergência entre cadastro e imagem vira alerta de **conferência**, não acusação.
+- Detalhes, formato do pacote, LGPD e limites: `docs/VISION_VEHICLE.md`.
+
 ## Reprodução (módulo Reprodução)
 
 - **Filtros:** uma ou várias câmeras (até 16), data, horário inicial/final e origem (servidor Vision IA ou DVR/NVR).

@@ -140,6 +140,8 @@ def enforce_retention():
     # Registro diário de placas tem prazo próprio (VMS_PLATE_LOG_DAYS, padrão 365 dias)
     from . import plates_log
     plates_log.cleanup()
+    from . import veiculos
+    veiculos.cleanup()
     # Fotos de eventos seguem a mesma retenção
     cutoff_day = datetime.fromtimestamp(cutoff).strftime("%Y%m%d")
     for d in config.SNAPSHOTS_DIR.iterdir():

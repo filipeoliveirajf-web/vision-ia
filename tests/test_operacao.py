@@ -103,7 +103,7 @@ def test_metrics_and_servers(app_client, setup):
     assert app_client.get("/api/devices").json()["summary"]["total"] >= 1
 
 
-def test_backup_and_restore(app_client, setup, tmp_path):
+def test_backup_and_restore(app_client, setup, tmp_path, monkeypatch):
     import zipfile
 
     from app import api_operacao
@@ -127,7 +127,11 @@ def test_backup_and_restore(app_client, setup, tmp_path):
     with zipfile.ZipFile(p) as src, zipfile.ZipFile(evil, "w") as z:
         z.writestr("vms.db", src.read("vms.db"))
         z.writestr("faces/../../fora.jpg", b"x")
+    # A restauração real roda com o serviço parado; no teste ela grava num banco à parte, para não trocar
+    # o arquivo por baixo das conexões abertas do servidor de teste (isso corrompia o WAL).
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "restaurado.db")
     api_operacao.restore(str(evil))
+    monkeypatch.undo()
     assert not (config.DATA_DIR / "fora.jpg").exists() and not (config.DATA_DIR.parent / "fora.jpg").exists()
     assert (config.FACES_DIR / "fora.jpg").exists()
     (config.FACES_DIR / "fora.jpg").unlink()
