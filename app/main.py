@@ -70,6 +70,7 @@ from .api_acesso import router as _acesso_router  # noqa: E402
 from .api_operacao import router as _operacao_router  # noqa: E402
 from .marcadores import router as _marcadores_router  # noqa: E402
 from .contratos import router as _contratos_router  # noqa: E402
+from .reproducao import router as _reproducao_router  # noqa: E402
 from . import saude as _saude  # noqa: E402
 
 _saude.install_middleware(app)
@@ -1246,6 +1247,14 @@ def export_clip(body: ExportIn, ctx=need("recordings.export")):
     if out.stat().st_size < 2048:
         out.unlink(missing_ok=True)
         raise HTTPException(500, "O arquivo exportado ficou sem vídeo. Tente um intervalo um pouco maior.")
+    from .reproducao import _sha256
+
+    cam = db.one("SELECT name FROM cameras WHERE id = ?", (body.camera_id,)) or {"name": f"#{body.camera_id}"}
+    db.execute("INSERT INTO exports (ts, user_id, username, company_id, kind, source, camera_ids, camera_names, "
+               "start_ts, end_ts, stamped, h264, filename, size, sha256) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+               (time.time(), ctx.user.get("id"), ctx.user.get("username"), ctx.company_id, "mp4", "local",
+                json.dumps([body.camera_id]), json.dumps([cam["name"]], ensure_ascii=False), body.start, body.end,
+                0, int(body.h264), name, out.stat().st_size, _sha256(out)))
     return FileResponse(out, media_type="video/mp4", filename=name)
 
 
@@ -1601,11 +1610,15 @@ def camera_timeline(cid: int, start: float, end: float, dvr: bool = False, ctx=n
                     + ev_sql + " ORDER BY ts LIMIT 600", (cid, start, end, *ev_args))
     marks = db.query("SELECT id, ts, title, category, username FROM markers WHERE camera_id = ? AND ts >= ? AND ts < ? "
                      "ORDER BY ts", (cid, start, end))
+    from . import atividade
+
+    motion = [{"start": x["start"], "end": x["end"]} for x in atividade.intervals(cid, start, end, "movimento")]
     w = manager.get(cid)
     status = w.status() if w else {"online": False}
     return {"camera": {"id": cid, "name": cam["name"], "enabled": bool(cam["enabled"]), "record": bool(cam["record"]),
                        "online": bool(status.get("online")), "error": status.get("live_error")},
-            "start": start, "end": end, "now": now, "local": local, "nvr": nvr_info, "events": evts, "markers": marks}
+            "start": start, "end": end, "now": now, "local": local, "nvr": nvr_info, "events": evts, "markers": marks,
+            "motion": motion}
 
 
 @app.get("/api/cameras/{cid}/dvr/records")
@@ -1932,3 +1945,4 @@ app.include_router(_acesso_router)
 app.include_router(_operacao_router)
 app.include_router(_marcadores_router)
 app.include_router(_contratos_router)
+app.include_router(_reproducao_router)

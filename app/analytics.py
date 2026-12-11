@@ -10,7 +10,7 @@ from datetime import datetime
 import cv2
 import numpy as np
 
-from . import config, db, desempenho, events, stats
+from . import atividade, config, db, desempenho, events, stats
 from .ai.detector import VEHICLES, Detector
 from .ai.tracker import Track, Tracker
 
@@ -184,6 +184,7 @@ class CameraAnalytics:
         self.stats = {"last_ms": 0.0, "frames": 0, "detections": 0}
         self.recent: deque[tuple[float, bool]] = deque(maxlen=400)  # (momento, rodou o detector)
         self.motion_ref: np.ndarray | None = None
+        self.act_ref: np.ndarray | None = None      # imagem anterior, só para registrar movimento na atividade
         self.last_dets: list | None = None
         self.last_detect_t = 0.0
         # Imagem em alta resolução (fluxo principal) para ler placas; definida pela câmera
@@ -203,8 +204,11 @@ class CameraAnalytics:
         t0 = time.time()
         h, w = frame.shape[:2]
         detected = True
+        gray = self._thumb(frame)
+        prev, self.act_ref = self.act_ref, gray
+        moved = (prev is not None and prev.shape == gray.shape
+                 and int(np.count_nonzero(cv2.absdiff(gray, prev) > MOTION_PIXEL)) >= MOTION_MIN)
         if desempenho.motion_saver():
-            gray = self._thumb(frame)
             ref = self.motion_ref
             still = (ref is not None and ref.shape == gray.shape and self.last_dets is not None
                      and t0 - self.last_detect_t < MOTION_REFRESH
@@ -223,6 +227,12 @@ class CameraAnalytics:
         tracks = [t for t in self.tracker.update(dets, w, h) if t.confirmed]
         overlay: list[dict] = []
 
+        try:
+            atividade.observe(self.camera_id, moved,
+                              sum(1 for t in tracks if t.label == "pessoa"),
+                              sum(1 for t in tracks if t.label in VEHICLES))
+        except Exception:  # noqa: BLE001
+            log.exception("atividade")
         try:
             stats.observe(self.camera_id, tracks, w, h, frame)
         except Exception:  # noqa: BLE001

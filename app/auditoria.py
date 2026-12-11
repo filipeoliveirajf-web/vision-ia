@@ -31,7 +31,7 @@ ACTIONS = {
     "placa_corrigida": "Leitura de placa corrigida", "regra_lpr": "Regra de placas alterada",
     "evento_status": "Atendimento de evento", "evento_encaminhado": "Evento encaminhado",
     "marcador_criado": "Marcador de gravação criado", "marcador_alterado": "Marcador alterado",
-    "marcador_excluido": "Marcador excluído", "video_exportado": "Vídeo exportado", "relatorio_exportado": "Relatório exportado",
+    "marcador_excluido": "Marcador excluído", "video_exportado": "Vídeo exportado", "captura_exportada": "Imagem (JPG) exportada", "relatorio_exportado": "Relatório exportado",
     "configuracao": "Configuração alterada", "backup": "Backup", "retencao": "Limpeza por retenção",
 }
 

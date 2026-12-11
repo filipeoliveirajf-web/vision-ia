@@ -164,6 +164,9 @@ def maintenance_loop(stop: threading.Event):
             from . import capturas
 
             capturas.flush()
+            from . import atividade
+
+            atividade.flush()
             full = False
             if time.time() - last_retention > 600:
                 enforce_retention()

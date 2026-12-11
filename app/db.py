@@ -239,6 +239,34 @@ CREATE TABLE IF NOT EXISTS plate_passages (
 );
 CREATE INDEX IF NOT EXISTS idx_passages_ts ON plate_passages(ts);
 CREATE INDEX IF NOT EXISTS idx_passages_plate ON plate_passages(plate, ts);
+CREATE TABLE IF NOT EXISTS activity (
+    camera_id INTEGER NOT NULL,
+    bucket INTEGER NOT NULL,             -- início do bloco de 10 s (epoch)
+    motion INTEGER NOT NULL DEFAULT 0,
+    people INTEGER NOT NULL DEFAULT 0,   -- maior número de pessoas no bloco
+    vehicles INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (camera_id, bucket)
+);
+CREATE TABLE IF NOT EXISTS exports (
+    id INTEGER PRIMARY KEY,
+    ts REAL NOT NULL,                    -- quando foi exportado
+    user_id INTEGER,
+    username TEXT,
+    company_id INTEGER,
+    kind TEXT NOT NULL,                  -- mp4 / jpg / zip
+    source TEXT NOT NULL DEFAULT 'local',
+    camera_ids TEXT NOT NULL,            -- JSON
+    camera_names TEXT NOT NULL,          -- JSON (nomes na hora da exportação)
+    start_ts REAL NOT NULL,
+    end_ts REAL NOT NULL,
+    stamped INTEGER NOT NULL DEFAULT 0,  -- com data, hora e câmera gravadas na imagem
+    h264 INTEGER NOT NULL DEFAULT 0,
+    filename TEXT,
+    size INTEGER,
+    sha256 TEXT,
+    ip TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_exports_ts ON exports(ts);
 CREATE TABLE IF NOT EXISTS markers (
     id TEXT PRIMARY KEY,                 -- identificador único (uuid)
     camera_id INTEGER NOT NULL,

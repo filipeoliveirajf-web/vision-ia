@@ -24,6 +24,8 @@ PERMISSIONS = {
     "ptz.manage": "Gravar presets de PTZ",
     "playback.view": "Assistir gravações",
     "recordings.export": "Exportar vídeos",
+    "snapshots.export": "Exportar capturas de imagem (JPG)",
+    "exports.history": "Ver o histórico de exportações de todos os usuários",
     "markers.manage": "Editar e excluir marcadores de outros operadores",
     "cameras.view": "Ver câmeras e gravadores",
     "cameras.manage": "Cadastrar e alterar câmeras e gravadores",
@@ -58,6 +60,7 @@ PERM_MODULE = {p: ("FACE" if p.startswith("face.") else "LPR" if p.startswith("l
                for p in PERMISSIONS}
 # Leitura não exige licença em dia (o ao vivo e as gravações nunca param por causa da licença)
 READ_ONLY_CORE = {"dashboard.view", "live.view", "ptz.control", "playback.view", "recordings.export", "markers.manage",
+                  "snapshots.export", "exports.history",
                   "cameras.view",
                   "events.view", "events.handle", "events.assign", "users.view", "license.view", "license.manage",
                   "audit.view", "servers.view", "reports.view", "reports.export"}
@@ -69,7 +72,7 @@ ROLES = {
                                                                           "settings.manage"}},
     "supervisor": {"name": "Supervisor de segurança", "perms": {
         "dashboard.view", "live.view", "ptz.control", "ptz.manage", "playback.view", "recordings.export",
-        "markers.manage", "cameras.view", "analytics.manage", "events.view", "events.handle", "events.assign", "face.view",
+        "snapshots.export", "exports.history", "markers.manage", "cameras.view", "analytics.manage", "events.view", "events.handle", "events.assign", "face.view",
         "face.validate", "lpr.view", "lpr.manage", "lpr.review", "flow.view", "heatmap.view", "reports.view",
         "reports.export", "users.view", "servers.view"}},
     "operador": {"name": "Operador de CFTV", "perms": {
