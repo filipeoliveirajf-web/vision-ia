@@ -10,7 +10,7 @@ import os
 import shutil
 from pathlib import Path
 
-VERSION = "0.19.0"
+VERSION = "1.0.0"
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_FILE = Path(os.environ["VMS_CONFIG"]) if os.environ.get("VMS_CONFIG") else None
 

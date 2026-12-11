@@ -196,7 +196,7 @@ document.addEventListener("vms-event", (e) => {
   const ev = e.detail;
   if (ev.type === "camera_online" || EXTRA_WINDOW) return; // janelas extras não repetem alertas
   const sev = SEVERITY[ev.type] || "baixa";
-  const wantsPopup = alertPrefs.popup.includes(ev.type);
+  const wantsPopup = alertPrefs.popup.includes(ev.type) && !ev.data?.silent;
   const muted = Date.now() < alertMutedUntil;
   if (alertPrefs.notify) notifyCorner(ev);
   notifyDesktop(ev);

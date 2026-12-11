@@ -156,13 +156,40 @@ def _similar(a: str, b: str) -> bool:
     return len(a) == len(b) and sum(x != y for x, y in zip(a, b)) <= 1
 
 
-def _in_schedule(rule: dict) -> bool:
+def _in_schedule(rule: dict, now: datetime | None = None) -> bool:
+    """A regra está no seu horário? (faixa de horas, que pode virar a meia-noite, e dias da semana: 0 = segunda)."""
     sch = rule.get("schedule")
-    if not sch or not sch.get("start") or not sch.get("end"):
+    if not sch:
         return True
-    now = datetime.now().strftime("%H:%M")
-    start, end = sch["start"], sch["end"]
-    return start <= now < end if start <= end else (now >= start or now < end)
+    now = now or datetime.now()
+    start, end, days = sch.get("start"), sch.get("end"), sch.get("days")
+    if not start or not end:
+        return not days or now.weekday() in days
+    hm = now.strftime("%H:%M")
+    if start <= end:
+        return start <= hm < end and (not days or now.weekday() in days)
+    # Faixa que atravessa a meia-noite: a parte depois da meia-noite pertence ao dia em que a faixa começou
+    if hm >= start:
+        return not days or now.weekday() in days
+    if hm < end:
+        return not days or (now.weekday() - 1) % 7 in days
+    return False
+
+
+def _rule_on(rule: dict) -> bool:
+    return rule.get("enabled", True) is not False
+
+
+def _passes(rule: dict, t) -> bool:
+    """Confiança mínima própria da regra (nunca abaixo da confiança geral da câmera, que já filtra a detecção)."""
+    mc = rule.get("min_confidence")
+    return mc is None or t.score >= float(mc)
+
+
+def _alert_data(rule: dict, data: dict) -> dict:
+    if rule.get("popup") is False:
+        data["silent"] = True
+    return data
 
 
 class CameraAnalytics:
@@ -295,13 +322,16 @@ class CameraAnalytics:
     def _zones(self, frame, tracks: list[Track], w, h, overlay):
         for z in self.cfg["zones"]:
             pts = np.array(z["points"], np.float32)
-            if len(pts) < 3:
+            if len(pts) < 3 or not _rule_on(z):
+                self.zone_counts.pop(z["id"], None)
                 continue
             classes = set(z.get("classes") or self.cfg["classes"])
             active = _in_schedule(z)
             inside = []
+            prio = z.get("priority")
             for t in tracks:
-                if t.label not in classes:
+                if t.label not in classes or not _passes(z, t):
+                    t.zones_inside.pop(z["id"], None)
                     continue
                 p = t.history[-1] if t.history else None
                 if p is None or cv2.pointPolygonTest(pts, p, False) < 0:
@@ -315,15 +345,17 @@ class CameraAnalytics:
                 if mode == "intrusao":
                     t.zones_alerted.add(z["id"])
                     events.record(self.camera_id, "intrusao", f"{t.label.capitalize()} entrou em {z['name']}",
-                                  {"zone": z["id"], "zone_name": z["name"], "label": t.label, "track": t.id},
-                                  frame, t.box)
+                                  _alert_data(z, {"zone": z["id"], "zone_name": z["name"], "label": t.label,
+                                                  "track": t.id}),
+                                  frame, t.box, priority=prio)
                 elif mode == "permanencia" and time.time() - entered >= float(z.get("dwell_seconds", 10)):
                     t.zones_alerted.add(z["id"])
                     secs = int(time.time() - entered)
                     events.record(self.camera_id, "permanencia",
                                   f"{t.label.capitalize()} parado(a) há {secs}s em {z['name']}",
-                                  {"zone": z["id"], "zone_name": z["name"], "label": t.label, "seconds": secs},
-                                  frame, t.box)
+                                  _alert_data(z, {"zone": z["id"], "zone_name": z["name"], "label": t.label,
+                                                  "seconds": secs}),
+                                  frame, t.box, priority=prio)
             self.zone_counts[z["id"]] = len(inside)
             limit = int(z.get("max_objects") or 0)
             if active and limit and len(inside) > limit:
@@ -331,16 +363,19 @@ class CameraAnalytics:
                     self.last_occupancy_alert[z["id"]] = time.time()
                     events.record(self.camera_id, "lotacao",
                                   f"Lotação em {z['name']}: {len(inside)} (limite {limit})",
-                                  {"zone": z["id"], "zone_name": z["name"], "count": len(inside), "limit": limit},
-                                  frame)
+                                  _alert_data(z, {"zone": z["id"], "zone_name": z["name"], "count": len(inside),
+                                                  "limit": limit}),
+                                  frame, priority=prio)
 
     # ------------------------------------------------------------------ linhas
     def _lines(self, frame, tracks: list[Track]):
         for ln in self.cfg["lines"]:
+            if not _rule_on(ln):
+                continue
             a, b = ln["a"], ln["b"]
             classes = set(ln.get("classes") or self.cfg["classes"])
             for t in tracks:
-                if t.label not in classes or len(t.history) < 2:
+                if t.label not in classes or len(t.history) < 2 or not _passes(ln, t):
                     continue
                 p1, p2 = t.history[-2], t.history[-1]
                 if not _segments_cross(p1, p2, a, b):
@@ -359,8 +394,9 @@ class CameraAnalytics:
                 if ln.get("alert", False) and _in_schedule(ln):
                     events.record(self.camera_id, "linha",
                                   f"{t.label.capitalize()} cruzou {ln['name']} ({direction})",
-                                  {"line": ln["id"], "line_name": ln["name"], "label": t.label,
-                                   "direction": direction}, frame, t.box)
+                                  _alert_data(ln, {"line": ln["id"], "line_name": ln["name"], "label": t.label,
+                                                   "direction": direction}),
+                                  frame, t.box, priority=ln.get("priority"))
 
     # ------------------------------------------------------------------ placas
     def _lpr_source(self, frame):

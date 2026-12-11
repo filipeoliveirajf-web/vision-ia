@@ -164,6 +164,19 @@ próprios da instalação.
 - Perfil em uso não pode ser excluído (troque o perfil dos usuários antes). Tudo é registrado na auditoria
   (perfil criado, alterado com permissões liberadas/removidas e usuários afetados, excluído).
 
+## Cercas e analíticos (regras por câmera)
+
+Menu **Cercas e analíticos**. Em cima, as categorias: *Cercas virtuais*, *Linhas e contagem* (Vision Flow), *Placas* (Vision LPR), *Rostos* (Vision Face) e *Detecção geral*. À esquerda, as câmeras (busca, filtro ligadas/desligadas e interruptor). No centro, a imagem da câmera (atualiza sozinha enquanto *Ao vivo* está marcado) onde se desenha. À direita, os parâmetros. Embaixo, **Regras ativas** (todas as câmeras) e **Histórico de disparos**.
+
+- **Desenhar:** *+ Área* e clique nos cantos (Enter, duplo clique ou clique no primeiro ponto fecha; Backspace ou botão direito desfaz o último ponto; Esc cancela). *+ Linha*: dois cliques. Depois é só **arrastar** os pontos, **arrastar o corpo** para mover, **duplo clique na borda** para criar um ponto e **Alt+clique** num ponto para apagá-lo. Uma câmera pode ter várias áreas e linhas (até 60 regras).
+- **Parâmetros de cada regra:** nome, ativa/desativada, tipo (intrusão, permanência com segundos, lotação com limite; linha com sentido, contar e/ou alertar), tipos de objeto, sensibilidade (confiança mínima própria da regra), horário (inclusive passando da meia-noite) e dias da semana, prioridade do alerta e se aparece pop-up nas estações. Todo disparo é gravado em Eventos com foto.
+- **Duplicar** (na mesma câmera) e **Copiar para outras câmeras** (as coordenadas são relativas à imagem, valem em qualquer resolução; confira o enquadramento). **Exportar/Importar** regras da câmera em arquivo JSON (acrescentar ou substituir); o servidor revalida tudo ao importar.
+- **Regras ativas:** tabela de todas as câmeras com busca e filtros; selecione várias para **ligar, desligar, excluir ou copiar** de uma vez. Mostra, com dados reais, os alertas das últimas 24 h, quantos objetos estão dentro da área agora e as entradas/saídas das linhas.
+- **Histórico de disparos:** foto, regra, câmera, data/hora e prioridade, com botão para abrir a **gravação** daquele momento. Filtros por câmera, regra, tipo e período.
+- **Tudo é gravado no servidor** e vale para todas as estações. Se duas pessoas editam a mesma câmera, a segunda a salvar recebe um aviso em vez de sobrescrever a primeira; quando outra estação salva, a tela aberta se atualiza sozinha (ou avisa, se você tiver alterações pendentes).
+- **Licenciamento:** áreas fazem parte do núcleo; linhas exigem *Vision Flow*, placas *Vision LPR* e rostos *Vision Face*. Categoria sem licença aparece com cadeado e o servidor recusa a gravação.
+- Ações em lote, cópia, importação e exportação ficam na auditoria.
+
 ## Vision Vehicle (inteligência veicular)
 
 - **Operador:** *Vision Vehicle* (menu Inteligência) lista passagens com foto, placa, marca, modelo, geração, cor, categoria e confiança, com filtros por marca, modelo, cor, categoria, placa, câmera e período. Clique no veículo para ver a cena, o recorte, a origem de cada dado, o histórico da placa e a gravação.

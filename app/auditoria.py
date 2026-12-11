@@ -24,7 +24,7 @@ ACTIONS = {
     "contrato_alterado": "Contrato do cliente alterado", "contrato_situacao": "Situação do cliente alterada",
     "unidade_criada": "Unidade criada", "unidade_alterada": "Unidade alterada", "unidade_excluida": "Unidade excluída",
     "camera_criada": "Câmera criada", "camera_alterada": "Câmera alterada", "camera_excluida": "Câmera excluída",
-    "analiticos_alterados": "Analíticos alterados", "gravador_criado": "Gravador cadastrado",
+    "analiticos_alterados": "Analíticos alterados", "regras_exportadas": "Regras de analíticos exportadas", "gravador_criado": "Gravador cadastrado",
     "gravador_excluido": "Gravador excluído",
     "licenca_instalada": "Licença instalada", "licenca_recusada": "Licença recusada",
     "pessoa_criada": "Pessoa cadastrada (biometria)", "pessoa_alterada": "Pessoa alterada",

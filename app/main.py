@@ -73,6 +73,8 @@ from .contratos import router as _contratos_router  # noqa: E402
 from .reproducao import router as _reproducao_router  # noqa: E402
 from .painel import router as _painel_router
 from .perfis import router as _perfis_router
+from . import cercas  # noqa: E402
+from .cercas import router as _cercas_router  # noqa: E402
 from .veiculos import router as _veiculos_router  # noqa: E402
 from . import saude as _saude  # noqa: E402
 
@@ -257,36 +259,7 @@ ANALYTICS_MODULES = {"lpr": "LPR", "face": "FACE"}
 @app.put("/api/cameras/{cid}/analytics")
 def update_analytics(cid: int, cfg: dict, ctx=need("analytics.manage")):
     ctx.check_camera(cid)
-    cam = db.one("SELECT company_id, analytics FROM cameras WHERE id = ?", (cid,))
-    cfg = merged_config(cfg)
-    old = merged_config(json.loads(cam["analytics"] or "{}"))
-    # Módulos pagos só podem ser ligados com licença (e o facial só com a política LGPD preenchida)
-    for key, mod in ANALYTICS_MODULES.items():
-        if cfg[key].get("enabled") and not old[key].get("enabled") and not licenca.module_ok(mod, cam["company_id"]):
-            raise HTTPException(402, f"Módulo {mod} não licenciado para esta empresa")
-    if cfg.get("lines") and cfg["lines"] != old.get("lines") and not licenca.module_ok("FLOW", cam["company_id"]):
-        raise HTTPException(402, "Linhas de contagem exigem o módulo FLOW")
-    if cfg.get("enabled") and not old.get("enabled"):
-        limit = int(licenca.state().get("max_cameras_ia") or 0)
-        if limit:
-            using = sum(1 for r in db.query("SELECT id, analytics FROM cameras WHERE id != ?", (cid,))
-                        if json.loads(r["analytics"] or "{}").get("enabled"))
-            if using >= limit:
-                raise HTTPException(402, f"Limite da licença: {limit} câmera(s) com analíticos")
-    if cfg["face"].get("enabled") and not old["face"].get("enabled"):
-        pol = empresas.face_policy(cam["company_id"])
-        if not (pol.get("finalidade") and pol.get("base_legal")):
-            raise HTTPException(400, "Antes de ligar o reconhecimento facial, registre a finalidade e a base legal "
-                                     "(LGPD) em Vision Face → Política de uso")
-    db.execute("UPDATE cameras SET analytics = ? WHERE id = ?", (db.dumps(cfg), cid))
-    auditoria.log_action(ctx, "analiticos_alterados", str(cid),
-                         {"ligado": cfg.get("enabled"), "placas": cfg["lpr"].get("enabled"),
-                          "rostos": cfg["face"].get("enabled"), "linhas": len(cfg.get("lines") or []),
-                          "zonas": len(cfg.get("zones") or [])}, company_id=cam["company_id"])
-    w = manager.get(cid)
-    if w:
-        w.analytics.update_config(cfg)
-    return cfg
+    return cercas.apply(ctx, cid, cfg)
 
 
 @app.post("/api/cameras/{cid}/lpr/test")
@@ -827,6 +800,10 @@ async def event_stream(request: Request, ctx=need("events.view")):
             return p.get("user") == ctx.username
         if p.get("kind") == "vehicle":      # identificação visual: exige a permissão, a câmera e a empresa
             if not ctx.can("vehicles.view") or (allowed is not None and p.get("camera_id") not in allowed):
+                return False
+            return ctx.company_id is None or p.get("company_id") in (None, ctx.company_id)
+        if p.get("kind") == "analytics":     # regras alteradas em outra estação: só quem edita regras precisa saber
+            if not ctx.can("analytics.manage") or (allowed is not None and p.get("camera_id") not in allowed):
                 return False
             return ctx.company_id is None or p.get("company_id") in (None, ctx.company_id)
         cam = p.get("camera_id") if "camera_id" in p else (p.get("event") or {}).get("camera_id")
@@ -1956,3 +1933,4 @@ app.include_router(_reproducao_router)
 app.include_router(_painel_router)
 app.include_router(_perfis_router)
 app.include_router(_veiculos_router)
+app.include_router(_cercas_router)
