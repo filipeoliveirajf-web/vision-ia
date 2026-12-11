@@ -27,6 +27,7 @@ routes["gravacoes"] = async (params) => {
       <div class="row">
         <label>Exportar de<input type="time" step="1" id="ex-from"></label>
         <label>até<input type="time" step="1" id="ex-to"></label>
+        <label class="muted" style="font-size:12px;display:flex;align-items:center;gap:6px" title="Converte o vídeo para H.264, que abre em qualquer computador e no WhatsApp. Desmarcado, o arquivo sai no formato original da câmera."><input type="checkbox" id="ex-h264">Compatível (H.264)</label>
         <button id="ex">Exportar trecho (MP4)</button>
       </div>
       <p class="muted hidden" id="dvr-ex-note" style="margin:0;font-size:12px">Ao exportar do DVR/NVR, o aparelho envia o vídeo em tempo real: um trecho de 5 minutos leva cerca de 5 minutos (máximo 30 minutos).</p>
@@ -119,12 +120,33 @@ routes["gravacoes"] = async (params) => {
       || data.segments.find((s) => s.start_ts >= ts);
     if (!seg) { toast("Sem gravação nesse horário"); return; }
     const offset = Math.max(0, ts - seg.start_ts);
+    vid.dataset.want = ts;          // horário pedido (se o formato falhar, a versão H.264 começa daqui)
+    if (TL_COMPAT.has(+cam.value)) {
+      // versão convertida para H.264 pelo servidor, a partir do instante pedido (chega em fluxo)
+      vid.src = `/media/recordings/${seg.path}?h264=1&ss=${offset.toFixed(2)}`;
+      current = seg.path;
+      vid.onloadedmetadata = () => { vid.play().catch(() => {}); };
+      vid.dataset.start = seg.start_ts + offset;
+      setExport(ts);
+      return;
+    }
     if (current !== seg.path) { vid.src = `/media/recordings/${seg.path}`; current = seg.path; }
     vid.onloadedmetadata = () => { vid.currentTime = offset; vid.play().catch(() => {}); };
     if (vid.readyState >= 1) { vid.currentTime = offset; vid.play().catch(() => {}); }
     vid.dataset.start = seg.start_ts;
     setExport(ts);
   }
+  // Formato que este computador não exibe (ex.: H.265): passa a pedir a versão H.264 desta câmera
+  vid.addEventListener("error", () => {
+    if (isDvr() || !vid.getAttribute("src") || vid.error?.code !== 4) return;
+    const t = vid.currentTime > 0.5 ? +vid.dataset.start + vid.currentTime : +vid.dataset.want;
+    if (tlNoH264()) { toast(TL_NO_CODEC); return; }
+    if (TL_COMPAT.has(+cam.value)) { toast("Não foi possível exibir esta gravação nem convertida para H.264."); return; }
+    tlSetCompat(+cam.value);
+    toast("Este computador não exibe o formato original desta câmera (provavelmente H.265). Convertendo para H.264…");
+    current = null;
+    playLocal(t);
+  });
   vid.addEventListener("timeupdate", () => setCursor(+vid.dataset.start + vid.currentTime));
   vid.addEventListener("ended", () => {
     const i = data.segments.findIndex((s) => s.path === current);
@@ -196,7 +218,7 @@ routes["gravacoes"] = async (params) => {
       toast(isDvr() ? "Baixando do DVR/NVR… (leva o tempo do próprio trecho)" : "Gerando arquivo…");
       const r = isDvr()
         ? await api(`/api/cameras/${cam.value}/dvr/export?start=${toTs(from)}&end=${toTs(to)}`)
-        : await api("/api/recordings/export", { method: "POST", body: { camera_id: +cam.value, start: toTs(from), end: toTs(to) } });
+        : await api("/api/recordings/export", { method: "POST", body: { camera_id: +cam.value, start: toTs(from), end: toTs(to), h264: $("#ex-h264", el).checked } });
       const blob = await r.blob();
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
@@ -206,6 +228,11 @@ routes["gravacoes"] = async (params) => {
     } catch (e) { showError(e); } finally { btn.disabled = false; }
   });
 
+  // câmera cujo formato este computador não exibe: a exportação já sai compatível
+  const syncH264 = () => { $("#ex-h264", el).checked = TL_COMPAT.has(+cam.value); };
+  cam.addEventListener("change", syncH264);
+  vid.addEventListener("error", syncH264);
+  syncH264();
   fillSources();
   await load();
   if (params.get("ts")) (isDvr() ? playDvr : playLocal)(+params.get("ts"));

@@ -1172,7 +1172,8 @@ def list_recordings(camera_id: int, date: str | None = None, ctx=need("playback.
 
 
 @app.get("/media/recordings/{cam}/{day}/{name}")
-def recording_file(cam: str, day: str, name: str, ctx=need("playback.view")):
+def recording_file(cam: str, day: str, name: str, h264: int = 0, ss: float = 0, ctx=need("playback.view")):
+    """Trecho gravado. h264=1: versão compatível (convertida para H.264) para quem não toca o formato original."""
     if cam.isdigit():
         ctx.check_camera(int(cam))
     elif ctx.camera_ids() is not None:
@@ -1183,6 +1184,14 @@ def recording_file(cam: str, day: str, name: str, ctx=need("playback.view")):
         raise HTTPException(400)
     if not p.exists():
         raise HTTPException(404)
+    if h264:
+        from . import compat
+
+        try:
+            body = compat.stream(p, max(0.0, ss))
+        except compat.CompatError as e:
+            raise HTTPException(503, f"Não foi possível converter a gravação para H.264: {e}")
+        return StreamingResponse(body, media_type="video/mp4", headers={"Cache-Control": "no-store"})
     return FileResponse(p, media_type="video/mp4")
 
 
@@ -1190,6 +1199,7 @@ class ExportIn(BaseModel):
     camera_id: int
     start: float
     end: float
+    h264: bool = False     # converte para H.264 (abre em qualquer computador); senão, formato original
 
 
 @app.post("/api/recordings/export")
@@ -1198,7 +1208,7 @@ def export_clip(body: ExportIn, ctx=need("recordings.export")):
     ctx.check_camera(body.camera_id)
     auditoria.log_action(ctx, "video_exportado", str(body.camera_id),
                          {"inicio": datetime.fromtimestamp(body.start).isoformat(),
-                          "fim": datetime.fromtimestamp(body.end).isoformat()})
+                          "fim": datetime.fromtimestamp(body.end).isoformat(), "h264": body.h264})
     if body.end <= body.start or body.end - body.start > 3 * 3600:
         raise HTTPException(400, "Intervalo inválido (máximo 3 horas)")
     segs = db.query("SELECT * FROM recordings WHERE camera_id = ? AND end_ts >= ? AND start_ts <= ? "
@@ -1208,17 +1218,34 @@ def export_clip(body: ExportIn, ctx=need("recordings.export")):
     out_dir = config.DATA_DIR / "exports"
     out_dir.mkdir(exist_ok=True)
     lst = out_dir / f"list_{int(time.time() * 1000)}.txt"
-    lst.write_text("".join(f"file '{(config.RECORDINGS_DIR / s['path']).as_posix()}'\n" for s in segs))
     offset = max(0.0, body.start - segs[0]["start_ts"])
+    # Cópia direta: "inpoint" no primeiro trecho faz o corte incluir o quadro-chave anterior (sem ele o vídeo
+    # sai vazio). Conversão para H.264: o FFmpeg decodifica tudo e corta no instante exato (-ss na saída).
+    entries = []
+    for i, s in enumerate(segs):
+        entries.append(f"file '{(config.RECORDINGS_DIR / s['path']).as_posix()}'\n")
+        if i == 0 and offset > 0 and not body.h264:
+            entries.append(f"inpoint {offset:.3f}\n")
+    lst.write_text("".join(entries))
     name = f"camera{body.camera_id}_{datetime.fromtimestamp(body.start):%Y%m%d_%H%M%S}.mp4"
     out = out_dir / name
+    cut = ["-ss", f"{offset:.2f}"] if body.h264 else []
     cmd = [config.FFMPEG, "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lst),
-           "-ss", f"{offset:.2f}", "-t", f"{body.end - body.start:.2f}", "-c", "copy",
+           *cut, "-t", f"{body.end - body.start:.2f}", "-c", "copy",
            "-movflags", "+faststart", str(out)]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=600, creationflags=recorder.NO_WINDOW)
+    if body.h264:
+        from . import compat
+
+        i = cmd.index("-c")
+        cmd[i:i + 2] = compat.export_args()
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=3600 if body.h264 else 600,
+                       creationflags=recorder.NO_WINDOW)
     lst.unlink(missing_ok=True)
     if r.returncode != 0 or not out.exists():
         raise HTTPException(500, f"Falha ao exportar: {r.stderr.strip()[-300:]}")
+    if out.stat().st_size < 2048:
+        out.unlink(missing_ok=True)
+        raise HTTPException(500, "O arquivo exportado ficou sem vídeo. Tente um intervalo um pouco maior.")
     return FileResponse(out, media_type="video/mp4", filename=name)
 
 

@@ -29,6 +29,14 @@ const TL_SVG = {
 };
 const tlIcon = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${TL_SVG[n]}</svg>`;
 
+// Câmeras cujas gravações este computador não consegue exibir no formato original (ex.: H.265).
+// Para elas o servidor converte para H.264 durante a reprodução. Fica guardado neste computador.
+// (este arquivo carrega antes do shell.js: usa o armazenamento local direto)
+const TL_COMPAT = new Set((() => { try { return JSON.parse(localStorage.getItem("vision.tl.h264") || "[]"); } catch { return []; } })());
+function tlSetCompat(id) { TL_COMPAT.add(id); try { localStorage.setItem("vision.tl.h264", JSON.stringify([...TL_COMPAT])); } catch { /* sem armazenamento */ } }
+function tlNoH264() { try { return !document.createElement("video").canPlayType('video/mp4; codecs="avc1.640028"'); } catch { return false; } }
+const TL_NO_CODEC = "Este Windows não tem o decodificador de vídeo H.264 (acontece nas edições \"N\" do Windows). Instale o \"Pacote de Recursos de Mídia\" (Media Feature Pack) da Microsoft e abra o Vision IA de novo.";
+
 class TileTimeline {
   // host: { stopLive(), startLive() } — o quadro entrega/retoma a transmissão ao vivo
   constructor(cam, host) {
@@ -56,6 +64,8 @@ class TileTimeline {
   }
 
   now() { return Date.now() / 1000 + this.skew; }
+
+  get compat() { return TL_COMPAT.has(this.cam.id); }
 
   // ------------------------------------------------------------------ montagem no quadro
   attach(tile) {
@@ -416,7 +426,7 @@ class TileTimeline {
     const offset = Math.max(0, ts - seg.start);
     const active = this.vids[this.cur];
     // mesma gravação já carregada: só reposiciona (sem baixar de novo)
-    if (active.dataset.path === seg.path && active.classList.contains("on") && active.readyState >= 1) {
+    if (!this.compat && active.dataset.path === seg.path && active.classList.contains("on") && active.readyState >= 1) {
       this.curSeg = seg;
       active.currentTime = offset;
       this.ts = ts;
@@ -431,7 +441,10 @@ class TileTimeline {
     try {
       await this.loadVideo(other, seg, offset, g);
     } catch (e) {
-      if (g === this.gen) this.videoFailed(other, e);
+      if (g === this.gen) {
+        if (e?.message === "codec" && !this.compat) { this.useCompat(ts, play); return; }
+        this.videoFailed(other, e);
+      }
       return;
     } finally { this.busy(false); }
     if (g !== this.gen) return;
@@ -455,19 +468,20 @@ class TileTimeline {
         vid.removeEventListener("error", onErr);
         err ? reject(err) : resolve();
       };
-      const wantSeek = offset > 0.05;
+      const compat = this.compat;
+      const wantSeek = !compat && offset > 0.05;
       const onMeta = () => { if (wantSeek) vid.currentTime = offset; };
       const onReady = () => { if (!wantSeek || vid.readyState >= 2) finish(); };
       const onErr = () => finish(new Error(vid.error?.code === 4 ? "codec" : "erro"));
-      const timer = setTimeout(() => finish(new Error("tempo esgotado")), 30000);
+      const timer = setTimeout(() => finish(new Error("tempo esgotado")), compat ? 60000 : 30000);
       vid.pause();
       vid.dataset.path = seg.path;
-      vid.dataset.start = String(seg.start);
+      vid.dataset.start = String(compat ? seg.start + offset : seg.start);
       vid.addEventListener("loadedmetadata", onMeta);
       vid.addEventListener(wantSeek ? "seeked" : "loadeddata", onReady);
       vid.addEventListener("error", onErr);
       vid.defaultPlaybackRate = this.speed;
-      vid.src = `/media/recordings/${seg.path}`;
+      vid.src = compat ? `/media/recordings/${seg.path}?h264=1&ss=${offset.toFixed(2)}` : `/media/recordings/${seg.path}`;
       vid.load();
     });
   }
@@ -530,9 +544,20 @@ class TileTimeline {
     this.playLocal(t, this.playing, g);
   }
 
+  // O formato original não abriu neste computador: daqui em diante pede ao servidor a versão em H.264
+  useCompat(ts, play) {
+    if (tlNoH264()) { this.playing = false; this.showMsg(TL_NO_CODEC, { action: ["Voltar ao vivo", () => this.goLive()] }); this.ui(); return; }
+    tlSetCompat(this.cam.id);
+    this.preloaded = null;
+    const g = ++this.gen;
+    this.showMsg("Este computador não exibe o formato original desta câmera (provavelmente H.265). Convertendo para H.264…");
+    setTimeout(() => { if (g === this.gen) { this.hideMsg(); this.playLocal(ts, play, g); } }, 400);
+  }
+
   videoFailed(vid, e) {
     if (this.mode !== "play" || this.source !== "local") return;
     const codec = vid.error?.code === 4 || e?.message === "codec";
+    if (codec && !this.compat) { this.useCompat(this.ts, this.playing); return; }
     if (!codec && this.errs < 2) {     // reconexão automática: tenta de novo a partir do ponto em que estava
       this.errs++;
       const g = ++this.gen, t = this.ts;
@@ -541,7 +566,7 @@ class TileTimeline {
       return;
     }
     this.playing = false;
-    this.showMsg(codec ? "Este computador não consegue exibir o formato desta gravação (por exemplo H.265). Configure a câmera em H.264 ou use a origem Gravador."
+    this.showMsg(codec && tlNoH264() ? TL_NO_CODEC : codec ? "Não foi possível exibir esta gravação nem convertida para H.264. Tente a origem Gravador."
       : "Não foi possível reproduzir esta gravação.", { action: ["Voltar ao vivo", () => this.goLive()] });
     this.ui();
   }

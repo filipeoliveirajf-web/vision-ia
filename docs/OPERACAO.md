@@ -96,6 +96,23 @@ lista tudo com filtros por câmera, período, categoria, operador e texto; **Abr
 quadro e começa a reprodução no horário salvo. Cada operador edita e exclui os seus; quem tem a permissão
 *markers.manage* (supervisores e administradores) mexe nos de todos. Criação, alteração e exclusão ficam na auditoria.
 
+## Gravações em H.265 que não abrem no computador
+
+Muitas câmeras (Intelbras, Hikvision) vêm configuradas em **H.265/H.265+**. O navegador e o Vision IA Cliente
+(Edge/WebView2) normalmente não exibem H.265 no Windows. O Vision IA resolve sozinho: quando um trecho não abre,
+o reprodutor avisa "Convertendo para H.264…" e pede ao servidor a versão compatível. O servidor converte em fluxo, a
+partir do instante escolhido (o vídeo começa em 1 a 2 segundos), usando o codificador da placa de vídeo se ele
+passou no teste de hardware, ou o processador. A gravação original não é alterada. O computador lembra quais
+câmeras precisam disso e, nas próximas vezes, já pede direto a versão compatível.
+
+- Avançar e retroceder funcionam normalmente; em velocidades acima de 2x a conversão pode não acompanhar.
+- Até 6 conversões simultâneas por servidor. Para muitas estações assistindo gravações ao mesmo tempo, o ideal
+  continua sendo configurar as câmeras em **H.264**.
+- **Exportar trecho:** a opção *Compatível (H.264)* gera um arquivo que abre em qualquer computador e no WhatsApp.
+  Ela já vem marcada para câmeras em H.265. Desmarcada, o arquivo sai no formato original da câmera.
+- Se aparecer o aviso de que o Windows não tem o decodificador H.264, é uma edição "N" do Windows: instale o
+  *Pacote de Recursos de Mídia* (Media Feature Pack) da Microsoft.
+
 ## Reprodução das gravações do DVR/NVR (Intelbras NVD, Hikvision)
 
 Em **Reprodução**, escolha a câmera e, em "Gravações de", o **Gravador**. Funciona para:
