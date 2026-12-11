@@ -32,6 +32,10 @@ EVENT_TYPES = {
     "processamento_atraso": "Atraso no processamento da IA",
     "licenca_vencendo": "Licença perto do vencimento",
     "veiculo_divergencia": "Veículo diferente do cadastro (conferir)",
+    "servico_falhou": "Serviço interno do servidor com problema",
+    "servico_recuperado": "Serviço interno do servidor recuperado",
+    "backup_falhou": "Backup não concluído",
+    "atualizacao_revertida": "Atualização revertida automaticamente",
 }
 
 # Gravidade (a mesma usada na interface): "alta" conta como alerta no Painel Principal
@@ -40,7 +44,8 @@ SEVERITY = {
     "gravacao_falha": "alta", "disco_cheio": "alta", "placa_nao_autorizada": "alta",
     "lotacao": "media", "permanencia": "media", "rosto_desconhecido": "media", "placa_monitorada": "media",
     "servidor_sobrecarga": "media", "processamento_atraso": "media", "licenca_vencendo": "media",
-    "veiculo_divergencia": "media",
+    "veiculo_divergencia": "media", "servico_falhou": "alta", "backup_falhou": "alta", "atualizacao_revertida": "alta",
+    "servico_recuperado": "baixa",
     "linha": "baixa", "placa": "baixa", "rosto_conhecido": "baixa", "camera_online": "baixa",
 }
 ALERT_TYPES = [k for k, v in SEVERITY.items() if v == "alta"]
@@ -52,7 +57,8 @@ CATEGORY = {
     "rosto_conhecido": "face", "rosto_bloqueado": "face", "rosto_desconhecido": "face",
     "camera_offline": "dispositivo", "camera_online": "dispositivo", "gravacao_falha": "dispositivo",
     "disco_cheio": "sistema", "servidor_sobrecarga": "sistema", "processamento_atraso": "sistema",
-    "licenca_vencendo": "sistema",
+    "licenca_vencendo": "sistema", "servico_falhou": "sistema", "servico_recuperado": "sistema",
+    "backup_falhou": "sistema", "atualizacao_revertida": "sistema",
 }
 CATEGORIES = {"seguranca": "Segurança", "lpr": "Vision LPR", "face": "Vision Face", "fluxo": "Vision Flow",
               "dispositivo": "Dispositivos", "sistema": "Sistema"}
@@ -62,7 +68,7 @@ STATUSES = {"novo": "Novo", "em_atendimento": "Em atendimento", "encaminhado": "
             "resolvido": "Resolvido", "falso_positivo": "Falso positivo", "encerrado": "Encerrado"}
 CLOSED = ("resolvido", "falso_positivo", "encerrado")
 # Eventos informativos já nascem encerrados (não poluem a fila de atendimento)
-INFORMATIVE = {"placa", "linha", "camera_online", "rosto_conhecido"}
+INFORMATIVE = {"placa", "linha", "camera_online", "rosto_conhecido", "servico_recuperado"}
 
 _company_cache: dict[int, tuple[float, int | None]] = {}
 

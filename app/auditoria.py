@@ -36,7 +36,10 @@ ACTIONS = {
     "evento_status": "Atendimento de evento", "evento_encaminhado": "Evento encaminhado",
     "marcador_criado": "Marcador de gravação criado", "marcador_alterado": "Marcador alterado",
     "marcador_excluido": "Marcador excluído", "video_exportado": "Vídeo exportado", "captura_exportada": "Imagem (JPG) exportada", "relatorio_exportado": "Relatório exportado",
-    "configuracao": "Configuração alterada", "backup": "Backup", "retencao": "Limpeza por retenção",
+    "configuracao": "Configuração alterada", "backup": "Backup",
+    "atualizacao_conferida": "Pacote de atualização conferido", "atualizacao_recusada": "Pacote de atualização recusado",
+    "atualizacao_aplicada": "Atualização aplicada", "atualizacao_revertida": "Atualização revertida",
+    "servidor_reiniciado": "Servidor reiniciado pelo painel", "suporte_pacote": "Pacote de suporte gerado", "retencao": "Limpeza por retenção",
 }
 
 

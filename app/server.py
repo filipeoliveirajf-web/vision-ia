@@ -106,8 +106,7 @@ def _announce_loop():
 
 
 def start():
-    identity()
-    threading.Thread(target=_announce_loop, name="descoberta", daemon=True).start()
+    identity()  # a resposta à busca na rede roda como serviço vigiado (manutencao.start)
 
 
 # ------------------------------------------------------------------ estações conectadas

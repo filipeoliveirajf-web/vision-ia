@@ -368,7 +368,10 @@ def _loop(stop: threading.Event):
 
     psutil.cpu_percent(interval=None)
     last_store = last_lat = last_ret = 0.0
+    from . import servicos
+
     while not stop.wait(5 if not _last else SAMPLE_EVERY):
+        servicos.beat("saude")
         try:
             s = sample()
             _last = s
@@ -391,6 +394,7 @@ def _loop(stop: threading.Event):
 
 
 def start(stop: threading.Event):
+    """Liga a coleta fora do supervisor (ferramentas e testes). No servidor, manutencao.start registra o laço."""
     threading.Thread(target=_loop, args=(stop,), daemon=True, name="saude").start()
 
 

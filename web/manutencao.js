@@ -1,0 +1,183 @@
+"use strict";
+// Manutenção do servidor (1.1): serviços e estações no Painel do servidor; atualização offline assinada com reversão,
+// backup configurável e verificado, e pacote de suporte sem credenciais. Tudo local; sem nuvem.
+
+const MT_STATE = {
+  ok: ["ok", "Funcionando"], atencao: ["warn", "Atenção"], falhou: ["danger", "Com problema"],
+  reiniciando: ["warn", "Religando"], parado: ["", "Parado"],
+};
+const mtBadge = (s) => { const [c, t] = MT_STATE[s] || ["", s]; return `<span class="badge ${c}">${t}</span>`; };
+const mtWhen = (ts) => (ts ? new Date(ts * 1000).toLocaleString("pt-BR") : "—");
+function mtDur(s) {
+  if (s == null) return "—";
+  const d = Math.floor(s / 86400), hh = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+  return d ? `${d} d ${hh} h` : hh ? `${hh} h ${m} min` : `${m} min`;
+}
+const mtBps = (v) => (v == null ? "—" : `${fmtBytes(v)}/s`);
+
+// ------------------------------------------------------------------ blocos do Painel do servidor
+function mtServicesPanel(d) {
+  return panel("Serviços do servidor", "server", `
+    <p class="muted" style="font-size:12px;margin:0 0 8px">Cada serviço é vigiado: se parar por erro, é religado sozinho (com espera crescente) e o painel avisa.
+      Servidor ligado há <b>${mtDur(d.uptime)}</b> · versão <b>${esc(d.versao)}</b> · ${d.servidor.supervisionado ? "sob o supervisor do Windows (volta sozinho se cair)" : "<span style='color:var(--warn)'>sem supervisor (não volta sozinho se cair)</span>"}.</p>
+    ${table([["label", "Serviço", (v, r) => `<b>${esc(v)}</b>${r.description ? `<div class="muted" style="font-size:11px">${esc(r.description)}</div>` : ""}`],
+      ["state", "Estado", (v) => mtBadge(v)], ["detail", "Detalhe", (v, r) => `<span class="muted" style="font-size:12px">${esc(v || (r.last_error && r.restarts ? r.last_error : ""))}</span>`],
+      ["restarts", "Religações", (v) => (v ? `<b>${v}</b>` : "0")], ["uptime", "Ligado há", (v, r) => (r.kind === "laço" ? mtDur(v) : "—")]], d.servicos)}`);
+}
+function mtStationsPanel(d) {
+  const st = d.estacoes;
+  return panel(`Estações conectadas (${st.filter((s) => s.online).length})`, "users", table([
+    ["station", "Estação", (v, r) => `<b>${esc(v || r.ip)}</b>${r.local ? ' <span class="badge">neste servidor</span>' : ""}`],
+    ["client", "Programa"], ["user", "Usuário"], ["ip", "Endereço"],
+    ["online", "Estado", (v) => (v ? '<span class="badge ok">Conectada</span>' : '<span class="badge">Sem sinal</span>')],
+    ["since", "Conectada desde", mtWhen]], st, "Nenhuma estação conectada agora."));
+}
+function mtNetworkPanel(d) {
+  const r = d.rede;
+  return panel("Rede", "pulse", `<div class="muted" style="font-size:13px;line-height:1.8">
+    <b>Endereços:</b> ${r.enderecos.map((a) => `<code>${esc(a)}:${r.porta}</code>`).join(" · ") || "—"}<br>
+    <b>Comunicação:</b> ${r.https ? '<span class="badge ok">HTTPS (criptografada)</span>' : '<span class="badge warn">HTTP (sem criptografia)</span>'}
+    <br><b>Busca automática pelas estações:</b> UDP ${r.descoberta_udp || "desligada"}<br>
+    <b>Painéis abertos em tempo real:</b> ${r.painel_em_tempo_real}<br>
+    <b>Tráfego agora:</b> ↑ ${mtBps(r.taxa?.enviado_bps)} · ↓ ${mtBps(r.taxa?.recebido_bps)} <span class="muted">(total desde que o Windows ligou: ↑ ${fmtBytes(r.total_enviado)} · ↓ ${fmtBytes(r.total_recebido)})</span><br>
+    <b>API:</b> ${r.api.avg_ms} ms em média · ${fmtNum(r.api.requests)} requisições · ${r.api.errors} erro(s)</div>
+    ${r.aviso ? `<p style="color:var(--warn);font-size:12px;margin-top:8px">${esc(r.aviso)}</p>` : ""}`);
+}
+function mtAlertsPanel(d) {
+  const b = d.backup;
+  return panel("Alertas técnicos (7 dias)", "bell", `
+    ${b.problema ? `<p style="color:var(--warn);font-size:13px;margin:0 0 8px">⚠ Backup: ${esc(b.problema)}</p>` : '<p class="muted" style="font-size:12px;margin:0 0 8px">Backup em dia.</p>'}
+    ${table([["ts", "Quando", mtWhen], ["title", "Alerta"], ["priority", "Prioridade", (v) => prioBadge(v)]], d.alertas, "Nenhum alerta técnico nos últimos 7 dias.")}`);
+}
+
+// ------------------------------------------------------------------ módulo Manutenção
+routes["manutencao"] = async () => {
+  const el = h(`<div class="stack" style="max-width:1200px"><div id="mt-up"></div><div id="mt-bk"></div><div id="mt-su"></div></div>`);
+  page().append(el);
+
+  // ---------------- atualização
+  const loadUpdate = async () => {
+    const v = await api("/api/atualizacao");
+    const st = v.estado;
+    const stText = { aplicada: "aplicada, aguardando reinício e confirmação", confirmada: "confirmada (funcionando)", revertida: "revertida", revertida_automaticamente: "revertida automaticamente (a versão nova não conseguiu iniciar)" };
+    const p = panel("Atualização do servidor (offline)", "download", `
+      <p class="muted" style="font-size:13px;margin-top:0">Versão instalada: <b>${esc(v.versao)}</b>. Receba o arquivo <code>.vupd</code> do fornecedor e envie aqui. O servidor confere a <b>assinatura</b> e o <b>SHA-256</b> de cada arquivo antes de aceitar, faz um <b>backup</b>, guarda a versão anterior e permite <b>reverter</b>. Se a versão nova não conseguir iniciar, o supervisor volta sozinho para a anterior.</p>
+      ${st && st.status ? `<div class="mt-box"><b>Última atualização:</b> ${esc(st.de || "?")} → ${esc(st.para || "?")} · ${esc(stText[st.status] || st.status)} · ${mtWhen(st.aplicada_em)}${st.backup ? ` · backup <code>${esc(st.backup)}</code>` : ""}</div>` : ""}
+      ${v.aviso_reinicio ? `<p style="color:var(--warn);font-size:12px">${esc(v.aviso_reinicio)}</p>` : ""}
+      <div class="row-actions" style="margin:10px 0;align-items:center">
+        <input type="file" id="mt-file" accept=".vupd,.zip">
+        <label class="inline muted" style="font-size:12px"><input type="checkbox" id="mt-old"> permitir versão mais antiga</label>
+        <button class="primary" id="mt-send">Enviar e conferir</button>
+      </div>
+      <div id="mt-pk">${v.pacotes.length ? table([["versao", "Versão", (x) => `<b>${esc(x)}</b>`], ["notas", "Notas"], ["arquivos", "Arquivos"], ["bytes", "Tamanho", fmtBytes],
+        ["enviado_em", "Enviado", mtWhen], ["id", "", (id) => `<button class="btn" data-apply="${esc(id)}">Aplicar</button> <button class="btn" data-drop="${esc(id)}">Descartar</button>`]], v.pacotes) : '<div class="muted" style="font-size:12px">Nenhum pacote conferido aguardando.</div>'}</div>
+      <div class="row-actions" style="margin-top:12px">
+        <button class="btn" id="mt-rb" ${v.pode_reverter ? "" : "disabled"}>Reverter a última atualização</button>
+        <button class="btn" id="mt-rs">Reiniciar o servidor</button>
+      </div>
+      ${v.historico.length ? `<h4 style="margin:14px 0 6px">Histórico</h4>${table([["ts", "Quando", mtWhen], ["acao", "Ação"], ["de", "De"], ["para", "Para"], ["por", "Por"]], v.historico)}` : ""}`);
+    $("#mt-up", el).replaceChildren(p);
+    paintIcons(p);
+    $("#mt-send", p).addEventListener("click", async (e) => {
+      const f = $("#mt-file", p).files[0];
+      if (!f) return toast("Escolha o arquivo .vupd", "alta");
+      e.target.disabled = true;
+      try {
+        const fd = new FormData(); fd.append("file", f);
+        const m = await api(`/api/atualizacao/pacote?permitir_antiga=${$("#mt-old", p).checked}`, { method: "POST", body: fd });
+        toast(`Pacote ${m.versao} conferido: assinatura válida`);
+      } catch (err) { showError(err); }
+      await loadUpdate();
+    });
+    p.addEventListener("click", async (e) => {
+      const ap = e.target.closest("[data-apply]"), dr = e.target.closest("[data-drop]");
+      try {
+        if (ap && confirm("Aplicar esta atualização?\n\nSerá feito um backup antes. Depois é preciso reiniciar o servidor (as câmeras ficam alguns segundos sem gravar).")) {
+          const r = await api(`/api/atualizacao/${ap.dataset.apply}/aplicar`, { method: "POST" });
+          toast(`Atualização ${r.versao} aplicada. Reinicie o servidor para concluir.`);
+          await loadUpdate();
+        } else if (dr) { await api(`/api/atualizacao/${dr.dataset.drop}`, { method: "DELETE" }); await loadUpdate(); }
+      } catch (err) { showError(err); await loadUpdate(); }
+    });
+    $("#mt-rb", p).addEventListener("click", async () => {
+      if (!confirm("Voltar os arquivos da versão anterior? Depois é preciso reiniciar o servidor.")) return;
+      try { await api("/api/atualizacao/reverter", { method: "POST" }); toast("Versão anterior restaurada. Reinicie o servidor."); } catch (err) { showError(err); }
+      await loadUpdate();
+    });
+    $("#mt-rs", p).addEventListener("click", async () => {
+      if (!confirm("Reiniciar o servidor agora? Todas as estações perdem a conexão por alguns segundos e reconectam sozinhas.")) return;
+      try { const r = await api("/api/atualizacao/reiniciar", { method: "POST" }); toast(r.mensagem); } catch (err) { showError(err); }
+    });
+  };
+
+  // ---------------- backup
+  const loadBackup = async () => {
+    const [b, list] = await Promise.all([api("/api/backup/config"), api("/api/backups")]);
+    const c = b.config, u = b.ultimo;
+    const p = panel("Backup", "folder", `
+      <p class="muted" style="font-size:13px;margin-top:0">Cada backup é <b>conferido</b> logo depois de feito (arquivo íntegro e banco abrindo). Inclui banco, chave de cifragem das senhas, licença e fotos do cadastro facial: guarde em local seguro. Para restaurar, use o atalho <b>Restaurar backup do Vision IA</b> com o serviço parado.</p>
+      ${b.problema ? `<p style="color:var(--warn);font-size:13px">⚠ ${esc(b.problema)}</p>` : ""}
+      ${u ? `<div class="mt-box">Último: ${mtWhen(u.ts)} · ${u.ok ? `<span class="badge ok">verificado</span> ${fmtBytes(u.tamanho)}${u.copiado_para ? ` · copiado para <code>${esc(u.copiado_para)}</code>` : ""}` : `<span class="badge danger">falhou</span> ${esc(u.erro || "")}`}</div>` : ""}
+      <form id="mt-bf" class="mt-form">
+        <label class="inline"><input type="checkbox" name="ativo" ${c.ativo ? "checked" : ""}> Backup automático diário</label>
+        <label>Horário <input type="time" name="hora" value="${esc(c.hora)}" required></label>
+        <label>Manter os últimos <input type="number" name="manter" min="1" max="365" value="${c.manter}" style="width:70px"> backups</label>
+        <label style="flex:1;min-width:260px">Segunda cópia em (pasta completa, disco externo ou rede) <input name="destino" value="${esc(c.destino || "")}" placeholder="D:\\Backups\\VisionIA   ou   \\\\servidor\\backup"></label>
+        <button class="btn">Salvar</button>
+      </form>
+      <div class="row-actions" style="margin:10px 0"><button class="primary" id="mt-bnow">Fazer backup agora</button></div>
+      ${table([["name", "Arquivo"], ["ts", "Data", (v) => mtWhen(v)], ["size", "Tamanho", fmtBytes],
+        ["name", "", (n) => `<button class="btn" data-ver="${esc(n)}">Verificar</button> <a href="/api/backups/${encodeURIComponent(n)}" download>Baixar</a>`]], list.slice(0, 8), "Nenhum backup ainda.")}
+      <div id="mt-vr" class="muted" style="font-size:12px;margin-top:8px"></div>`);
+    $("#mt-bk", el).replaceChildren(p);
+    paintIcons(p);
+    $("#mt-bf", p).addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      try {
+        await api("/api/backup/config", { method: "PUT", body: { ativo: f.get("ativo") === "on", hora: f.get("hora"), manter: Number(f.get("manter")), destino: f.get("destino") || "" } });
+        toast("Configuração do backup salva");
+      } catch (err) { showError(err); }
+      await loadBackup();
+    });
+    $("#mt-bnow", p).addEventListener("click", async (e) => {
+      e.target.disabled = true; e.target.textContent = "Fazendo e conferindo…";
+      try { await api("/api/backup/agora", { method: "POST" }); toast("Backup feito e verificado"); } catch (err) { showError(err); }
+      await loadBackup();
+    });
+    p.addEventListener("click", async (e) => {
+      const b = e.target.closest("[data-ver]");
+      if (!b) return;
+      try {
+        const r = await api(`/api/backups/${encodeURIComponent(b.dataset.ver)}/verificar`, { method: "POST" });
+        $("#mt-vr", p).innerHTML = r.ok
+          ? `<span class="badge ok">Íntegro</span> ${esc(r.arquivo)}: ${r.tabelas} tabelas, ${r.usuarios} usuário(s)${r.chave_incluida ? ", com a chave de cifragem" : ""}${r.licenca_incluida ? " e a licença" : ""}.${r.aviso ? ` <span style="color:var(--warn)">${esc(r.aviso)}</span>` : ""}`
+          : `<span class="badge danger">Com problema</span> ${esc(r.arquivo)}: ${esc(r.erro)}`;
+      } catch (err) { showError(err); }
+    });
+  };
+
+  // ---------------- suporte
+  const su = panel("Pacote de suporte", "report", `
+    <p class="muted" style="font-size:13px;margin-top:0">Gera um arquivo <code>.zip</code> para enviar ao suporte: versões, estado dos serviços, hardware, contagem de registros, câmeras e configuração <b>sem usuário, senha ou tokens</b> e o final dos logs com dados sensíveis (senhas, placas, CPF, e-mails) trocados por <code>***</code>.
+      <b>Não inclui</b> banco de dados, gravações, fotos, rostos nem chaves. O arquivo traz um LEIA-ME com a lista exata.</p>
+    <button class="primary" id="mt-su-go">Gerar pacote de suporte</button>`);
+  $("#mt-su", el).replaceChildren(su);
+  paintIcons(su);
+  $("#mt-su-go", su).addEventListener("click", async (e) => {
+    e.target.disabled = true;
+    try {
+      const r = await api("/api/suporte/pacote", { method: "POST" });
+      const blob = await r.blob();
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = (r.headers.get("content-disposition") || "").match(/filename="([^"]+)"/)?.[1] || "vision-ia-suporte.zip";
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      toast("Pacote de suporte gerado");
+    } catch (err) { showError(err); }
+    e.target.disabled = false;
+  });
+
+  await Promise.all([loadUpdate(), loadBackup()]);
+};

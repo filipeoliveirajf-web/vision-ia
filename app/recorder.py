@@ -159,8 +159,11 @@ def _delete(rec: dict):
 
 def maintenance_loop(stop: threading.Event):
     last_retention = 0.0
+    from . import servicos
+
     full = True  # na primeira volta confere todas as pastas (arquivos de antes de reiniciar)
     while not stop.is_set():
+        servicos.beat("gravacao")
         try:
             index_recordings(full)
             from . import capturas

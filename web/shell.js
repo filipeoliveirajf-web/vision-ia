@@ -4,6 +4,7 @@
 
 // ------------------------------------------------------------------ ícones (desenho próprio, traço)
 const ICONS = {
+  download: '<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14"/>',
   eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3.2"/>',
   bookmark: '<path d="M6.5 3.5h11v17l-5.5-4-5.5 4z"/>',
   play: '<circle cx="12" cy="12" r="9.5"/><path d="M10 8.2v7.6l6-3.8z" fill="currentColor"/>',
@@ -198,6 +199,7 @@ const MODULES = {
   analytics: { title: "Movimentação", icon: "pulse", sub: "Pessoas e veículos por hora", perm: "dashboard.view" },
   relatorios: { title: "Relatórios", icon: "report", sub: "Indicadores e exportação PDF, Excel e CSV", perm: "reports.view" },
   servidores: { title: "Painel do servidor", icon: "server", sub: "CPU, GPU, memória, disco, fps e filas", perm: "servers.view" },
+  manutencao: { title: "Manutenção", icon: "download", sub: "Atualização offline, reversão, backup e pacote de suporte", perm: "settings.manage" },
   empresas: { title: "Clientes", icon: "building", sub: "Contratos, câmeras e módulos de cada cliente", perm: "companies.manage" },
   usuarios: { title: "Usuários", icon: "users", sub: "Perfis, permissões e sessões", perm: "users.view" },
   licenciamento: { title: "Licenciamento", icon: "key", sub: "Licença, módulos e limites", perm: "license.view" },
@@ -222,7 +224,7 @@ const NAVS = {
   servidor: [
     [null, ["servidores"]],
     ["Comercial", ["empresas", "licenciamento"]],
-    ["Infraestrutura", ["cameras", "gravadores", "dispositivos", "analiticos", "veiculos_admin", "sistema"]],
+    ["Infraestrutura", ["cameras", "gravadores", "dispositivos", "analiticos", "veiculos_admin", "manutencao", "sistema"]],
     ["Acesso e segurança", ["usuarios", "auditoria"]],
     ["Suporte", ["conta", "ajuda", "sobre"]],
   ],
@@ -262,7 +264,7 @@ const HOME_GROUPS = [
   ["Monitoramento", ["painel", "visualizacao", "gravacoes", "marcadores", "eventos"], ""],
   ["Inteligência", ["pessoas", "placas", "contagem", "heatmap", "analytics", "relatorios"], ""],
   ["Dispositivos", ["cameras", "gravadores", "dispositivos", "analiticos"], "dark"],
-  ["Gestão", ["servidores", "empresas", "usuarios", "licenciamento", "auditoria", "sistema"], "dark"],
+  ["Gestão", ["servidores", "manutencao", "empresas", "usuarios", "licenciamento", "auditoria", "sistema"], "dark"],
   ["Suporte", ["conta", "ajuda", "sobre"], "dark"],
 ];
 // Visível: sem permissão exigida, com permissão, ou com permissão mas sem licença (bloqueado)

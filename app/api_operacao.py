@@ -758,7 +758,7 @@ def report_export(kind: str, start: str | None = None, end: str | None = None, f
 BACKUP_DIR = config.DATA_DIR / "backups"
 
 
-def make_backup(note: str = "") -> dict:
+def make_backup(note: str = "", keep: int = 14) -> dict:
     """Cópia consistente do banco + chave de cifragem + licença + fotos do cadastro facial."""
     import sqlite3
 
@@ -785,7 +785,7 @@ def make_backup(note: str = "") -> dict:
                                              ensure_ascii=False))
     tmp_db.unlink(missing_ok=True)
     # Mantém os 14 mais recentes
-    olds = sorted(BACKUP_DIR.glob("vision-ia-backup_*.zip"))[:-14]
+    olds = sorted(BACKUP_DIR.glob("vision-ia-backup_*.zip"))[:-max(1, keep)]
     for f in olds:
         f.unlink(missing_ok=True)
     return {"name": name, "size": path.stat().st_size}
@@ -847,19 +847,21 @@ def restore(zip_path: str) -> str:
 
 
 def backup_loop(stop):
-    """Backup automático diário (03:30)."""
-    last_day = None
-    while not stop.wait(300):
-        now = datetime.now()
-        if now.hour == 3 and now.minute >= 30 and last_day != now.date():
-            last_day = now.date()
-            try:
-                r = make_backup("automático")
-                auditoria.log_action(None, "backup", r["name"], {"automatico": True})
-            except Exception:  # noqa: BLE001
-                import logging
+    """Backup automático no horário configurado (padrão 03:30), conferido e com aviso se falhar."""
+    from . import manutencao, servicos
 
-                logging.getLogger("vms.backup").exception("backup automático")
+    last_day = None
+    while not stop.wait(60):
+        servicos.beat("backup")
+        cfg = manutencao.backup_settings()
+        if not cfg["ativo"]:
+            continue
+        now = datetime.now()
+        hh, mm = (int(x) for x in cfg["hora"].split(":"))
+        if (now.hour, now.minute) >= (hh, mm) and last_day != now.date():
+            last_day = now.date()
+            r = manutencao.run_scheduled_backup("automático")
+            auditoria.log_action(None, "backup", r.get("name", "-"), {"automatico": True, "ok": r["ok"]}, ok=r["ok"])
 
 
 _ = (auth, need_any)  # reexportados para outros módulos

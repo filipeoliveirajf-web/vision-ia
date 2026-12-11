@@ -72,3 +72,19 @@ python scripts/licencas.py ver arquivo.vlic --pasta ../fornecedor-vision-ia
 Observação: um sistema que roda no computador do cliente pode, em tese, ser modificado por quem tiver
 acesso de administrador à máquina. A assinatura impede licenças falsas e alteradas, mas não substitui
 um contrato de licença de uso.
+
+## Pacote de atualização offline (.vupd)
+
+Para levar uma versão nova a um servidor sem internet, gere um pacote assinado com a mesma chave privada das licenças
+(`chave_privada.pem`, **nunca** no repositório nem no instalador do cliente):
+
+```
+python scripts/fornecedor_gerar_atualizacao.py --chave C:\fornecedor-vision-ia\chave_privada.pem ^
+    --saida VisionIA-1.1.1.vupd --versao 1.1.1 --minima 1.1.0 --notas "o que mudou" [--remover app/antigo.py] [--com-modelos]
+```
+
+Sem `--versao` usa a de `app/config.py`. O pacote leva `app/`, `web/`, `docs/`, `scripts/` e os iniciadores (sem este
+manual, sem as ferramentas do fornecedor e sem a chave pública), com o SHA-256 de cada arquivo no manifesto assinado. O
+script imprime o SHA-256 do pacote: envie-o ao cliente por outro canal para ele conferir. Entrega: o cliente envia o
+arquivo em *Manutenção → Atualização*. Mudanças no Python embutido, FFmpeg, executáveis ou na chave pública exigem o
+instalador completo. Teste sempre o pacote num servidor de homologação antes de enviar ao cliente.

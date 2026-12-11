@@ -223,3 +223,44 @@ pela política e o volume por hora e por origem. Alterações do limite e testes
 Eventos, leituras de placa, entradas/saídas, fluxo, disponibilidade das câmeras, resumo gerencial,
 correções de placa e auditoria, por período, em **PDF, Excel (.xlsx) ou CSV**. Toda exportação fica
 registrada na auditoria.
+
+## Manutenção do servidor (1.1)
+
+Tudo roda na rede local, sem nuvem. Ficam no **ambiente Servidor**: *Painel do servidor* (leitura, perfis com `servers.view`)
+e *Manutenção* (somente o superadministrador).
+
+**Serviços vigiados.** O servidor roda laços internos (manutenção das gravações, saúde e métricas, backup, resposta à
+busca na rede) e verificações (banco, espaço em disco, leitores de câmera, motor de IA, identificação de veículos).
+Se um laço morrer por erro, é **religado sozinho** com espera crescente (5 s, 10 s, 20 s… até 2 min); depois de 5
+falhas seguidas desiste por 10 minutos e gera o alerta técnico *Serviço interno com problema* (e *recuperado* quando
+volta). Um laço **travado** (vivo, sem sinal de vida) só é sinalizado: uma thread do Python não pode ser encerrada à
+força com segurança. Quem reinicia o servidor inteiro quando ele cai é o supervisor do Windows (`vision_ia.py`).
+O painel mostra, para cada serviço: estado, detalhe, religações e tempo ligado; também as **estações conectadas**
+(programa, usuário, endereço), a **rede** (endereços, HTTP/HTTPS, tráfego, tempo da API) e os **alertas técnicos** dos
+últimos 7 dias.
+
+**Backup.** Horário, quantidade guardada e uma **segunda cópia** (disco externo ou pasta de rede, caminho completo) são
+configuráveis. Todo backup é **conferido** logo depois (zip íntegro e `PRAGMA integrity_check` no banco). Se falhar, ou
+passar de 36 h sem backup, o painel avisa e o evento *Backup não concluído* é gerado. O botão *Verificar* confere
+qualquer backup guardado. A restauração continua pelo terminal com o serviço parado (`vision_ia.py --restaurar`).
+
+**Atualização offline assinada.** O fornecedor gera um pacote `.vupd` (ver `LICENCIAMENTO_FORNECEDOR.md`). Em *Manutenção*
+o superadministrador envia o arquivo; o servidor confere a **assinatura Ed25519** (a mesma chave das licenças, com
+prefixo próprio), o **SHA-256 de cada arquivo**, a versão (precisa ser mais nova e atender à versão mínima) e os
+**caminhos** (só `app`, `web`, `docs`, `scripts`, `models` e os dois iniciadores; nada de `..`, caminho absoluto,
+executáveis ou DLL). Ao aplicar: backup do banco, cópia dos arquivos antigos (as 3 últimas versões ficam em
+`data\atualizacoes`), troca de cada arquivo de forma atômica; se a cópia falhar no meio, volta tudo. Depois vem o
+**reinício** (botão no painel; o supervisor sobe o servidor de novo, sem contar como falha).
+- **Reverter**: devolve os arquivos da versão anterior (e remove os que a atualização criou); exige novo reinício.
+- **Reversão automática**: se a versão atualizada cair duas vezes seguidas antes de completar ~3 minutos de uso, o
+  supervisor restaura sozinho a versão anterior e o painel gera o alerta *Atualização revertida*. A lógica fica no
+  próprio `vision_ia.py` (já em memória no supervisor), que só usa a biblioteca padrão: funciona mesmo que a
+  atualização tenha quebrado um módulo do servidor.
+- Atualização **não** troca o Python embutido, o FFmpeg nem executáveis: nesses casos use o instalador completo.
+  Se o servidor não estiver sob o supervisor (ex.: execução manual), o painel avisa que o reinício é manual.
+
+**Pacote de suporte.** Um `.zip` com versões, estado dos serviços, hardware, contagem de linhas por tabela, câmeras (sem
+usuário, senha nem parâmetros do endereço), configuração com valores sensíveis ocultos, nomes (não valores) das
+configurações guardadas, contagem de eventos e o final dos logs, onde senhas, tokens, `Authorization`, placas, CPF e
+e-mails viram `***`. **Não inclui** banco, gravações, fotos, rostos, `secret.key` nem a licença. O LEIA-ME do pacote
+lista o que entra e o que não entra. Cada geração fica na auditoria.

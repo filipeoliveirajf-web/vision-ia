@@ -1,0 +1,530 @@
+"""Manutenção do servidor local: painel (serviços, estações, rede, alertas), backup configurável e verificado,
+atualização offline assinada com reversão e pacote de suporte sem credenciais.
+
+Tudo funciona na rede local, sem nuvem. Ações que mudam o servidor (backup, atualização, reinício) exigem o
+superadministrador e ficam na auditoria.
+"""
+from __future__ import annotations
+
+import io
+import json
+import logging
+import os
+import platform
+import re
+import shutil
+import sqlite3
+import sys
+import tempfile
+import threading
+import time
+import zipfile
+from datetime import datetime
+from pathlib import Path
+
+from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+
+from . import atualizacao, auditoria, config, db, events, saude, servicos
+from .acesso import need
+
+log = logging.getLogger("vms.manutencao")
+router = APIRouter()
+STARTED = time.time()
+
+BACKUP_KEY = "backup:config"
+BACKUP_LAST = "backup:ultimo"
+
+
+# ------------------------------------------------------------------ configuração guardada (tabela settings)
+def _get(key: str, default):
+    row = db.one("SELECT value FROM settings WHERE key = ?", (key,))
+    if not row:
+        return default
+    try:
+        v = json.loads(row["value"])
+        return {**default, **v} if isinstance(default, dict) and isinstance(v, dict) else v
+    except ValueError:
+        return default
+
+
+def _set(key: str, value):
+    db.execute("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+               (key, json.dumps(value, ensure_ascii=False)))
+
+
+def _superadmin(ctx):
+    if not ctx.superadmin:
+        raise HTTPException(403, "Somente o superadministrador")
+
+
+# ------------------------------------------------------------------ serviços supervisionados
+def _probe_db():
+    t = time.perf_counter()
+    db.one("SELECT 1 AS x")
+    ms = (time.perf_counter() - t) * 1000
+    return ms < 2000, f"respondeu em {ms:.1f} ms"
+
+
+def _probe_storage():
+    try:
+        u = shutil.disk_usage(config.RECORDINGS_DIR if config.RECORDINGS_DIR.exists() else config.DATA_DIR)
+    except OSError as e:
+        return False, f"disco inacessível: {e}"
+    free_pct = u.free / u.total * 100
+    return free_pct >= 2, f"{free_pct:.0f}% livre ({u.free // 2**30} GB)"
+
+
+def _probe_cameras():
+    from .camera import manager
+
+    ws = list(manager.workers.values())
+    on = sum(1 for w in ws if w.online)
+    dead = sum(1 for w in ws if not w.reader.is_alive())
+    if dead:
+        return False, f"{dead} leitor(es) de câmera parado(s)"
+    return True, f"{on} de {len(ws)} com imagem"
+
+
+def _probe_ai():
+    from .analytics import AIService
+
+    d = AIService._detector
+    if d is None:
+        return True, "carrega no primeiro uso"
+    return True, f"{d.provider}, {d.plan.workers} sessão(ões)"
+
+
+def _probe_vehicles():
+    from . import veiculos
+
+    st = veiculos.service
+    ths = [t for t in getattr(st, "threads", []) if t is not None]
+    if not ths:
+        return True, "desligado ou sem câmeras"
+    alive = sum(1 for t in ths if t.is_alive())
+    return alive == len(ths), f"{alive}/{len(ths)} trabalhadores"
+
+
+def start(stop: threading.Event):
+    """Registra e liga os serviços internos e a vigia. Chamado na subida do servidor."""
+    from . import api_operacao, recorder, server
+
+    servicos.register_loop("gravacao", "Manutenção das gravações", recorder.maintenance_loop, (stop,), stale_after=900,
+                           description="Indexa as gravações, aplica a retenção e libera espaço no disco")
+    servicos.register_loop("saude", "Saúde e métricas do servidor", saude._loop, (stop,), stale_after=300,
+                           description="Mede CPU, memória, disco, GPU e latência das câmeras")
+    servicos.register_loop("backup", "Backup automático", api_operacao.backup_loop, (stop,), stale_after=1800,
+                           description="Cópia diária do banco, chaves, licença e cadastros")
+    servicos.register_loop("descoberta", "Descoberta do servidor na rede", server._announce_loop, critical=False,
+                           description="Responde às estações que procuram servidores na rede local (UDP)")
+    servicos.register_probe("banco", "Banco de dados", _probe_db, critical=True, description="SQLite (modo WAL)")
+    servicos.register_probe("armazenamento", "Espaço das gravações", _probe_storage, critical=True)
+    servicos.register_probe("cameras", "Leitores de câmera", _probe_cameras)
+    servicos.register_probe("ia", "Motor de IA", _probe_ai)
+    servicos.register_probe("veiculos", "Identificação de veículos", _probe_vehicles)
+    servicos.start_watchdog(stop)
+    atualizacao.worker_started()
+
+
+# ------------------------------------------------------------------ painel do servidor
+_net_last: dict = {}
+
+
+def _network() -> dict:
+    import psutil
+
+    from . import server, tls
+
+    now = time.time()
+    io_ = psutil.net_io_counters()
+    prev = _net_last.get("io")
+    rate = None
+    if prev and now > prev[0]:
+        dt = now - prev[0]
+        rate = {"enviado_bps": int((io_.bytes_sent - prev[1]) / dt), "recebido_bps": int((io_.bytes_recv - prev[2]) / dt)}
+    _net_last["io"] = (now, io_.bytes_sent, io_.bytes_recv)
+    https = tls.enabled()
+    return {"enderecos": server.addresses(), "porta": config.PORT, "https": https,
+            "escuta": config.HOST, "descoberta_udp": server.DISCOVERY_PORT,
+            "painel_em_tempo_real": len(events.bus.subscribers), "taxa": rate,
+            "total_enviado": io_.bytes_sent, "total_recebido": io_.bytes_recv,
+            "api": saude.api_summary(),
+            "aviso": None if https else "A comunicação não é criptografada (HTTP). Em rede confiável é aceitável; "
+                                         "para HTTPS ligue VMS_HTTPS=1 (veja a documentação)."}
+
+
+def _alerts() -> list[dict]:
+    rows = db.query("SELECT id, ts, type, title, priority, status, data FROM events WHERE category IN ('sistema','dispositivo') "
+                    "AND ts > ? AND type != 'camera_online' ORDER BY ts DESC LIMIT 25", (time.time() - 7 * 86400,))
+    return [{"id": r["id"], "ts": r["ts"], "type": r["type"], "title": r["title"], "priority": r["priority"],
+             "status": r["status"]} for r in rows]
+
+
+def backup_settings() -> dict:
+    cfg = _get(BACKUP_KEY, DEFAULT_BACKUP)
+    if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(cfg.get("hora", ""))):
+        cfg["hora"] = DEFAULT_BACKUP["hora"]
+    cfg["manter"] = max(1, min(365, int(cfg.get("manter") or 14)))
+    return cfg
+
+
+def backup_status() -> dict:
+    cfg = backup_settings()
+    last = _get(BACKUP_LAST, {})
+    age = (time.time() - last["ts"]) / 3600 if last.get("ts") else None
+    problem = None
+    if cfg["ativo"]:
+        if not last:
+            problem = "Nenhum backup feito ainda."
+        elif not last.get("ok"):
+            problem = f"O último backup falhou: {last.get('erro', 'erro desconhecido')}"
+        elif age is not None and age > 36:
+            problem = f"O último backup tem {int(age)} horas."
+    else:
+        problem = "O backup automático está desligado."
+    return {"config": cfg, "ultimo": last or None, "idade_horas": round(age, 1) if age is not None else None, "problema": problem}
+
+
+@router.get("/api/servidor/painel")
+def panel(ctx=need("servers.view")):
+    from . import api_operacao, licenca, server
+
+    servicos.check_all()  # estado fresco (as verificações são leves)
+    st = atualizacao.state()
+    return {
+        "versao": config.VERSION, "iniciado_em": STARTED, "uptime": int(time.time() - STARTED),
+        "servidor": {**server.public_info(), "so": platform.platform(), "python": platform.python_version(),
+                     "supervisionado": os.environ.get("VISIONIA_SUPERVISED") == "1"},
+        "servicos": servicos.status(), "resumo_servicos": servicos.summary(),
+        "estacoes": server.stations(), "rede": _network(), "alertas": _alerts(),
+        "backup": backup_status(),
+        "atualizacao": {"estado": st.get("status"), "para": st.get("para"), "reinicio_pendente": st.get("reinicio_pendente", False)},
+        "licenca": {k: licenca.state().get(k) for k in ("status", "mensagem", "vencimento")},
+        "backups_existentes": len(list(api_operacao.BACKUP_DIR.glob("vision-ia-backup_*.zip"))) if api_operacao.BACKUP_DIR.exists() else 0,
+    }
+
+
+# ------------------------------------------------------------------ backup: configuração, verificação, rotina
+DEFAULT_BACKUP = {"ativo": True, "hora": "03:30", "manter": 14, "destino": ""}
+
+
+class BackupConfigIn(BaseModel):
+    ativo: bool = True
+    hora: str = Field("03:30", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    manter: int = Field(14, ge=1, le=365)
+    destino: str = Field("", max_length=300)
+
+
+@router.get("/api/backup/config")
+def backup_config(ctx=need("settings.manage")):
+    _superadmin(ctx)
+    return backup_status()
+
+
+@router.put("/api/backup/config")
+def backup_config_save(body: BackupConfigIn, ctx=need("settings.manage")):
+    _superadmin(ctx)
+    dest = body.destino.strip()
+    if dest:
+        p = Path(dest)
+        if not p.is_absolute():
+            raise HTTPException(422, "Informe o caminho completo da pasta de destino (ex.: D:\\Backups ou \\\\servidor\\pasta)")
+        try:
+            p.mkdir(parents=True, exist_ok=True)
+            t = p / ".teste-escrita"
+            t.write_text("ok")
+            t.unlink()
+        except OSError as e:
+            raise HTTPException(422, f"Não foi possível gravar na pasta de destino: {e}") from None
+    _set(BACKUP_KEY, {"ativo": body.ativo, "hora": body.hora, "manter": body.manter, "destino": dest})
+    auditoria.log_action(ctx, "configuracao", "backup", {"ativo": body.ativo, "hora": body.hora, "manter": body.manter,
+                                                          "destino": bool(dest)})
+    return backup_status()
+
+
+def verify_backup(path: Path) -> dict:
+    """Confere se um backup realmente serve: zip íntegro, banco abre e passa na verificação de integridade."""
+    out = {"arquivo": path.name, "ok": False, "tamanho": path.stat().st_size if path.exists() else 0}
+    try:
+        with zipfile.ZipFile(path) as z:
+            bad = z.testzip()
+            if bad:
+                out["erro"] = f"arquivo corrompido dentro do zip: {bad}"
+                return out
+            if "vms.db" not in z.namelist():
+                out["erro"] = "falta o banco de dados (vms.db)"
+                return out
+            with tempfile.TemporaryDirectory() as tmp:
+                dbf = Path(tmp) / "vms.db"
+                dbf.write_bytes(z.read("vms.db"))
+                con = sqlite3.connect(dbf)
+                try:
+                    res = con.execute("PRAGMA integrity_check").fetchone()[0]
+                    tables = con.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table'").fetchone()[0]
+                    users = con.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+                finally:
+                    con.close()
+            if res != "ok":
+                out["erro"] = f"banco com problemas: {res}"
+                return out
+            out.update(ok=True, tabelas=tables, usuarios=users, chave_incluida="secret.key" in z.namelist(),
+                       licenca_incluida="licenca.vlic" in z.namelist())
+            if "secret.key" not in z.namelist():
+                out["aviso"] = "O backup não tem a chave de cifragem: senhas de câmeras guardadas não poderiam ser lidas."
+    except (zipfile.BadZipFile, OSError, sqlite3.Error) as e:
+        out["erro"] = str(e)
+    return out
+
+
+@router.post("/api/backups/{name}/verificar")
+def backup_verify(name: str, ctx=need("settings.manage")):
+    from . import api_operacao
+
+    _superadmin(ctx)
+    p = (api_operacao.BACKUP_DIR / name).resolve()
+    if p.parent != api_operacao.BACKUP_DIR.resolve() or not p.exists():
+        raise HTTPException(404, "Backup não encontrado")
+    r = verify_backup(p)
+    auditoria.log_action(ctx, "backup", name, {"acao": "verificacao", "ok": r["ok"]})
+    return r
+
+
+def run_scheduled_backup(note: str = "automático") -> dict:
+    """Backup + verificação + cópia para o destino + retenção. Registra o resultado e avisa se falhar."""
+    from . import api_operacao
+
+    cfg = backup_settings()
+    try:
+        r = api_operacao.make_backup(note, keep=int(cfg["manter"]))
+        path = api_operacao.BACKUP_DIR / r["name"]
+        v = verify_backup(path)
+        if not v["ok"]:
+            raise RuntimeError(f"backup criado mas não passou na verificação: {v.get('erro')}")
+        copy_to = None
+        if cfg.get("destino"):
+            dest = Path(cfg["destino"])
+            dest.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, dest / path.name)
+            copy_to = str(dest)
+            for old in sorted(dest.glob("vision-ia-backup_*.zip"))[:-int(cfg["manter"])]:
+                old.unlink(missing_ok=True)
+        for old in sorted(api_operacao.BACKUP_DIR.glob("vision-ia-backup_*.zip"))[:-int(cfg["manter"])]:
+            old.unlink(missing_ok=True)
+        last = {"ts": time.time(), "ok": True, "name": r["name"], "tamanho": r["size"], "verificado": True, "copiado_para": copy_to}
+    except Exception as e:  # noqa: BLE001
+        log.exception("backup")
+        last = {"ts": time.time(), "ok": False, "erro": str(e)[:300]}
+        try:
+            events.record(None, "backup_falhou", "Backup não concluído", {"erro": last["erro"]})
+        except Exception:  # noqa: BLE001
+            pass
+    _set(BACKUP_LAST, last)
+    return last
+
+
+@router.post("/api/backup/agora")
+def backup_now(ctx=need("settings.manage")):
+    _superadmin(ctx)
+    last = run_scheduled_backup(f"manual por {ctx.username}")
+    auditoria.log_action(ctx, "backup", last.get("name", "-"), {"manual": True, "ok": last["ok"]})
+    if not last["ok"]:
+        raise HTTPException(500, f"Backup falhou: {last.get('erro')}")
+    return backup_status()
+
+
+# ------------------------------------------------------------------ atualização
+def _upd_view() -> dict:
+    st = atualizacao.state()
+    rb = atualizacao.can_rollback()
+    return {"versao": config.VERSION, "estado": st or None, "pacotes": atualizacao.staged(), "historico": atualizacao.history()[:15],
+            "pode_reverter": bool(rb), "supervisionado": os.environ.get("VISIONIA_SUPERVISED") == "1",
+            "aviso_reinicio": None if os.environ.get("VISIONIA_SUPERVISED") == "1" else
+            "Este servidor não está rodando sob o supervisor do Windows: depois de aplicar, reinicie o serviço manualmente."}
+
+
+@router.get("/api/atualizacao")
+def update_info(ctx=need("settings.manage")):
+    _superadmin(ctx)
+    return _upd_view()
+
+
+@router.post("/api/atualizacao/pacote")
+async def update_upload(file: UploadFile = File(...), permitir_antiga: bool = False, ctx=need("settings.manage")):
+    _superadmin(ctx)
+    data = await file.read(atualizacao.MAX_PACKAGE + 1)
+    try:
+        meta = atualizacao.stage(data, by=ctx.username, allow_older=permitir_antiga)
+    except atualizacao.UpdateError as e:
+        auditoria.log_action(ctx, "atualizacao_recusada", file.filename or "-", {"motivo": str(e)}, ok=False)
+        raise HTTPException(400, str(e)) from None
+    auditoria.log_action(ctx, "atualizacao_conferida", meta["versao"], {"sha256": meta["sha256_pacote"], "arquivos": meta["arquivos"]})
+    return meta
+
+
+@router.post("/api/atualizacao/{pid}/aplicar")
+def update_apply(pid: str, ctx=need("settings.manage")):
+    from . import api_operacao
+
+    _superadmin(ctx)
+    try:
+        r = atualizacao.apply(pid, by=ctx.username, backup=lambda note: api_operacao.make_backup(note))
+    except atualizacao.UpdateError as e:
+        auditoria.log_action(ctx, "atualizacao_recusada", pid, {"motivo": str(e)}, ok=False)
+        raise HTTPException(400, str(e)) from None
+    auditoria.log_action(ctx, "atualizacao_aplicada", r["versao"], {"de": config.VERSION, "arquivos": r["arquivos"], "backup": r["backup"]})
+    return {**r, **_upd_view()}
+
+
+@router.delete("/api/atualizacao/{pid}")
+def update_discard(pid: str, ctx=need("settings.manage")):
+    _superadmin(ctx)
+    try:
+        atualizacao.discard(pid)
+    except atualizacao.UpdateError as e:
+        raise HTTPException(400, str(e)) from None
+    return {"ok": True}
+
+
+@router.post("/api/atualizacao/reverter")
+def update_rollback(ctx=need("settings.manage")):
+    _superadmin(ctx)
+    try:
+        st = atualizacao.rollback(by=ctx.username)
+    except atualizacao.UpdateError as e:
+        raise HTTPException(400, str(e)) from None
+    auditoria.log_action(ctx, "atualizacao_revertida", str(st.get("para")), {"voltou_para": st.get("de")})
+    return _upd_view()
+
+
+@router.post("/api/atualizacao/reiniciar")
+def update_restart(ctx=need("settings.manage")):
+    _superadmin(ctx)
+    auditoria.log_action(ctx, "servidor_reiniciado", config.VERSION, {})
+    atualizacao.request_restart()
+    return {"ok": True, "supervisionado": os.environ.get("VISIONIA_SUPERVISED") == "1",
+            "mensagem": "O servidor vai reiniciar em instantes. As estações reconectam sozinhas."}
+
+
+# ------------------------------------------------------------------ pacote de suporte (sem credenciais)
+_URL_CRED = re.compile(r"([a-zA-Z][a-zA-Z0-9+.\-]*://)[^/\s:@]+(:[^@\s/]*)?@")
+_KV = re.compile(r"(?i)\b(password|passwd|senha|pwd|secret|segredo|token|api[_-]?key|apikey|chave|cookie|set-cookie|session)"
+                 r"([\"'\s]*[:=]\s*[\"']?)([^\s,;\"'}&]+)")
+_AUTH = re.compile(r"(?i)\b(authorization|proxy-authorization)(\s*[:=]\s*)(\S+(?:\s+\S+)?)")
+_BEARER = re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=\-]{8,}")
+_ENC = re.compile(r"enc\.v1\.[A-Za-z0-9_\-=]+")
+_PLATE = re.compile(r"\b[A-Z]{3}-?\d[A-Z0-9]\d{2}\b")
+_CPF = re.compile(r"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b")
+_EMAIL = re.compile(r"\b[\w.+\-]+@[\w\-]+\.[\w.\-]+\b")
+_LONG_SECRET = re.compile(r"\b[A-Za-z0-9_\-]{40,}\b")
+
+
+def redact(text: str) -> str:
+    """Tira de um texto o que não deve sair do servidor: senhas, chaves, tokens, placas, CPF e e-mails."""
+    text = _URL_CRED.sub(r"\1***:***@", text)
+    text = _AUTH.sub(r"\1\2***", text)
+    text = _BEARER.sub("Bearer ***", text)
+    text = _KV.sub(lambda m: f"{m.group(1)}{m.group(2)}***", text)
+    text = _ENC.sub("enc.v1.***", text)
+    text = _CPF.sub("***CPF***", text)
+    text = _PLATE.sub("***PLACA***", text)
+    text = _EMAIL.sub("***@***", text)
+    return _LONG_SECRET.sub("***", text)
+
+
+def sanitize_url(url: str | None) -> str:
+    if not url:
+        return ""
+    url = _URL_CRED.sub(r"\1", url)
+    return url.split("?")[0]
+
+
+def _tail(path: Path, limit: int = 400_000) -> str:
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - limit))
+            return f.read().decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def _packages() -> dict:
+    from importlib import metadata
+
+    out = {}
+    for p in ("fastapi", "uvicorn", "starlette", "pydantic", "onnxruntime", "opencv-python-headless", "numpy", "psutil",
+              "cryptography"):
+        try:
+            out[p] = metadata.version(p)
+        except metadata.PackageNotFoundError:
+            out[p] = None
+    return out
+
+
+def build_support_bundle(by: str = "") -> bytes:
+    from . import hardware, licenca, server
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("LEIA-ME.txt",
+                   "Pacote de suporte do Vision IA\n\n"
+                   "Contém: versões, estado dos serviços, hardware, resumo do banco (só contagens), câmeras (sem usuário, senha ou "
+                   "parâmetros de endereço), configuração (valores sensíveis ocultos) e o final dos logs.\n"
+                   "Não contém: banco de dados, gravações, fotos, rostos, chaves de cifragem, senhas, tokens, chave da licença, "
+                   "chaves de API nem dados de eventos.\n"
+                   "Nos logs, senhas/tokens, placas, CPF e e-mails são substituídos por ***. Revise antes de enviar, se quiser.\n")
+        info = {"gerado_em": datetime.now().isoformat(timespec="seconds"), "gerado_por": by, "versao": config.VERSION,
+                "so": platform.platform(), "python": sys.version, "pacotes": _packages(), "uptime_s": int(time.time() - STARTED),
+                "servidor": server.public_info(), "supervisionado": os.environ.get("VISIONIA_SUPERVISED") == "1"}
+        z.writestr("sistema.json", json.dumps(info, ensure_ascii=False, indent=1, default=str))
+        z.writestr("servicos.json", json.dumps(servicos.status(), ensure_ascii=False, indent=1, default=str))
+        try:
+            z.writestr("hardware.json", json.dumps(hardware.detect(), ensure_ascii=False, indent=1, default=str))
+        except Exception as e:  # noqa: BLE001
+            z.writestr("hardware.json", json.dumps({"erro": str(e)}))
+        last = saude.last() or {}
+        z.writestr("saude.json", json.dumps({k: v for k, v in last.items() if k != "camera_states"}, ensure_ascii=False, indent=1, default=str))
+        st = licenca.state()
+        z.writestr("licenca.json", json.dumps({k: st.get(k) for k in ("status", "mensagem", "vencimento", "plano", "modulos",
+                                                                      "max_cameras", "max_usuarios")}, ensure_ascii=False, indent=1, default=str))
+        z.writestr("atualizacao.json", json.dumps({"estado": atualizacao.state(), "historico": atualizacao.history()[:20]},
+                                                  ensure_ascii=False, indent=1, default=str))
+        tables = {}
+        for r in db.query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"):
+            try:
+                tables[r["name"]] = db.one(f'SELECT COUNT(*) AS n FROM "{r["name"]}"')["n"]
+            except Exception:  # noqa: BLE001
+                tables[r["name"]] = None
+        z.writestr("banco.json", json.dumps({"tabelas": tables, "tamanho_bytes": config.DB_PATH.stat().st_size if config.DB_PATH.exists() else 0},
+                                            ensure_ascii=False, indent=1))
+        cams = [{"id": c["id"], "nome": c["name"], "grupo": c.get("group_name"), "ligada": bool(c["enabled"]), "grava": bool(c["record"]),
+                 "principal": sanitize_url(c["main_url"]), "extra": sanitize_url(c["sub_url"]),
+                 "analiticos": bool(json.loads(c["analytics"] or "{}").get("enabled"))}
+                for c in db.query("SELECT id, name, group_name, enabled, record, main_url, sub_url, analytics FROM cameras")]
+        z.writestr("cameras.json", json.dumps(cams, ensure_ascii=False, indent=1))
+        env = {k: ("***" if re.search(r"PASS|SECRET|TOKEN|KEY|SENHA|CHAVE", k, re.I) else v)
+               for k, v in os.environ.items() if k.startswith(("VMS_", "VISIONIA_"))}
+        z.writestr("configuracao.json", json.dumps(env, ensure_ascii=False, indent=1))
+        z.writestr("configuracoes_chaves.json", json.dumps(
+            sorted(r["key"] for r in db.query("SELECT key FROM settings")), ensure_ascii=False, indent=1))
+        ev = {r["type"]: r["n"] for r in db.query("SELECT type, COUNT(*) AS n FROM events WHERE ts > ? GROUP BY type", (time.time() - 7 * 86400,))}
+        z.writestr("eventos_7_dias_contagem.json", json.dumps(ev, ensure_ascii=False, indent=1))
+        alerts = [{"ts": a["ts"], "type": a["type"], "title": redact(a["title"])} for a in _alerts()]
+        z.writestr("alertas_tecnicos.json", json.dumps(alerts, ensure_ascii=False, indent=1))
+        for name in ("vision-ia.log", "supervisor.log", "servidor-console.log", "erro-inicializacao.log"):
+            text = _tail(config.LOGS_DIR / name)
+            if text:
+                z.writestr(f"logs/{name}", redact(text))
+    return buf.getvalue()
+
+
+@router.post("/api/suporte/pacote")
+def support_bundle(ctx=need("settings.manage")):
+    _superadmin(ctx)
+    data = build_support_bundle(ctx.username)
+    auditoria.log_action(ctx, "suporte_pacote", "gerado", {"bytes": len(data)})
+    name = f"vision-ia-suporte_{datetime.now():%Y%m%d_%H%M%S}.zip"
+    return Response(data, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{name}"'})

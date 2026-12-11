@@ -7,6 +7,7 @@ Uso:
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import logging.handlers
 import os
@@ -44,7 +45,16 @@ def run_worker():
     ssl = tls.uvicorn_options()
     logging.getLogger("vms").info("Vision IA %s iniciando em %s://%s:%s", config.VERSION,
                                   "https" if ssl else "http", config.HOST, config.PORT)
-    uvicorn.run(app, host=config.HOST, port=config.PORT, log_config=None, access_log=False, **ssl)
+    try:
+        uvicorn.run(app, host=config.HOST, port=config.PORT, log_config=None, access_log=False, **ssl)
+    except KeyboardInterrupt:  # desligamento pedido (o uvicorn repete o sinal depois de encerrar)
+        pass
+    from app import atualizacao
+
+    if atualizacao.restart_requested:  # reinício pedido pelo painel (atualização/reversão): o supervisor sobe de novo
+        logging.getLogger("vms").info("reiniciando a pedido do painel")
+        logging.shutdown()
+        sys.exit(atualizacao.RESTART_CODE)
 
 
 def _kill_leftovers(log):
@@ -66,6 +76,60 @@ def _kill_leftovers(log):
         log.warning("não foi possível verificar processos antigos do FFmpeg: %s", e)
 
 
+RESTART_CODE = 75            # igual a app.atualizacao.RESTART_CODE: "reinicie-me", não é falha
+AUTO_ROLLBACK_CRASHES = 2    # quedas seguidas da versão recém-atualizada antes de voltar à anterior
+CONFIRM_AFTER = 120
+
+
+def auto_rollback(data_dir: Path, root: Path, code: int, uptime: float) -> str | None:
+    """Se a versão recém-atualizada não consegue subir, devolve os arquivos da anterior. Devolve o aviso, ou None.
+
+    Fica aqui (e não em app/) de propósito: o supervisor já está na memória e continua funcionando mesmo que a
+    atualização tenha quebrado algum módulo do servidor. Só usa a biblioteca padrão.
+    """
+    if code in (0, RESTART_CODE):
+        return None
+    folder = data_dir / "atualizacoes"
+    try:
+        st = json.loads((folder / "estado.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if st.get("status") != "aplicada" or st.get("confirmada") or uptime > CONFIRM_AFTER + 60:
+        return None
+    st["falhas"] = int(st.get("falhas", 0)) + 1
+    if st["falhas"] >= AUTO_ROLLBACK_CRASHES:
+        snap = folder / str(st.get("snapshot", "")) / "anterior"
+        if snap.is_dir():
+            for rel in st.get("arquivos_alterados", []):
+                src, dst = snap / rel, root / rel
+                if src.is_file():
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    tmp = dst.with_name(dst.name + ".vupd-novo")
+                    tmp.write_bytes(src.read_bytes())
+                    os.replace(tmp, dst)
+            for rel in st.get("arquivos_novos", []):
+                (root / rel).unlink(missing_ok=True)
+            st.update(status="revertida_automaticamente", revertida_em=time.time(), revertida_por="supervisor",
+                      reinicio_pendente=True, avisada=False)
+            msg = f"A versão {st.get('para')} não conseguiu iniciar; os arquivos da versão {st.get('de')} foram restaurados."
+        else:
+            msg = None
+    else:
+        msg = None
+    tmp = folder / "estado.tmp"
+    tmp.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, folder / "estado.json")
+    if msg:
+        try:
+            hist = json.loads((folder / "historico.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            hist = []
+        hist.insert(0, {"ts": time.time(), "acao": "revertida automaticamente", "de": st.get("para"),
+                        "para": st.get("de"), "por": "supervisor"})
+        (folder / "historico.json").write_text(json.dumps(hist[:50], ensure_ascii=False, indent=1), encoding="utf-8")
+    return msg
+
+
 def run_supervisor(config_path: str | None):
     """Reinicia o servidor se ele encerrar com erro (o Agendador do Windows nem sempre faz isso)."""
     config = setup_logging("supervisor.log")
@@ -74,6 +138,7 @@ def run_supervisor(config_path: str | None):
     log = logging.getLogger("vms.supervisor")
     _kill_leftovers(log)
     assign = kill_on_close_job()  # o servidor é encerrado junto com o supervisor
+    os.environ["VISIONIA_SUPERVISED"] = "1"   # o servidor sabe que "reiniciar" é atendido por este supervisor
     cmd = [sys.executable, str(ROOT / "vision_ia.py"), "--worker"]
     if config_path:
         cmd += ["--config", config_path]
@@ -96,7 +161,20 @@ def run_supervisor(config_path: str | None):
         if code == 0:
             log.info("servidor encerrado normalmente")
             return
-        failures = 0 if time.time() - started > 300 else failures + 1
+        if code == RESTART_CODE:
+            log.info("reinício pedido pelo servidor (atualização ou painel); subindo de novo")
+            failures = 0
+            continue
+        uptime = time.time() - started
+        try:
+            aviso = auto_rollback(config.DATA_DIR, ROOT, code, uptime)
+            if aviso:
+                log.error(aviso)
+                failures = 0
+                continue
+        except Exception:  # noqa: BLE001
+            log.exception("reversão automática da atualização")
+        failures = 0 if uptime > 300 else failures + 1
         delay = min(5 * 2 ** failures, 300)
         log.error("servidor encerrou com código %s; reiniciando em %ss", code, delay)
         time.sleep(delay)

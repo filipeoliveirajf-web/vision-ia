@@ -48,11 +48,9 @@ async def lifespan(app: FastAPI):
     manager.start_all()
     from . import server
     server.start()
-    threading.Thread(target=recorder.maintenance_loop, args=(_stop,), daemon=True).start()
-    from . import api_operacao, saude
+    from . import manutencao, saude
     saude.set_provider(_health_provider)
-    saude.start(_stop)
-    threading.Thread(target=api_operacao.backup_loop, args=(_stop,), daemon=True).start()
+    manutencao.start(_stop)  # liga e vigia os serviços internos (gravação, saúde, backup, descoberta)
     yield
     _stop.set()
     manager.stop_all()
@@ -75,6 +73,7 @@ from .painel import router as _painel_router
 from .perfis import router as _perfis_router
 from . import cercas  # noqa: E402
 from .cercas import router as _cercas_router  # noqa: E402
+from .manutencao import router as _manutencao_router  # noqa: E402
 from .veiculos import router as _veiculos_router  # noqa: E402
 from . import saude as _saude  # noqa: E402
 
@@ -1934,3 +1933,4 @@ app.include_router(_painel_router)
 app.include_router(_perfis_router)
 app.include_router(_veiculos_router)
 app.include_router(_cercas_router)
+app.include_router(_manutencao_router)

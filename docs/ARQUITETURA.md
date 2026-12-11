@@ -76,3 +76,15 @@ facial são **correspondências candidatas** sujeitas a validação humana, nunc
 - GitHub Actions: testes → imagem Docker (sobe o contêiner e confere login, licença, métricas e
   healthcheck) → instaladores Windows → teste no Windows real (instala, grava, roda a IA, abre a
   janela do programa e o Cliente, desinstala).
+
+
+## Serviços internos, atualização e reinício (1.1)
+
+- `app/servicos.py`: registro e vigia (a cada 10 s) dos laços e verificações do servidor; `app/manutencao.py` registra
+  os serviços na subida (`manutencao.start`) e expõe o painel, o backup configurável/verificado, a atualização e o pacote
+  de suporte; `app/atualizacao.py` confere, aplica e reverte pacotes `.vupd`.
+- Código de saída **75** = "reinicie-me": o servidor sai com ele depois de um reinício pedido pelo painel; o supervisor
+  (`vision_ia.py`) sobe de novo sem aumentar a espera e sem contar como falha. Código 0 encerra o supervisor.
+- O supervisor define `VISIONIA_SUPERVISED=1` para o servidor, que assim sabe que o reinício será atendido.
+- `auto_rollback` (em `vision_ia.py`) restaura a versão anterior depois de 2 quedas seguidas de uma atualização ainda não
+  confirmada (confirmação = 2 minutos no ar).

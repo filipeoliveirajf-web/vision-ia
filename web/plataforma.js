@@ -459,7 +459,7 @@ routes["auditoria"] = async () => {
 
 // ------------------------------------------------------------------ Servidores
 routes["servidores"] = async () => {
-  const el = h(`<div class="stack" style="max-width:1500px"><div class="kpis" id="sk"></div><div class="grid-2" id="sg"></div><div class="grid-2" id="sh"></div><div id="sx"></div></div>`);
+  const el = h(`<div class="stack" style="max-width:1500px"><div class="kpis" id="sk"></div><div class="grid-2" id="sp1"></div><div class="grid-2" id="sp2"></div><div class="grid-2" id="sg"></div><div class="grid-2" id="sh"></div><div id="sx"></div></div>`);
   page().append(el);
   let timer;
   const load = async () => {
@@ -489,6 +489,12 @@ routes["servidores"] = async () => {
     g.append(p1, p2);
     $("#sx", el).replaceChildren(panel("Rotas mais lentas da API", "clock", table([["route", "Rota"], ["avg_ms", "Média (ms)"], ["max_ms", "Máximo (ms)"], ["count", "Chamadas"]], r.api.slowest) +
       `<p class="muted" style="font-size:12px;margin-top:10px">${esc(r.note)} Métricas para Prometheus/Grafana em <code>/metrics</code> (token em VISIONIA_METRICS_TOKEN).</p>`));
+    paintIcons(el);
+  };
+  const loadMaint = async () => {
+    const d = await api("/api/servidor/painel");
+    $("#sp1", el).replaceChildren(mtServicesPanel(d), mtStationsPanel(d));
+    $("#sp2", el).replaceChildren(mtNetworkPanel(d), mtAlertsPanel(d));
     paintIcons(el);
   };
   const ACCEL = { cuda: "NVIDIA CUDA", qsv: "Intel Quick Sync", d3d11va: "Direct3D 11 (DXVA)", dxva2: "DXVA 2", vaapi: "VA-API" };
@@ -555,8 +561,9 @@ routes["servidores"] = async () => {
     });
   };
   loadHardware().catch(() => {});
+  loadMaint().catch(() => {});
   await load();
-  timer = setInterval(() => { if (state.active?.name === "servidores") load().catch(() => {}); }, 30000);
+  timer = setInterval(() => { if (state.active?.name === "servidores") { load().catch(() => {}); loadMaint().catch(() => {}); } }, 30000);
   return () => clearInterval(timer);
 };
 
@@ -908,7 +915,7 @@ routes["relatorios"] = async (params) => {
 // ------------------------------------------------------------------ Configurações + backup
 routes["sistema"] = async (params) => {
   if (state.user.superadmin) {
-    const p = panel("Backup", "folder", `<p class="muted" style="font-size:13px">Backup automático todo dia às 03:30 (os 14 mais recentes ficam em <code>data\\backups</code>). Inclui banco de dados, chave de cifragem das senhas, licença e fotos do cadastro facial — guarde em local seguro.
+    const p = panel("Backup", "folder", `<p class="muted" style="font-size:13px">Backup automático diário, conferido depois de feito (horário, quantidade e segunda cópia em <b>Manutenção</b>; os backups ficam em <code>data\\backups</code>). Inclui banco de dados, chave de cifragem das senhas, licença e fotos do cadastro facial — guarde em local seguro.
       Para restaurar, use no servidor o atalho <b>Restaurar backup do Vision IA</b> (menu Iniciar) ou rode <code>vision_ia.py --restaurar arquivo.zip</code> com o serviço parado.</p><div id="bl"></div><button class="primary" id="bnow">Fazer backup agora</button>`);
     p.style.marginBottom = "16px";
     page().append(p);
