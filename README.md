@@ -210,6 +210,7 @@ exportar e excluir os dados de cada titular. Detalhes em [docs/SEGURANCA_LGPD.md
 | [docs/SEGURANCA_LGPD.md](docs/SEGURANCA_LGPD.md) | Controles de segurança e LGPD |
 | [docs/ARQUITETURA.md](docs/ARQUITETURA.md) | Arquitetura, API e diferenças em relação ao prompt mestre |
 | [docs/LICENCIAMENTO_FORNECEDOR.md](docs/LICENCIAMENTO_FORNECEDOR.md) | Emissão e controle de licenças (fornecedor) |
+| [docs/PARECER_COMERCIAL.md](docs/PARECER_COMERCIAL.md) | Revisão geral 1.1.1 e prontidão para venda |
 
 Testes: `pip install -r requirements-dev.txt && python -m pytest`.
 
