@@ -229,15 +229,22 @@ def measure_latency(cid: int, url: str) -> tuple[float | None, str | None]:
 
 def _latency_round():
     rows = db.query("SELECT id, main_url, enabled FROM cameras WHERE enabled = 1")
-    for c in rows:
-        ms, err = measure_latency(c["id"], c["main_url"])
-        latency[c["id"]] = (time.time(), ms, err)
-        online = None
-        if _provider:
-            online = (_last.get("camera_states") or {}).get(c["id"])
-        db.execute("INSERT INTO camera_health (camera_id, ts, online, error, latency_ms) VALUES (?,?,?,?,?)",
-                   (c["id"], time.time(), int(bool(online if online is not None else ms is not None)),
-                    "amostra" if not err else err, ms))
+    if not rows:
+        return
+    # Medição em paralelo: uma a uma, 100 câmeras fora do ar levariam 5 minutos (3 s de espera cada)
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=min(16, len(rows)), thread_name_prefix="latencia") as pool:
+        results = list(pool.map(lambda c: measure_latency(c["id"], c["main_url"]), rows))
+    now = time.time()
+    states = (_last.get("camera_states") or {}) if _provider else {}
+    with db.transaction() as tx:
+        for c, (ms, err) in zip(rows, results):
+            latency[c["id"]] = (now, ms, err)
+            online = states.get(c["id"])
+            tx.execute("INSERT INTO camera_health (camera_id, ts, online, error, latency_ms) VALUES (?,?,?,?,?)",
+                       (c["id"], now, int(bool(online if online is not None else ms is not None)),
+                        "amostra" if not err else err, ms))
 
 
 def availability(cid: int, since: float, until: float | None = None) -> dict:
@@ -316,9 +323,69 @@ def _check_alerts(s: dict):
             log.exception("alerta de licença")
 
 
+def _delete_events(where: str, args: tuple) -> int:
+    """Apaga eventos (e as imagens deles) em lotes, para não segurar o banco parado por muito tempo."""
+    total = 0
+    while True:
+        rows = db.query(f"SELECT id, snapshot FROM events WHERE {where} LIMIT 2000", args)
+        if not rows:
+            return total
+        for e in rows:
+            if e["snapshot"]:
+                try:
+                    (config.SNAPSHOTS_DIR / e["snapshot"]).unlink(missing_ok=True)
+                except OSError:
+                    pass
+        db.execute(f"DELETE FROM events WHERE id IN ({','.join('?' * len(rows))})", tuple(e["id"] for e in rows))
+        total += len(rows)
+        if len(rows) < 2000:
+            return total
+
+
+def _batched(sql_where: str, table: str, args: tuple):
+    """DELETE em lotes de 5.000 linhas (tabela e filtro vêm do código, nunca do usuário)."""
+    while True:
+        db.execute(f"DELETE FROM {table} WHERE rowid IN (SELECT rowid FROM {table} WHERE {sql_where} LIMIT 5000)", args)
+        if not db.one(f"SELECT 1 AS x FROM {table} WHERE {sql_where} LIMIT 1", args):
+            return
+
+
+def prune_operational(now: float | None = None) -> dict:
+    """Retenção dos dados operacionais: eventos e evidências pelo prazo de cada empresa (ou o padrão do
+    servidor), passagens e correções de placas, contagens e auditoria."""
+    now = now or time.time()
+    out = {"eventos": 0}
+    default = config.EVENT_RETENTION_DAYS
+    custom = {c["id"]: c["retention_days"] for c in db.query("SELECT id, retention_days FROM companies")
+              if c["retention_days"]}
+    if default > 0:
+        cut = now - default * 86400
+        skip = tuple(custom)
+        out["eventos"] += _delete_events(
+            "ts < ?" + (f" AND (company_id IS NULL OR company_id NOT IN ({','.join('?' * len(skip))}))" if skip else ""),
+            (cut, *skip))
+        _batched("ts < ?" + (f" AND (company_id IS NULL OR company_id NOT IN ({','.join('?' * len(skip))}))" if skip else ""),
+                 "plate_passages", (cut, *skip))
+        _batched("ts < ?", "plate_corrections", (cut,))
+    for cid, days in custom.items():
+        cut = now - int(days) * 86400
+        out["eventos"] += _delete_events("company_id = ? AND ts < ?", (cid, cut))
+        _batched("company_id = ? AND ts < ?", "plate_passages", (cid, cut))
+    if config.COUNT_RETENTION_DAYS > 0:
+        _batched("bucket < ?", "counts", (int(now - config.COUNT_RETENTION_DAYS * 86400),))
+    if config.AUDIT_RETENTION_DAYS > 0:
+        _batched("ts < ?", "audit", (now - config.AUDIT_RETENTION_DAYS * 86400,))
+    return out
+
+
 def retention():
-    """Limpeza diária: métricas antigas, histórico de saúde e cadastros faciais vencidos (LGPD)."""
+    """Limpeza diária: métricas antigas, histórico de saúde, dados operacionais vencidos e cadastros
+    faciais vencidos (LGPD)."""
     now = time.time()
+    try:
+        prune_operational(now)
+    except Exception:  # noqa: BLE001
+        log.exception("retenção dos dados operacionais")
     db.execute("DELETE FROM system_metrics WHERE ts < ?", (int(now - KEEP_DAYS * 86400),))
     db.execute("DELETE FROM camera_health WHERE ts < ? AND error = 'amostra'", (now - KEEP_DAYS * 86400,))
     db.execute("DELETE FROM camera_health WHERE ts < ?", (now - 365 * 86400,))

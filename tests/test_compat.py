@@ -60,9 +60,10 @@ def test_h264_stream_from_offset(app_client, hevc_segment, tmp_path):
 
 def test_export_original_or_h264(app_client, hevc_segment, tmp_path):
     login(app_client, *ADMIN)
-    body = {"camera_id": hevc_segment["cid"], "start": hevc_segment["start"] + 1, "end": hevc_segment["start"] + 5}
+    body = {"cameras": [hevc_segment["cid"]], "start": hevc_segment["start"] + 1, "end": hevc_segment["start"] + 5,
+            "format": "mp4", "stamp": False}
     for h264, want in ((False, "hevc"), (True, "h264")):
-        r = app_client.post("/api/recordings/export", json={**body, "h264": h264})
+        r = app_client.post("/api/playback/export", json={**body, "h264": h264})
         assert r.status_code == 200, r.text
         f = tmp_path / f"e{h264}.mp4"
         f.write_bytes(r.content)

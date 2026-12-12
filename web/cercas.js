@@ -171,7 +171,7 @@ routes["analiticos"] = async (params) => {
   }
   img.onload = () => draw();
   $("#snap", el).addEventListener("click", () => loadSnap());
-  timers.push(setInterval(() => { if ($("#ce-live", el)?.checked && !document.hidden && !drag) loadSnap(true); }, 2000));
+  timers.push(setInterval(() => { if ($("#ce-live", el)?.checked && !offscreen(el) && !drag) loadSnap(true); }, 2000));
   let liveBusy = false;
   async function loadLive() {
     if (!cam || liveBusy) return;
@@ -182,7 +182,7 @@ routes["analiticos"] = async (params) => {
       draw();
     } catch { /* sem permissão */ } finally { liveBusy = false; }
   }
-  timers.push(setInterval(() => { if ($("#ce-live", el)?.checked && !document.hidden) loadLive(); }, 3000));
+  timers.push(setInterval(() => { if ($("#ce-live", el)?.checked && !offscreen(el)) loadLive(); }, 3000));
 
   // ------------------------------------------------------------------ desenho
   const px = (p) => [p[0] * cv.width, p[1] * cv.height];
@@ -338,7 +338,7 @@ routes["analiticos"] = async (params) => {
     }
   });
   const keyHandler = (e) => {
-    if (!el.isConnected) return;
+    if (!el.isConnected || el.closest(".tab-panel")?.classList.contains("hidden")) return;
     if (e.target.matches("input, select, textarea")) return;
     if (e.key === "Escape" && tool) { tool = null; draft = null; renderTools(); draw(); }
     else if (e.key === "Enter" && tool === "zona" && draft?.length >= 3) finishDraw();
@@ -852,10 +852,8 @@ routes["analiticos"] = async (params) => {
     $("#hf-dias", box).addEventListener("change", (e) => { hf.dias = +e.target.value; loadHistory(true); });
     $("#hf-more", box)?.addEventListener("click", () => loadHistory(false));
   }
-  const onEvent = (ev) => {
-    const t = ev.detail?.type;
-    if (["intrusao", "permanencia", "lotacao", "linha"].includes(t)) { if (bottom === "historico") loadHistory(true); else loadRules(); }
-  };
+  const reloadForEvent = throttled(() => (el.closest(".tab-panel")?.classList.contains("hidden") ? null : bottom === "historico" ? loadHistory(true) : loadRules()), 3000);
+  const onEvent = (ev) => { if (["intrusao", "permanencia", "lotacao", "linha"].includes(ev.detail?.type)) reloadForEvent(); };
   document.addEventListener("vms-event", onEvent);
 
   // ------------------------------------------------------------------ início
@@ -866,7 +864,7 @@ routes["analiticos"] = async (params) => {
     timers.forEach(clearInterval);
     document.removeEventListener("keydown", keyHandler);
     document.removeEventListener("vms-analytics", onRemote);
-    document.removeEventListener("vms-event", onEvent);
+    reloadForEvent.cancel(); document.removeEventListener("vms-event", onEvent);
     window.removeEventListener("beforeunload", beforeUnload);
   };
 };

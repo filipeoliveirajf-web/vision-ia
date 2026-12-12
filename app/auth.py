@@ -105,6 +105,23 @@ def read_token(token: str | None) -> dict | None:
     return user
 
 
+class SessionWatch:
+    """Conexões longas (vídeo ao vivo, eventos em tempo real) conferem de tempos em tempos se a sessão
+    continua valendo: saiu do sistema, foi desativado ou a empresa foi suspensa -> a transmissão para."""
+
+    def __init__(self, token: str | None, every: float = 30.0):
+        self.token, self.every = token, every
+        self.next = time.monotonic() + every
+
+    def alive(self) -> bool:
+        now = time.monotonic()
+        if now < self.next:
+            return True
+        self.next = now + self.every
+        user = read_token(self.token)
+        return bool(user) and not user["must_change"]
+
+
 def _company_blocked(cid: int) -> bool:
     """Empresa suspensa ou cancelada: os usuários dela não entram (o servidor continua gravando)."""
     r = db.one("SELECT status FROM companies WHERE id = ?", (cid,))
@@ -171,13 +188,6 @@ def login(username: str, password: str, code: str, ip: str) -> dict:
             raise HTTPException(401, "Código de verificação inválido")
     seguranca.login_guard.ok(*keys)
     return u
-
-
-def require_admin(request: Request) -> dict:
-    user = current_user(request)
-    if user["role"] not in ("superadmin", "admin_empresa"):
-        raise HTTPException(403, "Apenas administradores")
-    return user
 
 
 def ensure_admin():

@@ -29,7 +29,7 @@ from datetime import datetime
 
 import cv2
 import numpy as np
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import Depends, APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
@@ -359,6 +359,7 @@ class VehicleService:
         self.cfg_t = 0.0
         self.states: dict[tuple[int, int], _TrackState] = {}
         self.lock = threading.Lock()
+        self.states_lock = threading.Lock()   # várias câmeras chamam observe() ao mesmo tempo
         self.queue: queue.PriorityQueue = queue.PriorityQueue(maxsize=300)
         self.seq = 0
         self.pending: dict[int, int] = {}
@@ -395,9 +396,10 @@ class VehicleService:
                 continue
             key = (cid, t.id)
             seen.add(key)
-            st = self.states.get(key)
-            if st is None:
-                st = self.states[key] = _TrackState(t.label, now)
+            with self.states_lock:
+                st = self.states.get(key)
+                if st is None:
+                    st = self.states[key] = _TrackState(t.label, now)
             st.last_seen = now
             # placa lida depois da primeira análise: atualiza o registro (cruza com o cadastro)
             if t.plate and t.plate != st.plate_sent and st.sighting_id:
@@ -448,11 +450,12 @@ class VehicleService:
                 st.best_frame = _annotated(hd, (int(x1 * sx), int(y1 * sy), int(x2 * sx), int(y2 * sy)), 1.0)
 
     def _expire(self, cid: int, seen: set, now: float):
-        for key in [k for k, s in self.states.items() if k[0] == cid and k not in seen and now - s.last_seen > 4]:
-            self.states.pop(key, None)
-        if len(self.states) > 2000:                       # proteção contra vazamento
-            for key in sorted(self.states, key=lambda k: self.states[k].last_seen)[:500]:
+        with self.states_lock:
+            for key in [k for k, s in self.states.items() if k[0] == cid and k not in seen and now - s.last_seen > 4]:
                 self.states.pop(key, None)
+            if len(self.states) > 2000:                       # proteção contra vazamento
+                for key, _ in sorted(self.states.items(), key=lambda kv: kv[1].last_seen)[:500]:
+                    self.states.pop(key, None)
 
     # ---------------------------------------------------------- fila
     def _submit(self, cid: int, key, st: _TrackState, kind: str, plate: str | None, plate_conf: float | None):
@@ -478,6 +481,7 @@ class VehicleService:
                 st.pending = True
                 st.analyses += 1
                 st.last_q = st.best_q
+                st.best_frame = None    # a imagem já foi para a fila; não precisa ficar presa na memória
                 if plate:
                     st.plate_sent = plate
 
@@ -999,19 +1003,27 @@ def similar(sid: int, hours: int = 24, limit: int = 12, ctx=need("vehicles.reid"
 
 
 # ================================================================== API do administrador
+def _server_admin(ctx=need("vehicles.manage")):
+    """A configuração de veículos (modelos, API externa, retenção) vale para o servidor inteiro, todas as empresas:
+    só quem administra o servidor (settings.manage) mexe nela. O administrador de uma empresa não."""
+    if not ctx.can("settings.manage"):
+        raise HTTPException(403, "A administração do Vision Vehicle vale para todas as empresas: só o administrador do servidor")
+    return ctx
+
+
 @router.get("/api/veiculos-admin/config")
-def read_config(ctx=need("vehicles.manage")):
+def read_config(ctx=Depends(_server_admin)):
     cams = db.query("SELECT id, name FROM cameras ORDER BY name")
     return {"config": get_config(public=True), "cameras": cams, "colors": ai.COLORS}
 
 
 @router.put("/api/veiculos-admin/config")
-def write_config(body: ConfigIn, ctx=need("vehicles.manage")):
+def write_config(body: ConfigIn, ctx=Depends(_server_admin)):
     return save_config(body, ctx)
 
 
 @router.get("/api/veiculos-admin/status")
-def status(ctx=need("vehicles.manage")):
+def status(ctx=Depends(_server_admin)):
     s = service.status()
     last = saude.last() or {}
     gpus = last.get("gpus") or []
@@ -1042,12 +1054,12 @@ def status(ctx=need("vehicles.manage")):
 
 
 @router.get("/api/veiculos-admin/falhas")
-def failures(limit: int = 100, ctx=need("vehicles.manage")):
+def failures(limit: int = 100, ctx=Depends(_server_admin)):
     return db.query("SELECT * FROM vehicle_failures ORDER BY ts DESC LIMIT ?", (max(1, min(limit, 500)),))
 
 
 @router.get("/api/veiculos-admin/modelos")
-def models(ctx=need("vehicles.manage")):
+def models(ctx=Depends(_server_admin)):
     return {"installed": ai.list_installed(), "active": ai.get_active(), "tasks": ai.TASKS,
             "basic_descriptor": ai.BASIC_DESCRIPTOR, "format": MODEL_FORMAT_HELP}
 
@@ -1059,7 +1071,7 @@ MODEL_FORMAT_HELP = (
 
 
 @router.post("/api/veiculos-admin/modelos")
-async def upload_model(file: UploadFile = File(...), activate: bool = False, ctx=need("vehicles.manage")):
+async def upload_model(file: UploadFile = File(...), activate: bool = False, ctx=Depends(_server_admin)):
     data = await file.read()
     if len(data) > 1_500_000_000:
         raise HTTPException(413, "Pacote grande demais")
@@ -1078,7 +1090,7 @@ class ActivateIn(BaseModel):
 
 
 @router.post("/api/veiculos-admin/modelos/ativar")
-def activate_model(body: ActivateIn, ctx=need("vehicles.manage")):
+def activate_model(body: ActivateIn, ctx=Depends(_server_admin)):
     if body.task not in ai.TASKS:
         raise HTTPException(400, "Tarefa inválida")
     try:
@@ -1091,7 +1103,7 @@ def activate_model(body: ActivateIn, ctx=need("vehicles.manage")):
 
 
 @router.delete("/api/veiculos-admin/modelos/{task}/{key}")
-def delete_model(task: str, key: str, ctx=need("vehicles.manage")):
+def delete_model(task: str, key: str, ctx=Depends(_server_admin)):
     try:
         ai.remove_model(task, key)
     except ai.ModelError as e:
@@ -1101,7 +1113,7 @@ def delete_model(task: str, key: str, ctx=need("vehicles.manage")):
 
 
 @router.post("/api/veiculos-admin/testar-imagem")
-async def test_image(file: UploadFile = File(...), category: str = "carro", ctx=need("vehicles.manage")):
+async def test_image(file: UploadFile = File(...), category: str = "carro", ctx=Depends(_server_admin)):
     """Roda cor + marca/modelo numa imagem enviada (sem gravar), para validar um modelo recém-instalado."""
     raw = np.frombuffer(await file.read(), np.uint8)
     img = cv2.imdecode(raw, cv2.IMREAD_COLOR)
@@ -1121,7 +1133,7 @@ class LookupTestIn(BaseModel):
 
 
 @router.post("/api/veiculos-admin/testar-consulta")
-def test_lookup(body: LookupTestIn, ctx=need("vehicles.manage")):
+def test_lookup(body: LookupTestIn, ctx=Depends(_server_admin)):
     plate = plates_log.clean(body.plate)
     cfg = get_config()
     if not cfg["registry_api"]["enabled"]:

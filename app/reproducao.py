@@ -372,10 +372,14 @@ def _cleanup_exports():
     """Arquivos de exportação ficam no servidor só o tempo de serem baixados (1 hora)."""
     if not EXPORT_DIR.exists():
         return
+    now = time.time()
     for f in EXPORT_DIR.iterdir():
         try:
-            if f.is_file() and f.name.startswith("ev_") and time.time() - f.stat().st_mtime > 3600:
+            age = now - f.stat().st_mtime
+            if f.is_file() and age > 3600:          # inclui sobras de versões antigas (camera*, dvr_*)
                 f.unlink()
+            elif f.is_dir() and age > 6 * 3600:     # pasta temporária de uma exportação interrompida
+                shutil.rmtree(f, ignore_errors=True)
         except OSError:
             pass
 

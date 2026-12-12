@@ -35,12 +35,12 @@ const vvImg = (s, kind = "crop") => `/api/veiculos/${s.id}/imagem?tipo=${kind}`;
 routes["veiculos"] = async () => {
   const filters = await api("/api/veiculos/filtros");
   const sum = await api("/api/veiculos/resumo?hours=24");
-  const cfg = can("vehicles.manage") ? await api("/api/veiculos-admin/status").catch(() => null) : null;
+  const cfg = can("settings.manage") ? await api("/api/veiculos-admin/status").catch(() => null) : null;
   const el = h(`<div class="stack" style="max-width:1500px">
     <div class="vv-kpis" id="vv-kpis"></div>
     <div id="vv-banner"></div>
     <div class="panel"><div class="panel-head"><h3><span class="ico" data-icon="car"></span>Veículos identificados</h3>
-      <div style="margin-left:auto;display:flex;gap:8px">${can("vehicles.manage") ? `<button id="vv-admin">Administração</button>` : ""}<button id="vv-clear">Limpar filtros</button></div></div>
+      <div style="margin-left:auto;display:flex;gap:8px">${can("settings.manage") ? `<button id="vv-admin">Administração</button>` : ""}<button id="vv-clear">Limpar filtros</button></div></div>
       <form id="vv-f" class="vv-filters">
         <label>Placa<input name="plate" placeholder="ABC1D23" maxlength="8" autocomplete="off"></label>
         <label>Marca<select name="make"><option value="">Todas</option>${filters.makes.map((m) => `<option>${esc(m)}</option>`).join("")}</select></label>
@@ -117,10 +117,11 @@ routes["veiculos"] = async () => {
   $("#vv-next", el).addEventListener("click", () => load(false));
   $("#vv-clear", el).addEventListener("click", () => { f.reset(); load(true); });
   $("#vv-admin", el)?.addEventListener("click", () => openModule("veiculos_admin"));
-  const onVeh = (e) => { if (offset <= 60) { clearTimeout(t); t = setTimeout(() => load(true), 1200); } void e; };
+  const refresh = throttled(() => (offset > 60 || offscreen(el) ? null : load(true)), 3000);
+  const onVeh = () => refresh();
   document.addEventListener("vms-vehicle", onVeh);
   await load(true);
-  return () => { document.removeEventListener("vms-vehicle", onVeh); clearTimeout(t); };
+  return () => { refresh.cancel(); document.removeEventListener("vms-vehicle", onVeh); clearTimeout(t); };
 };
 
 // ------------------------------------------------------------------ detalhe do veículo
@@ -344,7 +345,7 @@ routes["veiculos_admin"] = async () => {
   const fails = await api("/api/veiculos-admin/falhas?limit=50");
   el.append(panel("Falhas de inferência (últimas 50)", "alert", table([["ts", "Quando", fmtTime], ["stage", "Etapa"], ["camera_id", "Câmera", (v) => (v ? esc(camName(v)) : "—")], ["error", "Erro"]], fails, "Nenhuma falha registrada.")));
   paintIcons(el);
-  timer = setInterval(async () => { try { paintStatus(await api("/api/veiculos-admin/status")); } catch { /* servidor reiniciando */ } }, 5000);
+  timer = setInterval(async () => { if (offscreen(el)) return; try { paintStatus(await api("/api/veiculos-admin/status")); } catch { /* servidor reiniciando */ } }, 5000);
   return () => clearInterval(timer);
 };
 

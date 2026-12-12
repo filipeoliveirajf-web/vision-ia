@@ -90,7 +90,7 @@ def _clean_perms(ctx: acesso.Ctx, perms: list[str]) -> set:
 def check_assignable(ctx: acesso.Ctx, role_id: str):
     """Quem atribui um perfil não pode entregar mais poder do que tem."""
     role = acesso.get_role(role_id)
-    if not role:
+    if not role or not acesso.role_visible(role, ctx.company_id, ctx.superadmin):
         raise HTTPException(400, "Perfil inválido")
     if role_id == "superadmin" and not ctx.superadmin:
         raise HTTPException(403, "Só um superadministrador cria outro superadministrador")
@@ -100,7 +100,7 @@ def check_assignable(ctx: acesso.Ctx, role_id: str):
 
 @router.get("/api/roles")
 def list_roles(ctx=need("users.view")):
-    roles = acesso.all_roles()
+    roles = {k: v for k, v in acesso.all_roles().items() if acesso.role_visible(v, ctx.company_id, ctx.superadmin)}
     return {"roles": [_out(k, v) for k, v in roles.items()],
             "permissions": acesso.PERMISSIONS, "modules": acesso.PERM_MODULE, "groups": groups(),
             "can_manage": ctx.can("roles.manage"), "mine": sorted(ctx.perms)}
@@ -125,29 +125,35 @@ def create_role(body: RoleIn, ctx=need("roles.manage")):
     name = body.name.strip()
     _name_free(name)
     perms = _clean_perms(ctx, body.perms)
-    rid = db.execute("INSERT INTO perfis (name, description, perms, base, created_at, created_by) VALUES (?,?,?,?,?,?)",
+    company = None if ctx.superadmin else ctx.company_id     # perfil da empresa de quem cria
+    rid = db.execute("INSERT INTO perfis (name, description, perms, base, created_at, created_by, company_id) "
+                     "VALUES (?,?,?,?,?,?,?)",
                      (name, body.description.strip(), json.dumps(sorted(perms)), body.base, time.time(),
-                      ctx.username))
+                      ctx.username, company))
     acesso.invalidate_roles()
     auditoria.log_action(ctx, "perfil_criado", name, {"permissoes": len(perms), "base": body.base})
     return _out(acesso.CUSTOM_PREFIX + str(rid), acesso.get_role(acesso.CUSTOM_PREFIX + str(rid)))
 
 
-def _custom_id(role_id: str) -> int:
+def _custom_id(role_id: str, ctx: acesso.Ctx) -> int:
     if not role_id.startswith(acesso.CUSTOM_PREFIX):
         raise HTTPException(400, "Perfis padrão não podem ser alterados. Duplique para personalizar.")
     try:
         rid = int(role_id.split(":", 1)[1])
     except ValueError:
-        raise HTTPException(404, "Perfil não encontrado")
-    if not db.one("SELECT id FROM perfis WHERE id = ?", (rid,)):
+        raise HTTPException(404, "Perfil não encontrado") from None
+    row = db.one("SELECT id, company_id FROM perfis WHERE id = ?", (rid,))
+    if not row or (not ctx.superadmin and row["company_id"] != ctx.company_id):
+        # perfil de outra empresa (não existe para quem pede) ou perfil do servidor (só o superadministrador muda)
+        if row and row["company_id"] is None:
+            raise HTTPException(403, "Perfil do servidor: só o superadministrador altera. Duplique para personalizar.")
         raise HTTPException(404, "Perfil não encontrado")
     return rid
 
 
 @router.put("/api/roles/{role_id}")
 def update_role(role_id: str, body: RoleIn, ctx=need("roles.manage")):
-    rid = _custom_id(role_id)
+    rid = _custom_id(role_id, ctx)
     name = body.name.strip()
     _name_free(name, rid)
     old = acesso.get_role(role_id)
@@ -167,7 +173,7 @@ def update_role(role_id: str, body: RoleIn, ctx=need("roles.manage")):
 
 @router.delete("/api/roles/{role_id}")
 def delete_role(role_id: str, ctx=need("roles.manage")):
-    rid = _custom_id(role_id)
+    rid = _custom_id(role_id, ctx)
     n = _users_using(role_id)
     if n:
         raise HTTPException(409, f"{n} usuário(s) usam este perfil. Troque o perfil deles antes de excluir.")

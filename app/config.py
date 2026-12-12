@@ -10,7 +10,7 @@ import os
 import shutil
 from pathlib import Path
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_FILE = Path(os.environ["VMS_CONFIG"]) if os.environ.get("VMS_CONFIG") else None
 
@@ -59,6 +59,12 @@ MAX_STORAGE_GB = float(os.environ.get("VMS_MAX_STORAGE_GB", "0"))  # 0 = sem lim
 # Espaço livre mínimo no disco das gravações: abaixo disso apaga as mais antigas (como um DVR/NVR).
 # 0 = automático (3% do disco, entre 2 e 50 GB)
 MIN_FREE_GB = float(os.environ.get("VMS_MIN_FREE_GB", "0"))
+
+# Retenção dos dados operacionais (LGPD: nada fica guardado para sempre).
+# Eventos e evidências: padrão do servidor; cada empresa pode ter o próprio prazo (companies.retention_days).
+EVENT_RETENTION_DAYS = int(os.environ.get("VMS_EVENT_RETENTION_DAYS", "180"))
+COUNT_RETENTION_DAYS = int(os.environ.get("VMS_COUNT_RETENTION_DAYS", "400"))    # contagens (estatística)
+AUDIT_RETENTION_DAYS = int(os.environ.get("VMS_AUDIT_RETENTION_DAYS", "730"))    # trilha de auditoria
 
 
 def _tool(name: str) -> str:

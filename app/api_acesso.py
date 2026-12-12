@@ -215,14 +215,31 @@ def _check_role(ctx: acesso.Ctx, role: str):
     perfis.check_assignable(ctx, role)
 
 
-def _target_user(ctx: acesso.Ctx, uid: int) -> dict:
+def _target_user(ctx: acesso.Ctx, uid: int, manage: bool = True) -> dict:
     u = db.one("SELECT * FROM users WHERE id = ?", (uid,))
     if not u:
         raise HTTPException(404, "Usuário não encontrado")
     if not ctx.superadmin:
         if u["role"] == "superadmin" or u["company_id"] != ctx.company_id:
             raise HTTPException(404, "Usuário não encontrado")
+        # Redefinir senha, zerar MFA, excluir ou encerrar sessões de alguém com mais poder seria um atalho para
+        # tomar a conta dele: só quem tem todas as permissões e o acesso a todas as câmeras do alvo pode fazer isso.
+        if manage and uid != ctx.user["id"]:
+            if acesso.user_perms(u) - ctx.perms:
+                raise HTTPException(403, "Este usuário tem permissões que você não possui")
+            _check_scope(ctx, json.loads(u.get("scope") or "{}"))
     return u
+
+
+def _check_scope(ctx: acesso.Ctx, scope: dict):
+    """Quem tem acesso só a algumas câmeras não cria nem edita usuário com acesso mais amplo que o seu."""
+    mine = ctx.camera_ids()
+    if ctx.superadmin or mine is None or not (ctx.scope.get("cameras") or ctx.scope.get("sectors") or ctx.scope.get("units")):
+        return
+    target = acesso.Ctx(user={"role": "-", "username": "-"}, perms=set(), company_id=ctx.company_id,
+                        scope=scope).camera_ids()
+    if target is None or not target <= mine:
+        raise HTTPException(403, "O acesso pedido inclui câmeras às quais você não tem acesso")
 
 
 def _scope_json(scope: ScopeIn) -> str:
@@ -244,6 +261,7 @@ def list_users(ctx=need("users.view")):
 @router.post("/api/users")
 def create_user(body: UserIn, ctx=need("users.manage")):
     _check_role(ctx, body.role)
+    _check_scope(ctx, json.loads(_scope_json(body.scope)))
     try:
         licenca.check_users(1)
     except licenca.LicenseError as e:
@@ -305,8 +323,7 @@ def update_user(uid: int, body: UserUpdate, ctx=need("users.manage")):
         raise HTTPException(400, "Você não pode mudar o próprio perfil nem se desativar")
     company = None if body.role == "superadmin" else (
         body.company_id if ctx.superadmin and body.company_id else (u["company_id"] or ctx.new_company_id()))
-    if not ctx.superadmin and (acesso.user_perms(u) - ctx.perms):
-        raise HTTPException(403, "Este usuário tem permissões que você não possui")
+    _check_scope(ctx, json.loads(_scope_json(body.scope)))
     grant, deny = _overrides(ctx, body.role, body.perm_grant, body.perm_deny)
     db.execute("UPDATE users SET role=?, full_name=?, email=?, company_id=?, scope=?, active=?, perm_grant=?, "
                "perm_deny=? WHERE id=?",

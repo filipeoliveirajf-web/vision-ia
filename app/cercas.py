@@ -260,16 +260,6 @@ class ImportIn(BaseModel):
 
 
 # ------------------------------------------------------------------ visão geral
-def _rule_kind(cfg, rid):
-    for z in cfg["zones"]:
-        if z["id"] == rid:
-            return "zona", z
-    for ln in cfg["lines"]:
-        if ln["id"] == rid:
-            return "linha", ln
-    return None, None
-
-
 @router.get("/api/cercas/modulos")
 def modules(ctx=need("analytics.manage")):
     """Quais módulos cada câmera pode usar (licença da instalação e contrato da empresa)."""

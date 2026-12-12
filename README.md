@@ -131,6 +131,9 @@ menor, e a gravação usa o principal. Isso economiza muito processamento.
 | `VMS_RETENTION_DAYS` | 15 | Dias de gravação guardados |
 | `VMS_MAX_STORAGE_GB` | 0 (sem limite) | Apaga as gravações mais antigas ao passar do limite |
 | `VMS_SEGMENT_SECONDS` | 300 | Duração de cada arquivo de gravação |
+| `VMS_EVENT_RETENTION_DAYS` | 180 | Dias de eventos, imagens e passagens de placas (cada empresa pode ter o próprio prazo) |
+| `VMS_COUNT_RETENTION_DAYS` | 400 | Dias de contagens de fluxo |
+| `VMS_AUDIT_RETENTION_DAYS` | 730 | Dias da trilha de auditoria |
 | `VMS_MIN_FREE_GB` | 0 (automático: 3% do disco, 2 a 50 GB) | Espaço livre mínimo: abaixo disso apaga as gravações mais antigas |
 | `VMS_DETECTOR_MODEL` | (escolhido na tela) | Força um modelo; normalmente se escolhe em Configurações → Desempenho da IA |
 | `VMS_AI_WORKERS` | 0 (automático) | Sessões do detector em paralelo (2 por placa de vídeo; no processador, 1 a cada 2 núcleos da IA) |

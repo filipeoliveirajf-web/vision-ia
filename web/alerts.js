@@ -175,7 +175,7 @@ function popupAction(a, ev, box) {
   if (a === "mute") { alertMutedUntil = Date.now() + 5 * 60000; closePopup(); toast("Pop-ups silenciados por 5 minutos"); }
   if (a === "rec") {
     closePopup();
-    location.hash = `#/gravacoes?camera=${ev.camera_id}&date=${new Date(ev.ts * 1000).toISOString().slice(0, 10)}&ts=${ev.ts - 10}`;
+    location.hash = `#/gravacoes?camera=${ev.camera_id}&date=${dayStr(new Date(ev.ts * 1000))}&ts=${ev.ts - 10}`;
   }
   if (a === "live") {
     const media = $(".apop-media", box);

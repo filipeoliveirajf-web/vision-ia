@@ -360,6 +360,8 @@ CREATE TABLE IF NOT EXISTS system_metrics (
 
 # Colunas adicionadas depois da primeira versão (atualização automática do banco)
 MIGRATIONS = [
+    # 1.1.1: perfis próprios por empresa (NULL = perfil do servidor, criado pelo superadministrador)
+    ("perfis", "company_id", "INTEGER"),
     # 0.18: exceções de permissão por usuário (liberar / bloquear além do perfil)
     ("users", "perm_grant", "TEXT"),
     ("users", "perm_deny", "TEXT"),
@@ -449,6 +451,14 @@ DATA_MIGRATIONS = [
         "CREATE INDEX IF NOT EXISTS idx_events_status ON events(status, ts)",
         "CREATE INDEX IF NOT EXISTS idx_cameras_company ON cameras(company_id)",
     ]),
+    ("indices_111", [
+        "CREATE INDEX IF NOT EXISTS idx_events_type ON events(type, ts)",
+        "CREATE INDEX IF NOT EXISTS idx_events_open ON events(ts) WHERE acknowledged = 0",
+        "CREATE INDEX IF NOT EXISTS idx_atividade_bucket ON atividade_ia(bucket)",
+        "CREATE INDEX IF NOT EXISTS idx_counts_bucket ON counts(bucket)",
+        "CREATE INDEX IF NOT EXISTS idx_platecorr_ts ON plate_corrections(ts)",
+        "CREATE INDEX IF NOT EXISTS idx_passages_company ON plate_passages(company_id, ts)",
+    ]),
 ]
 
 
@@ -458,6 +468,8 @@ def conn() -> sqlite3.Connection:
         c = sqlite3.connect(config.DB_PATH, timeout=30, check_same_thread=False)
         c.row_factory = sqlite3.Row
         c.execute("PRAGMA journal_mode=WAL")
+        c.execute("PRAGMA synchronous=NORMAL")          # seguro com WAL; evita um fsync por gravação
+        c.execute("PRAGMA journal_size_limit=67108864")  # o WAL volta a 64 MB depois de um pico
         c.execute("PRAGMA foreign_keys=ON")
         _local.conn = c
     return c
@@ -492,8 +504,15 @@ def one(sql: str, args: tuple = ()) -> dict | None:
 
 def execute(sql: str, args: tuple = ()) -> int:
     with _write_lock:
-        cur = conn().execute(sql, args)
-        conn().commit()
+        c = conn()
+        try:
+            cur = c.execute(sql, args)
+            c.commit()
+        except Exception:
+            # Sem isto, uma escrita recusada (ex.: placa repetida) deixava a transação aberta nesta thread e
+            # o banco travado para as outras ("database is locked") até a mesma thread escrever de novo.
+            c.rollback()
+            raise
         return cur.lastrowid
 
 

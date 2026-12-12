@@ -93,11 +93,6 @@ ROLES = {
         "license.view", "audit.view", "servers.view"}},
     "leitura": {"name": "Somente leitura", "perms": {"dashboard.view", "live.view", "cameras.view", "events.view"}},
 }
-ROLE_ORDER = list(ROLES)
-
-
-def role_rank(role: str) -> int:
-    return ROLE_ORDER.index(role) if role in ROLE_ORDER else len(ROLE_ORDER)
 
 
 # ------------------------------------------------------------------ perfis personalizados
@@ -114,14 +109,15 @@ def _custom_roles() -> dict:
     if time.time() - _custom_cache["t"] > 5:
         roles = {}
         try:
-            for r in db.query("SELECT id, name, description, perms FROM perfis"):
+            for r in db.query("SELECT id, name, description, perms, company_id FROM perfis"):
                 try:
                     perms = set(json.loads(r["perms"] or "[]")) & ALL
                 except ValueError:
                     perms = set()
                 perms.discard("companies.manage")   # nunca por perfil próprio: só o superadministrador
                 roles[CUSTOM_PREFIX + str(r["id"])] = {"name": r["name"], "perms": perms, "custom": True,
-                                                       "description": r["description"] or ""}
+                                                       "description": r["description"] or "",
+                                                       "company_id": r["company_id"]}
         except Exception:  # noqa: BLE001  (banco ainda sem a tabela)
             pass
         _custom_cache.update(t=time.time(), roles=roles)
@@ -137,6 +133,11 @@ def get_role(role_id: str) -> dict | None:
 
 def all_roles() -> dict:
     return {**ROLES, **_custom_roles()}
+
+
+def role_visible(role: dict, company_id: int | None, superadmin: bool) -> bool:
+    """Perfil próprio de uma empresa só existe para ela; os do servidor (sem empresa) valem para todas."""
+    return superadmin or not role.get("custom") or role.get("company_id") in (None, company_id)
 
 
 def user_perms(user: dict) -> set:

@@ -4,8 +4,6 @@
 
 // Cores das séries (validadas para a superfície escura): pessoas, veículos, eventos
 const SERIES = { pessoas: "#338ced", veiculos: "#e76624", eventos: "#00a888" };
-const SEV_COLOR = { alta: "var(--danger)", media: "var(--warn)", baixa: "var(--accent)" };
-const SEV_NAME = { alta: "Alerta", media: "Atenção", baixa: "Informativo" };
 const VEHICLE_LABELS = ["carro", "moto", "onibus", "caminhao", "bicicleta"];
 
 function fmtDur(s) {
@@ -17,7 +15,6 @@ function fmtDur(s) {
 }
 function fmtNum(n) { return (n ?? 0).toLocaleString("pt-BR"); }
 function hm(ts) { return new Date(ts * 1000).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }); }
-function dayStr(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
 function niceMax(v) {
   if (v <= 4) return 4;
   const p = 10 ** Math.floor(Math.log10(v));
@@ -139,184 +136,6 @@ function liveModal(cam) {
   $("#lm-rec", body).addEventListener("click", () => { closeModal(); openModule("gravacoes", new URLSearchParams({ camera: cam.id, date: today() }), true); });
   $("#lm-mosaic", body).addEventListener("click", () => { closeModal(); openModule("visualizacao"); });
 }
-
-// ------------------------------------------------------------------ Painel principal
-routes["painel"] = async () => {
-  await loadCameras();
-  const el = h(`<div class="dash">
-    <div class="dash-hero">
-      <img class="dash-hero-logo" src="/static/img/logo.png" alt="Vision IA - Monitoramento inteligente">
-      <div class="dash-hero-info"><div class="dash-hero-status"><span class="live-dot"></span><span id="d-hero-status">Sistema em operação</span></div>
-        <div class="muted" id="d-hero-sub"></div></div>
-    </div>
-    <div class="kpis" id="d-kpis"></div>
-    <div class="dash-row">
-      <div class="panel"><div class="panel-head"><h3><span class="live-dot"></span>Câmeras ao vivo</h3>
-        <div class="right"><span class="muted" style="font-size:12px" id="d-livecount"></span><button id="d-openlive">Abrir mosaico</button></div></div>
-        <div class="dash-live" id="d-live"></div></div>
-      <div class="panel"><div class="panel-head"><h3><span class="ico" data-icon="alert"></span>Alertas inteligentes</h3>
-        <div class="right"><button id="d-ackall" title="Reconhecer todos os alertas pendentes de hoje">Reconhecer todos</button></div></div>
-        <div class="alert-list" id="d-alerts"></div></div>
-    </div>
-    <div class="dash-row three">
-      <div class="panel"><div class="panel-head"><h3><span class="ico" data-icon="pulse"></span>Movimentação por hora (hoje)</h3>
-        <div class="right"><button id="d-analytics">Ver analytics</button></div></div><div id="d-chart"></div></div>
-      <div id="d-heat"></div>
-      <div class="panel"><div class="panel-head"><h3><span class="ico" data-icon="person"></span>Identificação hoje</h3></div><div class="ident" id="d-ident"></div></div>
-    </div>
-    <div class="panel"><div class="panel-head"><h3><span class="ico" data-icon="timeline"></span>Linha do tempo de eventos (hoje)</h3>
-      <div class="right legend" style="margin:0">${["alta", "media", "baixa"].map((s) => `<span><i style="background:${SEV_COLOR[s]}"></i>${SEV_NAME[s]}</span>`).join("")}<button id="d-events">Todos os eventos</button></div></div>
-      <div class="tl" id="d-tl"></div>
-      <div class="tl-hours">${[0, 3, 6, 9, 12, 15, 18, 21, 24].map((x) => `<span>${String(x).padStart(2, "0")}h</span>`).join("")}</div>
-      <div class="tl-list" id="d-tllist"></div></div>
-  </div>`);
-  page().append(el);
-  $("#d-openlive", el).addEventListener("click", () => openModule("visualizacao"));
-  $("#d-analytics", el).addEventListener("click", () => openModule("analytics"));
-  $("#d-events", el).addEventListener("click", () => openModule("eventos", new URLSearchParams(), true));
-  $("#d-ackall", el).addEventListener("click", async () => {
-    try { await api("/api/events/ack-all", { method: "POST" }); toast("Alertas de hoje reconhecidos"); load(); } catch (e) { showError(e); }
-  });
-
-  let data = null, chart = null, heat = null, unsubs = [], visible = true;
-
-  function renderKpis(d) {
-    const box = $("#d-kpis", el);
-    box.innerHTML = "";
-    const c = d.cameras, e = d.events, a = d.alerts, id = d.identification;
-    const off = c.enabled - c.online;
-    $("#d-hero-status", el).textContent = !c.enabled ? "Nenhuma câmera cadastrada"
-      : off ? `${off} câmera(s) sem sinal` : "Sistema em operação";
-    $(".dash-hero-status .live-dot", el).classList.toggle("warn", !!off);
-    $("#d-hero-sub", el).textContent = [SERVER_NAME ? `Servidor ${SERVER_NAME}` : "", `${c.online} de ${c.enabled} câmeras online`,
-      new Date().toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" })].filter(Boolean).join(" · ");
-    const diff = e.yesterday_same_time ? Math.round(((e.today - e.yesterday_same_time) / e.yesterday_same_time) * 100) : null;
-    box.append(
-      kpi({ label: "Câmeras ativas", value: `${c.online}<small> / ${c.enabled}</small>`, icon: "camera", color: "blue",
-        foot: `${c.recording} gravando · ${c.analytics} com IA`, go: () => openModule("cameras") }),
-      kpi({ label: "Eventos detectados hoje", value: fmtNum(e.today), icon: "bell", color: "cyan", go: () => openModule("eventos", new URLSearchParams(), true),
-        foot: diff == null ? "sem eventos ontem neste horário" : `<span class="${diff > 0 ? "up" : "down"}">${diff > 0 ? "▲" : "▼"} ${Math.abs(diff)}%</span> vs. ontem no mesmo horário` }),
-      kpi({ label: "Alertas pendentes", value: fmtNum(a.open), icon: "alert", color: "red",
-        foot: `${fmtNum(a.today)} alertas hoje`, go: () => $("#d-alerts", el).scrollIntoView({ behavior: "smooth", block: "center" }) }),
-      kpi({ label: "Tempo médio de resposta", value: fmtDur(a.avg_response_s), icon: "clock", color: "green",
-        foot: a.responded ? `${fmtNum(a.responded)} alertas reconhecidos em 7 dias` : "reconheça os alertas para medir" }),
-      kpi({ label: "Pessoas e veículos hoje", value: fmtNum(id.pessoas + id.veiculos), icon: "users", color: "violet",
-        foot: `${fmtNum(id.pessoas)} pessoas · ${fmtNum(id.veiculos)} veículos · ${fmtNum(id.placas)} placas`, go: () => openModule("analytics") }),
-    );
-    paintIcons(box);
-  }
-
-  function renderLive(d) {
-    unsubs.forEach((u) => u()); unsubs = [];
-    const box = $("#d-live", el);
-    box.innerHTML = "";
-    const list = [...d.cameras.list].sort((a, b) => b.online - a.online).slice(0, 6);
-    $("#d-livecount", el).textContent = d.cameras.list.length > 6 ? `6 de ${d.cameras.list.length}` : "";
-    if (!list.length) { box.style.display = "block"; box.innerHTML = `<div class="empty">Nenhuma câmera ativa. Cadastre em <a href="#/cameras">Dispositivos</a>.</div>`; return; }
-    box.style.display = "";
-    box.style.gridTemplateColumns = `repeat(${list.length === 1 ? 1 : list.length <= 4 ? 2 : 3}, minmax(0, 1fr))`;
-    for (const c of list) {
-      const t = h(`<div class="dl-tile" title="${esc(c.name)}: ampliar"><img alt="${esc(c.name)}">
-        ${c.online ? "" : '<div class="dl-off">sem sinal</div>'}<div class="dl-name"><span class="st-dot ${c.online ? "on" : ""}"></span>${esc(c.name)}</div></div>`);
-      t.addEventListener("click", () => liveModal(c));
-      box.append(t);
-      if (visible) unsubs.push(liveHub.subscribe($("img", t), c.id, false, 2, () => $(".dl-off", t)?.remove()));
-    }
-  }
-
-  function renderAlerts(d) {
-    const box = $("#d-alerts", el);
-    const list = d.timeline.filter((e) => ["alta", "media"].includes(SEVERITY[e.type]))
-      .sort((a, b) => (a.acknowledged - b.acknowledged) || (b.ts - a.ts)).slice(0, 40);
-    $("#d-ackall", el).disabled = !d.alerts.open;
-    box.innerHTML = list.length ? "" : `<div class="empty">Nenhum alerta hoje.</div>`;
-    for (const ev of list) {
-      const sev = SEVERITY[ev.type];
-      const it = h(`<div class="alert-item ${sev} ${ev.acknowledged ? "done" : ""}">
-        ${ev.snapshot ? `<img src="/media/snapshots/${ev.snapshot}" alt="" loading="lazy">` : `<span class="noimg"><span class="ico" data-icon="alert"></span></span>`}
-        <div style="min-width:0"><b>${esc(ev.title)}</b><small>${esc(camName(ev.camera_id))} · ${hm(ev.ts)} · ${esc(state.eventTypes[ev.type] || ev.type)}</small></div>
-        ${sev === "alta" && !ev.acknowledged ? `<button class="ack">Reconhecer</button>` : ev.acknowledged ? `<span class="badge ok">ok</span>` : ""}</div>`);
-      it.addEventListener("click", (e) => { if (!e.target.classList.contains("ack")) showEvent(ev); });
-      $(".ack", it)?.addEventListener("click", async () => {
-        try { await api(`/api/events/${ev.id}/ack`, { method: "POST" }); load(); } catch (err) { showError(err); }
-      });
-      box.append(it);
-    }
-    paintIcons(box);
-  }
-
-  function renderIdent(d) {
-    const id = d.identification;
-    const rows = [
-      ["person", SERIES.pessoas, "Pessoas detectadas", "passagens acompanhadas pela IA", id.pessoas],
-      ["car", SERIES.veiculos, "Veículos detectados", "carros, motos, ônibus e caminhões", id.veiculos],
-      ["plate", "#8c9bb4", "Placas lidas", `${fmtNum(id.placas_bloqueadas)} bloqueada(s)`, id.placas],
-      ["face", "#8c9bb4", "Rostos reconhecidos", `${fmtNum(id.rostos_desconhecidos)} desconhecido(s)`, id.rostos_conhecidos],
-    ];
-    const box = $("#d-ident", el);
-    box.innerHTML = rows.map(([ic, color, label, sub, v]) => `<div class="ident-row"><span class="ii" style="background:color-mix(in srgb, ${color} 18%, transparent);color:${color}"><span class="ico" data-icon="${ic}"></span></span>
-      <span class="il">${label}<small>${esc(sub)}</small></span><span class="iv">${fmtNum(v)}</span></div>`).join("")
-      + `<p class="muted" style="font-size:11.5px;margin:2px 0 0">Contagem das câmeras com analíticos ligados (${d.cameras.analytics}).</p>`;
-    paintIcons(box);
-  }
-
-  function renderTimeline(d) {
-    const tl = $("#d-tl", el);
-    const lane = { alta: 18, media: 46, baixa: 74 };
-    tl.innerHTML = Object.values(lane).map((y) => `<div class="tl-lane" style="top:${y}%"></div>`).join("");
-    for (const ev of d.timeline) {
-      const sev = SEVERITY[ev.type] || "baixa";
-      const m = h(`<div class="tl-ev" style="left:${((ev.ts - d.day_start) / 864).toFixed(3)}%;top:calc(${lane[sev]}% - 9px);background:${SEV_COLOR[sev]}" title="${hm(ev.ts)} · ${esc(ev.title)} · ${esc(camName(ev.camera_id))}"></div>`);
-      m.addEventListener("click", () => showEvent(ev));
-      tl.append(m);
-    }
-    tl.append(h(`<div class="tl-now" style="left:${((d.now - d.day_start) / 864).toFixed(3)}%" title="Agora"></div>`));
-    const list = $("#d-tllist", el);
-    list.innerHTML = d.timeline.length ? "" : `<div class="empty">Nenhum evento hoje.</div>`;
-    for (const ev of d.timeline.slice(0, 50)) {
-      const sev = SEVERITY[ev.type] || "baixa";
-      const it = h(`<div class="tl-item"><time>${fmtHour(ev.ts)}</time><i style="background:${SEV_COLOR[sev]}" title="${SEV_NAME[sev]}"></i>
-        <span>${esc(ev.title)} <small>· ${esc(state.eventTypes[ev.type] || ev.type)}</small></span><small>${esc(camName(ev.camera_id))}</small></div>`);
-      it.addEventListener("click", () => showEvent(ev));
-      list.append(it);
-    }
-  }
-
-  async function load() {
-    try { data = await api("/api/dashboard"); } catch (e) { return; }
-    renderKpis(data);
-    renderAlerts(data);
-    renderIdent(data);
-    renderTimeline(data);
-    chart?.cleanup?.();
-    const hours = [...Array(24).keys()];
-    const upto = new Date().getHours();
-    chart = lineChart([
-      { name: "Pessoas", color: SERIES.pessoas, values: data.activity.pessoas.slice(0, upto + 1) },
-      { name: "Veículos", color: SERIES.veiculos, values: data.activity.veiculos.slice(0, upto + 1) },
-    ], hours.slice(0, upto + 1).map((x) => `${String(x).padStart(2, "0")}h`), { tipLabel: (i) => `${String(i).padStart(2, "0")}:00 às ${String(i).padStart(2, "0")}:59` });
-    $("#d-chart", el).replaceChildren(chart);
-    if (!heat) {
-      heat = heatPanel(state.cameras.filter((c) => c.enabled), data.heat_cameras);
-      $("#d-heat", el).replaceWith(heat);
-      paintIcons(heat);
-    }
-    if (!unsubs.length) renderLive(data);
-  }
-
-  await load();
-  let timer = setInterval(() => { if (visible) load(); }, 30000);
-  let evTimer = null;
-  // No máximo uma atualização a cada 2,5 s, mesmo com eventos chegando sem parar
-  const onEv = () => { if (!evTimer) evTimer = setTimeout(() => { evTimer = null; if (visible) load(); }, 2500); };
-  document.addEventListener("vms-event", onEv);
-  document.addEventListener("vms-ack", onEv);
-  return {
-    cleanup: () => { clearInterval(timer); clearTimeout(evTimer); unsubs.forEach((u) => u()); chart?.cleanup?.(); document.removeEventListener("vms-event", onEv); document.removeEventListener("vms-ack", onEv); },
-    onHide: () => { visible = false; unsubs.forEach((u) => u()); unsubs = []; },
-    onShow: () => { visible = true; load().then(() => data && renderLive(data)); heat?.refresh(); },
-  };
-};
 
 // ------------------------------------------------------------------ Analytics
 routes["analytics"] = async () => {
@@ -450,7 +269,7 @@ routes["relatorios"] = async () => {
   $("#r-print", el).addEventListener("click", () => window.print());
   async function load() {
     let r;
-    try { r = await api(`/api/reports?start=${form.start.value}&end=${form.end.value}`); } catch (e) { showError(e); return; }
+    try { r = await api(`/api/reports?start=${form.start.value}&end=${form.end.value}`, { timeout: 120000 }); } catch (e) { showError(e); return; }
     const t = r.totals;
     const box = $("#r-kpis", el);
     box.innerHTML = "";

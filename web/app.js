@@ -5,7 +5,7 @@ const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 const page = () => renderTarget || state.active?.el || $("#page");
 
-const state = { user: null, cameras: [], eventTypes: {}, es: null, liveLayout: 4, feed: [] };
+const state = { user: null, cameras: [], eventTypes: {}, es: null, liveLayout: 4 };
 
 const CLASSES = ["pessoa", "carro", "moto", "onibus", "caminhao", "bicicleta"];
 const CLASS_NAMES = { pessoa: "Pessoa", carro: "Carro", moto: "Moto", onibus: "Ônibus", caminhao: "Caminhão", bicicleta: "Bicicleta" };
@@ -22,6 +22,23 @@ function esc(s) {
 }
 function h(html) { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstElementChild; }
 function fmtTime(ts) { return new Date(ts * 1000).toLocaleString("pt-BR"); }
+function dayStr(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
+// Roda fn no máximo uma vez a cada `ms` e nunca em paralelo; chamadas no meio viram uma só no fim.
+// Usado para recarregar telas quando chegam eventos em rajada (evita tempestade de requisições).
+// Tela fora de vista (janela minimizada ou aba do sistema em segundo plano): não vale buscar dados
+function offscreen(el) { return document.hidden || !!el?.closest?.(".tab-panel")?.classList.contains("hidden"); }
+function throttled(fn, ms) {
+  let last = 0, timer = null, running = false, again = false;
+  const call = () => { if (!timer) timer = setTimeout(run, Math.max(0, last + ms - Date.now())); };
+  async function run() {
+    timer = null;
+    if (running) { again = true; return; }
+    running = true; last = Date.now();
+    try { await fn(); } catch { /* a tela mostra o próprio erro */ } finally { running = false; if (again) { again = false; call(); } }
+  }
+  call.cancel = () => { clearTimeout(timer); timer = null; again = false; };
+  return call;
+}
 function fmtHour(ts) { return new Date(ts * 1000).toLocaleTimeString("pt-BR"); }
 function fmtBytes(n) { const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; } return `${n.toFixed(1)} ${u[i]}`; }
 function camName(id) { if (id == null) return "Sistema"; return state.cameras.find((c) => c.id === id)?.name ?? `Câmera ${id}`; }
@@ -40,7 +57,16 @@ async function api(path, opts = {}) {
     o.body = JSON.stringify(o.body);
     o.headers["content-type"] = "application/json";
   }
-  const r = await fetch(path, o);
+  // Leituras não podem travar a tela para sempre se o servidor parar de responder
+  const limit = opts.timeout ?? (!o.method || o.method === "GET" ? 30000 : 0);
+  delete o.timeout;
+  let r;
+  if (limit && !o.signal) {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), limit);
+    o.signal = ctl.signal;
+    try { r = await fetch(path, o); } catch (e) { throw e.name === "AbortError" ? new Error("O servidor demorou para responder. Tente de novo.") : e; } finally { clearTimeout(t); }
+  } else r = await fetch(path, o);
   if (r.status === 401 && !path.startsWith("/api/login")) { showLogin(); throw new Error("Sessão expirada"); }
   if (!r.ok) {
     let msg = r.statusText;
@@ -116,8 +142,15 @@ async function boot() {
   $("#sidenav").innerHTML = ""; // o menu depende do perfil do usuário
   $("#login").classList.add("hidden");
   $("#shell").classList.remove("hidden");
-  state.eventTypes = await api("/api/event-types");
-  await loadCameras();
+  try {
+    state.eventTypes = await api("/api/event-types");
+    await loadCameras();
+  } catch (e) {
+    // Servidor reiniciando ou fora do ar: avisa e tenta de novo sozinho
+    toast(`Não foi possível carregar os dados do servidor (${e.message}). Tentando de novo…`, "alta");
+    setTimeout(boot, 5000);
+    return;
+  }
   connectEvents();
   initTabs();
 }
@@ -138,18 +171,7 @@ function connectEvents() {
   };
 }
 function onEvent(ev) {
-  state.feed.unshift(ev);
-  state.feed.length = Math.min(state.feed.length, 100);
   document.dispatchEvent(new CustomEvent("vms-event", { detail: ev }));
-}
-
-function eventItem(ev) {
-  const sev = SEVERITY[ev.type] || "baixa";
-  const img = ev.snapshot ? `<img src="/media/snapshots/${ev.snapshot}" loading="lazy" alt="">` : `<img alt="">`;
-  const el = h(`<div class="feed-item sev-${sev}">${img}<div><div>${esc(ev.title)}</div>
-    <div class="t">${esc(camName(ev.camera_id))} · ${fmtHour(ev.ts)}</div></div></div>`);
-  el.addEventListener("click", () => showEvent(ev));
-  return el;
 }
 
 function showEvent(ev) {
@@ -179,7 +201,7 @@ function showEvent(ev) {
   $("#ev-rec", body)?.addEventListener("click", () => {
     closeModal();
     const d = new Date(ev.ts * 1000);
-    location.hash = `#/gravacoes?camera=${ev.camera_id}&date=${d.toISOString().slice(0, 10)}&ts=${ev.ts - 10}`;
+    location.hash = `#/gravacoes?camera=${ev.camera_id}&date=${dayStr(d)}&ts=${ev.ts - 10}`;
   });
   $("#ev-enroll", body)?.addEventListener("click", async () => {
     const name = prompt("Nome da pessoa:");
@@ -307,11 +329,10 @@ routes["contagem"] = async () => {
   }
   $("#cam", el).addEventListener("change", load);
   $("#per", el).addEventListener("change", load);
-  let timer = null;
-  const onCount = () => { clearTimeout(timer); timer = setTimeout(() => load().catch(() => {}), 1500); };
+  const onCount = throttled(() => (offscreen(el) ? null : load()), 3000);
   document.addEventListener("vms-count", onCount);
   await load();
-  return () => document.removeEventListener("vms-count", onCount);
+  return () => { onCount.cancel(); document.removeEventListener("vms-count", onCount); };
 };
 
 // (O editor de Cercas e Analíticos fica em cercas.js)
@@ -491,9 +512,10 @@ routes["sistema"] = async () => {
   });
   const aiTimer = setInterval(async () => {
     if (!el.isConnected) return clearInterval(aiTimer);
+    if (offscreen(el)) return;
     try { loadAI(await api("/api/system")); } catch { /* tenta de novo */ }
   }, 5000);
-  const srvTimer = setInterval(async () => { if (!(await loadServer(false).catch(() => true))) clearInterval(srvTimer); }, 15000);
+  const srvTimer = setInterval(async () => { if (offscreen(el)) return; if (!(await loadServer(false).catch(() => true))) clearInterval(srvTimer); }, 15000);
   if (!isAdmin) { $("#srv-name", el).disabled = true; $("#srv-save", el).disabled = true; }
   $("#srv-save", el).addEventListener("click", async () => {
     try {

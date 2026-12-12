@@ -816,7 +816,8 @@ routes["gravacoes"] = async (params) => {
     $e("#pb-from").addEventListener("change", upLim); $e("#pb-to").addEventListener("change", upLim); upLim();
   }
   const keys = (e) => {
-    if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName) || !$("#pb-play")) return;
+    const play = $("#pb-play");
+    if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName) || !play || play.closest(".tab-panel")?.classList.contains("hidden") || !$("#modal").classList.contains("hidden")) return;
     if (e.code === "Space") { e.preventDefault(); setPlaying(!app.playing); }
     else if (e.code === "ArrowLeft") { e.preventDefault(); e.shiftKey ? stepFrame(-1) : app.seek(app.ts - 10); }
     else if (e.code === "ArrowRight") { e.preventDefault(); e.shiftKey ? stepFrame(1) : app.seek(app.ts + 10); }

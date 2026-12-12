@@ -122,7 +122,11 @@ const liveHub = {
         t.onFrame?.();
       }
     };
-    ws.onclose = () => { this.ws = null; if (this.targets.size) setTimeout(() => { if (!this.ws && this.targets.size) this.connect(); }, 2000); };
+    ws.onclose = (e) => {
+      this.ws = null;
+      if (e.code === 4401) { api("/api/me").catch(() => {}); return; } // sessão encerrada: a tela de login aparece
+      if (this.targets.size) setTimeout(() => { if (!this.ws && this.targets.size) this.connect(); }, 2000);
+    };
   },
 };
 
@@ -193,7 +197,7 @@ const MODULES = {
   pessoas: { title: "Vision Face", icon: "face", sub: "Correspondências faciais, cadastro e LGPD", perm: "face.view", lic: "FACE" },
   placas: { title: "Vision LPR", icon: "plate", sub: "Placas, listas, regras, entradas e saídas", perm: "lpr.view", lic: "LPR" },
   veiculos: { title: "Vision Vehicle", icon: "car", sub: "Marca, modelo, cor e categoria dos veículos", perm: "vehicles.view", lic: "LPR" },
-  veiculos_admin: { title: "Vision Vehicle: administração", icon: "car", sub: "Modelos de IA, limiares, consulta externa e desempenho", perm: "vehicles.manage", lic: "LPR" },
+  veiculos_admin: { title: "Vision Vehicle: administração", icon: "car", sub: "Modelos de IA, limiares, consulta externa e desempenho", perm: "settings.manage", lic: "LPR" },
   contagem: { title: "Vision Flow", icon: "chart", sub: "Fluxo por hora, dia, semana e mês", perm: "flow.view", lic: "FLOW" },
   heatmap: { title: "Vision Heatmap", icon: "zone", sub: "Circulação, permanência e comparação", perm: "heatmap.view", lic: "HEATMAP" },
   analytics: { title: "Movimentação", icon: "pulse", sub: "Pessoas e veículos por hora", perm: "dashboard.view" },
@@ -298,6 +302,8 @@ function renderTab(tab) {
     } finally {
       renderTarget = null;
     }
+    // Aba fechada enquanto carregava: libera timers/ouvintes que a tela acabou de criar
+    if (tab.closed) { try { tab.cleanup?.(); } catch { /* ignora */ } tab.cleanup = null; return; }
     paintIcons(tab.el);
   });
   return renderChain;
@@ -919,6 +925,7 @@ routes["visualizacao"] = async (params) => {
     const msg = $("#ptz-msg", ptzBox);
     setEnabled(false);
     if (!cam) return;
+    if (!can("ptz.control") && !can("ptz.manage")) { msg.textContent = "Seu perfil não tem permissão para mover câmeras."; return; }
     const speed = () => +$("#ptz-speed", ptzBox).value / 10;
     const hold = (btn, start) => {
       btn.addEventListener("pointerdown", (e) => { e.preventDefault(); btn.setPointerCapture?.(e.pointerId); ptzMoving = true; start(); });
@@ -985,6 +992,7 @@ routes["visualizacao"] = async (params) => {
 
   // Atualiza a situação das câmeras na lista periodicamente
   const statusTimer = setInterval(async () => {
+    if (document.hidden) return;
     try { await loadCameras(); renderTree(); } catch { /* ignora */ }
   }, 15000);
 
@@ -1107,5 +1115,5 @@ function pingServer() {
 }
 setTimeout(pingServer, 3000);
 setInterval(pingServer, 30000);
-fetch("/api/me").then((r) => (r.ok ? boot() : showLogin()));
+fetch("/api/me").then((r) => (r.ok ? boot() : showLogin())).catch(() => showLogin());
 $(".top-user")?.addEventListener("click", () => openModule("conta"));

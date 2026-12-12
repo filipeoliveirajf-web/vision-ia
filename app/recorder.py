@@ -31,9 +31,16 @@ def _ffmpeg_input_args(url: str) -> list[str]:
     return args + ["-fflags", "+genpts", "-i", url]
 
 
+# Último (fim, tamanho) gravado no banco de cada segmento recente: só o que mudou volta ao banco
+# (antes, a cada 30 s, todos os arquivos de hoje e de ontem de todas as câmeras eram regravados).
+_indexed: dict[int, dict[str, tuple[float, int]]] = {}
+
+
 def _index_cam_dir(cam_dir, full: bool = False):
     recent = {datetime.now().strftime("%Y%m%d"), datetime.fromtimestamp(time.time() - 86400).strftime("%Y%m%d")}
     cam_id = int(cam_dir.name)
+    known = _indexed.setdefault(cam_id, {})
+    current: dict[str, tuple[float, int]] = {}
     rows = []
     for day in (d for d in cam_dir.iterdir() if d.is_dir() and (full or d.name in recent)):
         for f in day.glob("*.mp4"):
@@ -42,7 +49,13 @@ def _index_cam_dir(cam_dir, full: bool = False):
                 st = f.stat()
             except (ValueError, FileNotFoundError):
                 continue
-            rows.append((cam_id, f.relative_to(config.RECORDINGS_DIR).as_posix(), start, st.st_mtime, st.st_size))
+            rel = f.relative_to(config.RECORDINGS_DIR).as_posix()
+            sig = (st.st_mtime, st.st_size)
+            if day.name in recent:
+                current[rel] = sig
+            if full or known.get(rel) != sig:
+                rows.append((cam_id, rel, start, st.st_mtime, st.st_size))
+    _indexed[cam_id] = current   # o que saiu de "hoje/ontem" deixa de ocupar memória
     if rows:
         with db.transaction() as c:
             c.executemany(

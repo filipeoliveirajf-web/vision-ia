@@ -119,6 +119,7 @@ def ping(user: dict, ip: str, station: str, agent: str, window: str):
         if not st:
             st = _stations[key] = {"since": now}
         st.update(station=station, ip=ip, user=user["username"], role=user["role"], last=now,
+                  company_id=None if user["role"] == "superadmin" else user.get("company_id"),
                   window=window or "", client=_client(agent, station),
                   local=ip in ("127.0.0.1", "::1") or ip in addresses())
         for k in [k for k, v in _stations.items() if now - v["last"] > STATION_TTL * 10]:
@@ -144,8 +145,10 @@ def _browser(agent: str) -> str:
     return "Navegador"
 
 
-def stations() -> list[dict]:
+def stations(company_id: int | None = None) -> list[dict]:
+    """Estações conectadas; com `company_id`, só as dos usuários daquela empresa."""
     now = time.time()
     with _lock:
-        out = [dict(v, online=now - v["last"] < STATION_TTL) for v in _stations.values()]
+        out = [dict(v, online=now - v["last"] < STATION_TTL) for v in _stations.values()
+               if company_id is None or v.get("company_id") == company_id]
     return sorted(out, key=lambda v: (not v["online"], v["station"] or v["ip"], v["user"]))

@@ -107,7 +107,7 @@ async function openDiscovery() {
     tb.innerHTML = "";
     status.textContent = "Procurando câmeras na rede local… (pode levar até 20 segundos)";
     try {
-      const r = await api("/api/discovery");
+      const r = await api("/api/discovery", { timeout: 120000 });
       status.textContent = `${r.devices.length} dispositivo(s) encontrado(s) em ${r.seconds} s. Redes verificadas: ${r.networks.join(", ") || "nenhuma"}.`;
       if (!r.devices.length) tb.append(h(`<tr><td colspan="4" class="muted">Nenhuma câmera encontrada.</td></tr>`));
       for (const d of r.devices) {

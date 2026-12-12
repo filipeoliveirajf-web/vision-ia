@@ -39,6 +39,22 @@ controlador (o cliente).
 
 Para placas de veículos (LPR), as mesmas regras de retenção de eventos e de acesso por perfil se aplicam.
 
+## Retenção dos dados operacionais
+
+Uma rotina diária apaga o que passou do prazo, em lotes (sem parar o servidor):
+
+| Dado | Prazo padrão | Como mudar |
+|---|---|---|
+| Eventos, imagens dos eventos, anotações do atendimento | 180 dias | `VMS_EVENT_RETENTION_DAYS`; por empresa, campo **Retenção (dias)** no cadastro da empresa |
+| Passagens e correções de placas | igual aos eventos | idem |
+| Contagens (fluxo de pessoas/veículos) | 400 dias | `VMS_COUNT_RETENTION_DAYS` |
+| Trilha de auditoria | 730 dias | `VMS_AUDIT_RETENTION_DAYS` |
+| Eventos faciais | política facial da empresa (padrão 30 dias) | tela Face → Política |
+| Gravações | 15 dias ou limite de disco | `VMS_RETENTION_DAYS`, `VMS_MAX_STORAGE_GB` |
+| Arquivos exportados no servidor | 1 hora (o arquivo baixado fica com quem baixou) | — |
+
+Valor `0` desliga a limpeza daquele item (não recomendado).
+
 ## Recomendações de implantação
 
 1. Use HTTPS com certificado da empresa (ou um proxy reverso) quando houver acesso fora da rede local.

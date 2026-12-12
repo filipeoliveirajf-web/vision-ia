@@ -6,10 +6,10 @@ import re
 import struct
 import json
 import logging
-import subprocess
 import threading
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 from datetime import datetime, timedelta
 
 import cv2
@@ -98,11 +98,11 @@ class PingIn(BaseModel):
 
 
 @app.get("/api/server")
-def server_status(_=need("dashboard.view")):
+def server_status(ctx=need("dashboard.view")):
     from . import server
 
     return {**server.public_info(), "addresses": server.addresses(), "discovery_port": server.DISCOVERY_PORT,
-            "stations": server.stations()}
+            "stations": server.stations(None if ctx.superadmin else (ctx.company_id or -1))}
 
 
 @app.put("/api/server")
@@ -191,15 +191,31 @@ def list_cameras(ctx=need("cameras.view")):
     return out
 
 
-def _check_url(url: str | None):
-    if url and not re.match(r"^(rtsp|rtsps|http|https|rtmp)://|^[A-Za-z]:[\\/]|^/", url.strip()):
-        raise HTTPException(400, "Endereço inválido: use rtsp://, http:// ou o caminho de um arquivo")
+def _check_url(url: str | None, ctx=None):
+    if not url:
+        return
+    url = url.strip()
+    if re.match(r"^(rtsp|rtsps|http|https|rtmp)://", url, re.I):
+        return
+    if re.match(r"^[A-Za-z]:[\\/]|^/", url):
+        # Arquivo de vídeo como "câmera" (demonstração e testes): só o superadministrador, e nunca dentro da pasta
+        # de dados (gravações e fotos de outras câmeras/empresas, rostos, banco).
+        if ctx is not None and not ctx.superadmin:
+            raise HTTPException(403, "Só o superadministrador cadastra um arquivo de vídeo como câmera")
+        try:
+            inside = Path(url).resolve().is_relative_to(config.DATA_DIR.resolve())
+        except (OSError, ValueError):
+            inside = True
+        if inside:
+            raise HTTPException(400, "Este arquivo não pode ser usado como câmera")
+        return
+    raise HTTPException(400, "Endereço inválido: use rtsp://, http:// ou o caminho de um arquivo")
 
 
 @app.post("/api/cameras")
 def create_camera(body: CameraIn, ctx=need("cameras.manage")):
-    _check_url(body.main_url)
-    _check_url(body.sub_url)
+    _check_url(body.main_url, ctx)
+    _check_url(body.sub_url, ctx)
     company = body.company_id if ctx.superadmin and body.company_id else ctx.new_company_id()
     try:
         licenca.check_cameras(1, company)
@@ -224,8 +240,8 @@ def update_camera(cid: int, body: CameraIn, ctx=need("cameras.manage")):
     old = db.one("SELECT * FROM cameras WHERE id = ?", (cid,))
     main_url = seguranca.keep_password(body.main_url, old["main_url"])
     sub_url = seguranca.keep_password(body.sub_url or None, old["sub_url"] or old["main_url"])
-    _check_url(main_url)
-    _check_url(sub_url)
+    _check_url(main_url, ctx)
+    _check_url(sub_url, ctx)
     company = body.company_id if ctx.superadmin and body.company_id else old["company_id"]
     db.execute("UPDATE cameras SET name=?, main_url=?, sub_url=?, enabled=?, record=?, group_name=?, onvif_port=?, "
                "live_stream=?, analytics_stream=?, company_id=?, unit_id=?, building=?, floor=?, sector=?, area=?, "
@@ -248,6 +264,12 @@ def delete_camera(cid: int, ctx=need("cameras.manage")):
     c = db.one("SELECT name, company_id FROM cameras WHERE id = ?", (cid,))
     manager.remove(cid)
     db.execute("DELETE FROM cameras WHERE id = ?", (cid,))
+    # Estado em memória da câmera apagada (conexões ONVIF/PTZ, latência, índice de gravações)
+    from . import ptz, recorder, saude
+    onvif.forget(cid)
+    ptz.forget(cid)
+    saude.latency.pop(cid, None)
+    recorder._indexed.pop(cid, None)
     auditoria.log_action(ctx, "camera_excluida", c["name"], {"id": cid}, company_id=c["company_id"])
     return {"ok": True}
 
@@ -370,10 +392,13 @@ def snapshot(cid: int, overlay: bool = False, ctx=need_any("live.view", "playbac
     w = manager.get(cid)
     if w and (w.frame is None or time.time() - w.frame_ts > 3 or not w.decoding):
         w.touch(15)  # câmera em espera: liga o vídeo e aguarda a primeira imagem
-        for _i in range(40):
+        # Câmera já dada como fora do ar: espera pouco (antes eram 10 s presos por pedido, e as telas que
+        # mostram várias câmeras ficavam lentas). Se ela voltar, a próxima tentativa já traz a imagem.
+        deadline = time.time() + (2.0 if w.offline_reported else 10.0)
+        while time.time() < deadline:
             if w.decoding and w.frame is not None and time.time() - w.frame_ts < 3:
                 break
-            time.sleep(0.25)
+            time.sleep(0.2)
     data = w.jpeg(overlay=overlay, quality=90) if w else None
     if not data:
         raise HTTPException(404, "Sem imagem")
@@ -381,9 +406,10 @@ def snapshot(cid: int, overlay: bool = False, ctx=need_any("live.view", "playbac
 
 
 @app.get("/api/cameras/{cid}/live")
-async def live(cid: int, overlay: bool = True, fps: float = 10, ctx=need("live.view")):
+async def live(request: Request, cid: int, overlay: bool = True, fps: float = 10, ctx=need("live.view")):
     """Vídeo ao vivo em MJPEG (funciona em qualquer navegador)."""
     ctx.check_camera(cid)
+    watch = auth.SessionWatch(request.cookies.get(auth.COOKIE))
     w = manager.get(cid)
     if not w:
         raise HTTPException(404, "Câmera não encontrada")
@@ -393,7 +419,7 @@ async def live(cid: int, overlay: bool = True, fps: float = 10, ctx=need("live.v
     async def gen():
         last = -1
         while True:
-            if w.stop_event.is_set():
+            if w.stop_event.is_set() or not watch.alive():
                 break
             w.touch()
             if w.frame_seq != last and w.fresh():
@@ -422,6 +448,7 @@ async def live_ws(ws: WebSocket):
         await ws.close(code=4401)
         return
     allowed = ctx.camera_ids()
+    watch = auth.SessionWatch(ws.cookies.get(auth.COOKIE))
     await ws.accept()
     subs: dict[tuple[int, bool], dict] = {}
 
@@ -442,6 +469,9 @@ async def live_ws(ws: WebSocket):
     task = asyncio.create_task(reader())
     try:
         while not task.done():
+            if not watch.alive():
+                await ws.close(code=4401)
+                break
             now = time.monotonic()
             due = []
             for (cam, overlay, hd), st in list(subs.items()):
@@ -553,71 +583,6 @@ def ack_all_alerts(ctx=need("events.handle")):
 def _day_start(ts: float | None = None) -> float:
     d = datetime.fromtimestamp(ts or time.time())
     return d.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-
-
-@app.get("/api/dashboard")
-def dashboard(ctx=need("dashboard.view")):
-    from .ai.detector import VEHICLES
-
-    now = time.time()
-    d0 = _day_start(now)
-    day = datetime.fromtimestamp(now).strftime("%Y-%m-%d")
-    cs_, ca_ = ctx.camera_sql("id")
-    cams = db.query("SELECT id, name, enabled, record, analytics FROM cameras WHERE 1=1" + cs_, tuple(ca_))
-    es_, ea_ = _event_scope(ctx)
-    cam_ids = [c["id"] for c in cams] if ctx.camera_ids() is not None else None
-    status = {c["id"]: (manager.get(c["id"]).status() if manager.get(c["id"]) else None) for c in cams}
-    online = sum(1 for st in status.values() if st and st["online"])
-    recording = sum(1 for st in status.values() if st and st["recording"])
-    with_ai = sum(1 for c in cams if c["enabled"] and json.loads(c["analytics"] or "{}").get("enabled"))
-    q1 = lambda sql, args=(): (db.one(sql, args) or {}).get("n") or 0  # noqa: E731
-    alert_in = f"type IN ({','.join('?' * len(events.ALERT_TYPES))})"
-    ev_today = q1("SELECT COUNT(*) AS n FROM events WHERE ts >= ?" + es_, (d0, *ea_))
-    ev_yday = q1("SELECT COUNT(*) AS n FROM events WHERE ts >= ? AND ts < ?" + es_, (d0 - 86400, now - 86400, *ea_))
-    alerts_today = q1(f"SELECT COUNT(*) AS n FROM events WHERE ts >= ? AND {alert_in}" + es_,
-                      (d0, *events.ALERT_TYPES, *ea_))
-    alerts_open = q1(f"SELECT COUNT(*) AS n FROM events WHERE ts >= ? AND acknowledged = 0 AND {alert_in}" + es_,
-                     (d0, *events.ALERT_TYPES, *ea_))
-    resp = db.one(f"SELECT AVG(ack_ts - ts) AS s, COUNT(*) AS n FROM events WHERE ack_ts IS NOT NULL AND ts >= ? "
-                  f"AND {alert_in}" + es_, (now - 7 * 86400, *events.ALERT_TYPES, *ea_)) or {}
-    by_type = {r["type"]: r["n"] for r in db.query(
-        "SELECT type, COUNT(*) AS n FROM events WHERE ts >= ?" + es_ + " GROUP BY type", (d0, *ea_))}
-    ev_hour = [0] * 24
-    for r in db.query("SELECT ts FROM events WHERE ts >= ?" + es_, (d0, *ea_)):
-        ev_hour[min(23, datetime.fromtimestamp(r["ts"]).hour)] += 1
-    act = stats.activity_by_hour(day, cameras=cam_ids)
-    people = act.get("pessoa", [0] * 24)
-    vehicles = [sum(act.get(lb, [0] * 24)[h] for lb in VEHICLES) for h in range(24)]
-    plates_today = 0
-    if ctx.can("lpr.view"):
-        plates_today = sum(1 for r in db.query("SELECT cameras FROM plate_reads WHERE day = ?", (day,))
-                           if cam_ids is None or set(json.loads(r["cameras"] or "[]")) & set(cam_ids))
-    timeline = db.query("SELECT id, ts, camera_id, type, title, snapshot, acknowledged, data, status, priority "
-                        "FROM events WHERE ts >= ?" + es_ + " ORDER BY ts DESC LIMIT 500", (d0, *ea_))
-    for r in timeline:
-        r["data"] = json.loads(r["data"] or "{}")
-    return {
-        "now": now, "day_start": d0,
-        "cameras": {"total": len(cams), "enabled": sum(1 for c in cams if c["enabled"]), "online": online,
-                    "recording": recording, "analytics": with_ai,
-                    "list": [{"id": c["id"], "name": c["name"], "online": bool(status[c["id"]] and status[c["id"]]["online"])}
-                             for c in cams if c["enabled"]]},
-        "events": {"today": ev_today, "yesterday_same_time": ev_yday, "by_type": by_type, "by_hour": ev_hour},
-        "alerts": {"today": alerts_today, "open": alerts_open,
-                   "avg_response_s": round(resp.get("s") or 0, 1) if resp.get("n") else None,
-                   "responded": resp.get("n") or 0},
-        "activity": {"pessoas": people, "veiculos": vehicles, "by_label": act},
-        "identification": {
-            "pessoas": sum(people), "veiculos": sum(vehicles), "placas": plates_today,
-            "rostos_conhecidos": by_type.get("rosto_conhecido", 0) + by_type.get("rosto_bloqueado", 0),
-            "rostos_desconhecidos": by_type.get("rosto_desconhecido", 0),
-            "placas_bloqueadas": by_type.get("placa_bloqueada", 0),
-        },
-        "heat_cameras": [c for c in stats.heat_cameras([day]) if cam_ids is None or c in cam_ids]
-        if ctx.can("heatmap.view") else [],
-        "infra": _saude.dashboard_summary() if ctx.can("servers.view") else None,
-        "timeline": timeline,
-    }
 
 
 @app.get("/api/analytics")
@@ -791,6 +756,7 @@ def reports_csv(start: str, end: str, ctx=need("reports.export")):
 
 @app.get("/api/events/stream")
 async def event_stream(request: Request, ctx=need("events.view")):
+    watch = auth.SessionWatch(request.cookies.get(auth.COOKIE))
     q = events.bus.subscribe()
     allowed = ctx.camera_ids()
 
@@ -819,6 +785,8 @@ async def event_stream(request: Request, ctx=need("events.view")):
         try:
             yield "retry: 3000\n\n"
             while not await request.is_disconnected():
+                if not watch.alive():
+                    break
                 try:
                     payload = await asyncio.wait_for(q.get(), timeout=15)
                     if not visible(payload):
@@ -1135,26 +1103,6 @@ def plate_reads_csv(q: str = "", since: str | None = None, until: str | None = N
 
 
 # ====================================================================== gravações
-@app.get("/api/recordings/days")
-def recording_days(camera_id: int, ctx=need("playback.view")):
-    ctx.check_camera(camera_id)
-    rows = db.query("SELECT DISTINCT date(start_ts, 'unixepoch', 'localtime') AS d FROM recordings "
-                    "WHERE camera_id = ? ORDER BY d DESC", (camera_id,))
-    return [r["d"] for r in rows]
-
-
-@app.get("/api/recordings")
-def list_recordings(camera_id: int, date: str | None = None, ctx=need("playback.view")):
-    ctx.check_camera(camera_id)
-    day = datetime.strptime(date, "%Y-%m-%d") if date else datetime.now().replace(hour=0, minute=0, second=0)
-    start = day.timestamp()
-    rows = db.query("SELECT * FROM recordings WHERE camera_id = ? AND start_ts >= ? AND start_ts < ? "
-                    "ORDER BY start_ts", (camera_id, start, start + 86400))
-    evts = db.query("SELECT id, ts, type, title FROM events WHERE camera_id = ? AND ts >= ? AND ts < ? "
-                    "ORDER BY ts", (camera_id, start, start + 86400))
-    return {"segments": rows, "events": evts}
-
-
 @app.get("/media/recordings/{cam}/{day}/{name}")
 def recording_file(cam: str, day: str, name: str, h264: int = 0, ss: float = 0, ctx=need("playback.view")):
     """Trecho gravado. h264=1: versão compatível (convertida para H.264) para quem não toca o formato original."""
@@ -1177,68 +1125,6 @@ def recording_file(cam: str, day: str, name: str, h264: int = 0, ss: float = 0, 
             raise HTTPException(503, f"Não foi possível converter a gravação para H.264: {e}")
         return StreamingResponse(body, media_type="video/mp4", headers={"Cache-Control": "no-store"})
     return FileResponse(p, media_type="video/mp4")
-
-
-class ExportIn(BaseModel):
-    camera_id: int
-    start: float
-    end: float
-    h264: bool = False     # converte para H.264 (abre em qualquer computador); senão, formato original
-
-
-@app.post("/api/recordings/export")
-def export_clip(body: ExportIn, ctx=need("recordings.export")):
-    """Gera um único MP4 do intervalo pedido (para entregar como prova, por exemplo)."""
-    ctx.check_camera(body.camera_id)
-    auditoria.log_action(ctx, "video_exportado", str(body.camera_id),
-                         {"inicio": datetime.fromtimestamp(body.start).isoformat(),
-                          "fim": datetime.fromtimestamp(body.end).isoformat(), "h264": body.h264})
-    if body.end <= body.start or body.end - body.start > 3 * 3600:
-        raise HTTPException(400, "Intervalo inválido (máximo 3 horas)")
-    segs = db.query("SELECT * FROM recordings WHERE camera_id = ? AND end_ts >= ? AND start_ts <= ? "
-                    "ORDER BY start_ts", (body.camera_id, body.start, body.end))
-    if not segs:
-        raise HTTPException(404, "Sem gravação nesse intervalo")
-    out_dir = config.DATA_DIR / "exports"
-    out_dir.mkdir(exist_ok=True)
-    lst = out_dir / f"list_{int(time.time() * 1000)}.txt"
-    offset = max(0.0, body.start - segs[0]["start_ts"])
-    # Cópia direta: "inpoint" no primeiro trecho faz o corte incluir o quadro-chave anterior (sem ele o vídeo
-    # sai vazio). Conversão para H.264: o FFmpeg decodifica tudo e corta no instante exato (-ss na saída).
-    entries = []
-    for i, s in enumerate(segs):
-        entries.append(f"file '{(config.RECORDINGS_DIR / s['path']).as_posix()}'\n")
-        if i == 0 and offset > 0 and not body.h264:
-            entries.append(f"inpoint {offset:.3f}\n")
-    lst.write_text("".join(entries))
-    name = f"camera{body.camera_id}_{datetime.fromtimestamp(body.start):%Y%m%d_%H%M%S}.mp4"
-    out = out_dir / name
-    cut = ["-ss", f"{offset:.2f}"] if body.h264 else []
-    cmd = [config.FFMPEG, "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lst),
-           *cut, "-t", f"{body.end - body.start:.2f}", "-c", "copy",
-           "-movflags", "+faststart", str(out)]
-    if body.h264:
-        from . import compat
-
-        i = cmd.index("-c")
-        cmd[i:i + 2] = compat.export_args()
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=3600 if body.h264 else 600,
-                       creationflags=recorder.NO_WINDOW)
-    lst.unlink(missing_ok=True)
-    if r.returncode != 0 or not out.exists():
-        raise HTTPException(500, f"Falha ao exportar: {r.stderr.strip()[-300:]}")
-    if out.stat().st_size < 2048:
-        out.unlink(missing_ok=True)
-        raise HTTPException(500, "O arquivo exportado ficou sem vídeo. Tente um intervalo um pouco maior.")
-    from .reproducao import _sha256
-
-    cam = db.one("SELECT name FROM cameras WHERE id = ?", (body.camera_id,)) or {"name": f"#{body.camera_id}"}
-    db.execute("INSERT INTO exports (ts, user_id, username, company_id, kind, source, camera_ids, camera_names, "
-               "start_ts, end_ts, stamped, h264, filename, size, sha256) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-               (time.time(), ctx.user.get("id"), ctx.user.get("username"), ctx.company_id, "mp4", "local",
-                json.dumps([body.camera_id]), json.dumps([cam["name"]], ensure_ascii=False), body.start, body.end,
-                0, int(body.h264), name, out.stat().st_size, _sha256(out)))
-    return FileResponse(out, media_type="video/mp4", filename=name)
 
 
 # ====================================================================== sistema
@@ -1468,6 +1354,8 @@ def import_recorder(body: RecorderImport, ctx=need("cameras.manage")):
     group = body.group_name.strip() or body.name.strip() or body.host
     ids = []
     for ch in body.channels:
+        if not re.match(r"^rtsps?://", ch.main_url or "", re.I) or (ch.sub_url and not re.match(r"^rtsps?://", ch.sub_url, re.I)):
+            raise HTTPException(400, f"Canal {ch.channel}: endereço inválido (use rtsp://)")
         cid = db.execute(
             "INSERT INTO cameras (name, main_url, sub_url, enabled, record, analytics, created_at, group_name, "
             "onvif_port, recorder_id, channel, company_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -1667,36 +1555,6 @@ async def dvr_play(ws: WebSocket, cid: int, start: float):
         pass
     finally:
         reader.close()
-
-
-@app.get("/api/cameras/{cid}/dvr/export")
-def dvr_export(cid: int, start: float, end: float, ctx=need("recordings.export")):
-    """Baixa um trecho da gravação do DVR/NVR em MP4."""
-    ctx.check_camera(cid)
-    auditoria.log_action(ctx, "video_exportado", str(cid), {"origem": "gravador", "inicio": start, "fim": end})
-    from datetime import datetime
-
-    from .recorder import _ffmpeg_input_args
-
-    if end <= start or end - start > 30 * 60:
-        raise HTTPException(400, "Intervalo inválido (máximo 30 minutos)")
-    cam, rec, ch = _camera_recorder(cid)
-    url = rec.playback_url(ch, datetime.fromtimestamp(start), datetime.fromtimestamp(end))
-    out_dir = config.DATA_DIR / "exports"
-    out_dir.mkdir(exist_ok=True)
-    safe = re.sub(r'[\\/:*?"<>|\s]+', "_", cam["name"]).strip("._") or "camera"
-    name = f"{safe}_{datetime.fromtimestamp(start):%Y%m%d_%H%M%S}.mp4"
-    out = out_dir / f"dvr_{int(time.time() * 1000)}.mp4"
-    cmd = [config.FFMPEG, "-y", *_ffmpeg_input_args(url), "-t", f"{end - start:.0f}", "-map", "0:v:0",
-           "-c:v", "copy", "-an", "-movflags", "+faststart", str(out)]
-    try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=(end - start) + 120,
-                           creationflags=recorder.NO_WINDOW)
-    except subprocess.TimeoutExpired:
-        raise HTTPException(504, "O gravador demorou demais para enviar o trecho")
-    if r.returncode != 0 or not out.exists() or out.stat().st_size < 1024:
-        raise HTTPException(500, f"Falha ao baixar do gravador: {(r.stderr or '').strip()[-300:]}")
-    return FileResponse(out, media_type="video/mp4", filename=name)
 
 
 # ====================================================================== PTZ

@@ -55,7 +55,7 @@ routes["painel"] = async () => {
   </div>`);
   page().append(el);
 
-  let d = null, chart = null, unsubs = [], visible = true, timer = null, evTimer = null, days = 0, main = null;
+  let d = null, chart = null, unsubs = [], visible = true, timer = null, days = 0, main = null;
   const lat = { ms: null, skew: null };
 
   async function measure() {
@@ -302,11 +302,11 @@ routes["painel"] = async () => {
 
   days = +loadLocal("vision.painel.dias") || 0;
   await load();
-  const onEv = () => { if (!evTimer) evTimer = setTimeout(() => { evTimer = null; if (visible) load(); }, 2500); };
+  const onEv = throttled(() => (visible ? load() : null), 8000);
   document.addEventListener("vms-event", onEv);
   document.addEventListener("vms-ack", onEv);
   return {
-    cleanup: () => { clearInterval(timer); clearTimeout(evTimer); unsubs.forEach((u) => u()); chart?.cleanup?.(); document.removeEventListener("vms-event", onEv); document.removeEventListener("vms-ack", onEv); },
+    cleanup: () => { clearInterval(timer); onEv.cancel(); unsubs.forEach((u) => u()); chart?.cleanup?.(); document.removeEventListener("vms-event", onEv); document.removeEventListener("vms-ack", onEv); },
     onHide: () => { visible = false; unsubs.forEach((u) => u()); unsubs = []; },
     onShow: () => { visible = true; load(); },
   };

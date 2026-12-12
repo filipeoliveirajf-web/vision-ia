@@ -650,12 +650,12 @@ routes["eventos"] = async (params) => {
   };
   $("#q-mine", top).addEventListener("change", () => load().catch(showError));
   await load();
-  const onEv = () => { if (state.active?.name === "eventos") load().catch(() => {}); };
+  const onEv = throttled(() => (state.active?.name === "eventos" ? load() : null), 3000);
   document.addEventListener("vms-event", onEv);
   page().append(h(`<h3 style="margin:6px 0 10px">Histórico</h3>`));
   const r = await BASE.eventos(params);
   if (params?.get("id")) openEventCenter(Number(params.get("id")), load);
-  return () => { document.removeEventListener("vms-event", onEv); if (typeof r === "function") r(); };
+  return () => { onEv.cancel(); document.removeEventListener("vms-event", onEv); if (typeof r === "function") r(); };
 };
 
 async function openEventCenter(id, onChange) {
@@ -844,7 +844,7 @@ routes["contagem"] = async (params) => {
   const load = async () => {
     const q = new URLSearchParams(new FormData(f));
     if (!f.camera_id.value) q.delete("camera_id");
-    const r = await api(`/api/flow/report?${q}`);
+    const r = await api(`/api/flow/report?${q}`, { timeout: 120000 });
     const k = $("#fk", p);
     k.innerHTML = "";
     k.append(kpi({ label: "Entradas", value: fmtNum(r.total_in), icon: "chart", color: "green" }), kpi({ label: "Saídas", value: fmtNum(r.total_out), icon: "chart", color: "violet" }),
@@ -903,7 +903,7 @@ routes["relatorios"] = async (params) => {
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
     try {
-      const r = await api(`/api/reports/data?${new URLSearchParams(new FormData(f))}`);
+      const r = await api(`/api/reports/data?${new URLSearchParams(new FormData(f))}`, { timeout: 120000 });
       $("#rp", p).innerHTML = `<p class="muted">${esc(r.subtitle)} · ${fmtNum(r.total)} linha(s)${r.total > r.rows.length ? ` (mostrando ${r.rows.length})` : ""}</p>` +
         table(r.columns.map((c) => [c.key, c.label]), r.rows);
     } catch (err) { showError(err); }

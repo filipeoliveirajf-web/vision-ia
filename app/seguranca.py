@@ -93,10 +93,19 @@ def _split_userinfo(url: str):
     return parts, user, sep, pw, host
 
 
+# Alguns fabricantes (Xiongmai/iCSee) levam a senha no caminho: /user=x&password=y&channel=1...
+_PATH_PW = re.compile(r"(?i)([/?&;]password=)([^&;?#/]*)")
+
+
+def _map_path_pw(url: str, fn) -> str:
+    return _PATH_PW.sub(lambda m: m.group(1) + fn(m.group(2)), url)
+
+
 def seal_url(url: str | None) -> str | None:
     """Cifra a senha que vai dentro do endereço (o resto continua legível para busca e exibição)."""
     if not url:
         return url
+    url = _map_path_pw(url, lambda p: encrypt(p) if p and p != MASK else p)
     s = _split_userinfo(url)
     if not s:
         return url
@@ -111,6 +120,7 @@ def open_url(url: str | None) -> str | None:
     """Endereço com a senha original (para uso interno: FFmpeg, ONVIF, PTZ)."""
     if not url:
         return url
+    url = _map_path_pw(url, lambda p: decrypt(p) if p.startswith(PREFIX) else p)
     s = _split_userinfo(url)
     if not s:
         return url
@@ -124,6 +134,7 @@ def mask_url(url: str | None) -> str | None:
     """Endereço para a interface: a senha nunca sai do servidor."""
     if not url:
         return url
+    url = _map_path_pw(url, lambda p: MASK if p else p)
     s = _split_userinfo(url)
     if not s:
         return url
@@ -137,6 +148,12 @@ def keep_password(new_url: str | None, stored_url: str | None) -> str | None:
     """Ao editar sem redigitar a senha (campo com ********), mantém a senha guardada."""
     if not new_url or MASK not in new_url:
         return new_url
+    if _PATH_PW.search(new_url):
+        old = [m.group(2) for m in _PATH_PW.finditer(open_url(stored_url) or "")]
+        it = iter(old)
+        new_url = _map_path_pw(new_url, lambda p: next(it, "") if p == MASK else p)
+        if MASK not in new_url:
+            return new_url
     s_new, s_old = _split_userinfo(new_url), _split_userinfo(open_url(stored_url) or "")
     if not s_new:
         return new_url
@@ -228,9 +245,17 @@ class LoginGuard:
         with self.lock:
             return max([self.locked.get(k, 0) - now for k in keys] + [0])
 
+    def _prune(self, now: float):
+        # Tentativas com nomes inventados não podem crescer a memória sem limite
+        if len(self.fails) + len(self.locked) < 5000:
+            return
+        self.fails = {k: v for k, v in self.fails.items() if v and now - v[-1] < self.window}
+        self.locked = {k: t for k, t in self.locked.items() if t > now}
+
     def fail(self, *keys: str):
         now = time.time()
         with self.lock:
+            self._prune(now)
             for k in keys:
                 lst = [t for t in self.fails.get(k, []) if now - t < self.window] + [now]
                 self.fails[k] = lst

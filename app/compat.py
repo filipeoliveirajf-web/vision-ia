@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import subprocess
 import threading
+from collections import deque
 from pathlib import Path
 
 from . import config, hardware
@@ -81,10 +82,15 @@ def stream(src: Path, offset: float = 0):
     except OSError as e:
         _slots.release()
         raise CompatError(f"FFmpeg não iniciou: {e}")
+    # stderr lido em paralelo: se o FFmpeg escrever muito ali, o cano enche e a conversão trava
+    tail: deque[bytes] = deque(maxlen=20)
+    drain = threading.Thread(target=lambda: tail.extend(iter(proc.stderr.readline, b"")), daemon=True)
+    drain.start()
     first = proc.stdout.read(64 * 1024)
     if not first:                      # falhou antes de produzir qualquer coisa
-        err = proc.stderr.read().decode(errors="ignore").strip()
         proc.wait()
+        drain.join(2)
+        err = b"".join(tail).decode(errors="ignore").strip()
         _slots.release()
         raise CompatError((err.splitlines() or ["falha na conversão"])[-1][:200])
 

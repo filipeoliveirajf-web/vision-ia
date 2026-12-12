@@ -96,9 +96,10 @@ routes["placas"] = async (params) => {
     } catch (e) { showError(e); }
   });
   // novas leituras aparecem sozinhas
-  const onEv = (e) => { if (e.detail.type?.startsWith("placa")) { clearTimeout(timer); timer = setTimeout(() => search().catch(() => {}), 800); } };
+  const refresh = throttled(() => (offscreen(box) ? null : search()), 2500);
+  const onEv = (e) => { if (e.detail.type?.startsWith("placa")) refresh(); };
   document.addEventListener("vms-event", onEv);
   await search();
   $("#pq", box).focus();
-  return () => document.removeEventListener("vms-event", onEv);
+  return () => { refresh.cancel(); document.removeEventListener("vms-event", onEv); };
 };

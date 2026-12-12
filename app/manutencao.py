@@ -155,9 +155,11 @@ def _network() -> dict:
                                          "para HTTPS ligue VMS_HTTPS=1 (veja a documentação)."}
 
 
-def _alerts() -> list[dict]:
-    rows = db.query("SELECT id, ts, type, title, priority, status, data FROM events WHERE category IN ('sistema','dispositivo') "
-                    "AND ts > ? AND type != 'camera_online' ORDER BY ts DESC LIMIT 25", (time.time() - 7 * 86400,))
+def _alerts(ctx=None) -> list[dict]:
+    # Administrador de empresa só vê alertas das próprias câmeras (os do servidor ficam para o superadmin)
+    cs, ca = ctx.camera_sql() if ctx is not None else ("", [])
+    rows = db.query("SELECT id, ts, type, title, priority, status FROM events WHERE category IN ('sistema','dispositivo') "
+                    "AND ts > ? AND type != 'camera_online'" + cs + " ORDER BY ts DESC LIMIT 25", (time.time() - 7 * 86400, *ca))
     return [{"id": r["id"], "ts": r["ts"], "type": r["type"], "title": r["title"], "priority": r["priority"],
              "status": r["status"]} for r in rows]
 
@@ -198,7 +200,7 @@ def panel(ctx=need("servers.view")):
         "servidor": {**server.public_info(), "so": platform.platform(), "python": platform.python_version(),
                      "supervisionado": os.environ.get("VISIONIA_SUPERVISED") == "1"},
         "servicos": servicos.status(), "resumo_servicos": servicos.summary(),
-        "estacoes": server.stations(), "rede": _network(), "alertas": _alerts(),
+        "estacoes": server.stations(None if ctx.superadmin else (ctx.company_id or -1)), "rede": _network(), "alertas": _alerts(ctx),
         "backup": backup_status(),
         "atualizacao": {"estado": st.get("status"), "para": st.get("para"), "reinicio_pendente": st.get("reinicio_pendente", False)},
         "licenca": {k: licenca.state().get(k) for k in ("status", "mensagem", "vencimento")},
@@ -258,10 +260,11 @@ def verify_backup(path: Path) -> dict:
                 return out
             with tempfile.TemporaryDirectory() as tmp:
                 dbf = Path(tmp) / "vms.db"
-                dbf.write_bytes(z.read("vms.db"))
+                with z.open("vms.db") as src, open(dbf, "wb") as dst:   # em partes: o banco pode ter GBs
+                    shutil.copyfileobj(src, dst, 1 << 20)
                 con = sqlite3.connect(dbf)
                 try:
-                    res = con.execute("PRAGMA integrity_check").fetchone()[0]
+                    res = con.execute("PRAGMA quick_check").fetchone()[0]
                     tables = con.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table'").fetchone()[0]
                     users = con.execute("SELECT COUNT(*) FROM users").fetchone()[0]
                 finally:
