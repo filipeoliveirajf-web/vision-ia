@@ -319,7 +319,7 @@ def painel(days: int = 0, ctx=need("dashboard.view")):
                       "FROM events WHERE 1=1" + es + " ORDER BY ts DESC LIMIT 12", tuple(ea))
     names = {c["id"]: c["name"] for c in cams}
     for r in latest:
-        r["camera"] = names.get(r["camera_id"], "")
+        r["camera"] = names.get(r["camera_id"]) or ("Sistema" if r["camera_id"] is None else "Câmera excluída")
         r["type_name"] = events.EVENT_TYPES.get(r["type"], r["type"])
         r["alert"] = r["type"] in events.ALERT_TYPES
         r["recorded"] = bool(r["camera_id"]) and _recorded(r["camera_id"], r["ts"])
