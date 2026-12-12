@@ -528,6 +528,25 @@ def transaction():
             raise
 
 
+# Tabelas que guardam dados por câmera: o id de uma câmera apagada nunca pode voltar a ser usado,
+# senão a câmera nova "herdaria" gravações, eventos e marcadores da antiga (até de outra empresa).
+_CAMERA_DATA = ("recordings", "events", "markers", "camera_health", "counts", "atividade_ia", "plate_passages",
+                "vehicle_sightings")
+
+
+def insert_camera(columns: tuple[str, ...], values: tuple) -> int:
+    """Cadastra uma câmera com um id nunca usado antes nesta instalação."""
+    with transaction() as c:
+        top = int((c.execute("SELECT value FROM settings WHERE key = 'camera_id_max'").fetchone() or ["0"])[0] or 0)
+        top = max([top, c.execute("SELECT COALESCE(MAX(id), 0) FROM cameras").fetchone()[0]]
+                  + [c.execute(f"SELECT COALESCE(MAX(camera_id), 0) FROM {t}").fetchone()[0] for t in _CAMERA_DATA])
+        cid = top + 1
+        c.execute(f"INSERT INTO cameras (id, {', '.join(columns)}) VALUES (?{', ?' * len(columns)})", (cid, *values))
+        c.execute("INSERT INTO settings (key, value) VALUES ('camera_id_max', ?) "
+                  "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (str(cid),))
+    return cid
+
+
 def now() -> float:
     return time.time()
 

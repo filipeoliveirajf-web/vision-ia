@@ -221,10 +221,10 @@ def create_camera(body: CameraIn, ctx=need("cameras.manage")):
         licenca.check_cameras(1, company)
     except licenca.LicenseError as e:
         raise HTTPException(402, str(e))
-    cid = db.execute(
-        "INSERT INTO cameras (name, main_url, sub_url, enabled, record, analytics, created_at, group_name, onvif_port, "
-        "live_stream, analytics_stream, company_id, unit_id, building, floor, sector, area, purpose, location, notes) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    cid = db.insert_camera(
+        ("name", "main_url", "sub_url", "enabled", "record", "analytics", "created_at", "group_name", "onvif_port",
+         "live_stream", "analytics_stream", "company_id", "unit_id", "building", "floor", "sector", "area", "purpose",
+         "location", "notes"),
         (body.name, seguranca.seal_url(body.main_url), seguranca.seal_url(body.sub_url or None), int(body.enabled),
          int(body.record), "{}", time.time(), body.group_name.strip() or "Grupo Padrão", body.onvif_port,
          _stream(body.live_stream, "auto"), _stream(body.analytics_stream, "sub"), company, *_org_values(body, ctx)))
@@ -1356,9 +1356,9 @@ def import_recorder(body: RecorderImport, ctx=need("cameras.manage")):
     for ch in body.channels:
         if not re.match(r"^rtsps?://", ch.main_url or "", re.I) or (ch.sub_url and not re.match(r"^rtsps?://", ch.sub_url, re.I)):
             raise HTTPException(400, f"Canal {ch.channel}: endereço inválido (use rtsp://)")
-        cid = db.execute(
-            "INSERT INTO cameras (name, main_url, sub_url, enabled, record, analytics, created_at, group_name, "
-            "onvif_port, recorder_id, channel, company_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        cid = db.insert_camera(
+            ("name", "main_url", "sub_url", "enabled", "record", "analytics", "created_at", "group_name",
+             "onvif_port", "recorder_id", "channel", "company_id"),
             (ch.name.strip() or f"Canal {ch.channel}", seguranca.seal_url(ch.main_url),
              seguranca.seal_url(ch.sub_url or None), 1, int(body.record), "{}", time.time(), group, body.http_port, rid,
              ch.channel, company))

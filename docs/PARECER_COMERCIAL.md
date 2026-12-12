@@ -18,7 +18,7 @@ itens, e nenhum deles é de programação:
 
 | Área | Como | Resultado |
 |---|---|---|
-| Testes automáticos | 208 testes (API, permissões, empresas, licença, reprodução, LPR, face, veículos, backup, atualização) | **208 passaram** |
+| Testes automáticos | 209 testes (API, permissões, empresas, licença, reprodução, LPR, face, veículos, backup, atualização) | **209 passaram** (Linux local e CI) |
 | Todas as rotas da API (191) | Varredura: todas exigem login; nenhuma devolve erro 500; injeção de SQL; operador não altera o que não deve | Aprovado |
 | Interface (27 módulos) | Navegador automatizado com 3 câmeras RTSP simuladas, abrindo cada módulo | **0 erros de console, 0 respostas de erro** |
 | Vídeo | Ao vivo no mosaico, gravação contínua, exportação MP4 | Funcionando |
@@ -29,6 +29,8 @@ itens, e nenhum deles é de programação:
 
 **Segurança**
 - Uma gravação que falhava no banco deixava o banco travado para as outras partes do sistema. Corrigido.
+- Uma câmera nova podia reaproveitar o número de uma câmera excluída e "herdar" as gravações, os
+  eventos e os marcadores dela, inclusive de outra empresa. Agora o número nunca é reaproveitado.
 - O endereço da câmera aceitava arquivo local de qualquer usuário com permissão de câmeras. Agora só o
   superadministrador pode usar arquivo local, e nunca dentro da pasta de dados.
 - Câmeras Xiongmai/iCSee guardavam a senha em texto puro e a mostravam na tela. Agora ela é cifrada e mascarada.

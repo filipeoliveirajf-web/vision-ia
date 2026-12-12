@@ -128,3 +128,19 @@ def test_vehicle_server_config_needs_server_admin(app_client, empresa):
     assert app_client.get("/api/veiculos-admin/status").status_code == 403
     login(app_client, *ADMIN)
     assert app_client.get("/api/veiculos-admin/status").status_code == 200
+
+
+# ------------------------------------------------------------------ id de câmera nunca reaproveitado
+def test_camera_id_never_reused(admin, full_license):
+    from app import db
+
+    body = {"name": "Câmera efêmera", "main_url": "rtsp://192.0.2.99:554/x", "record": False, "enabled": False}
+    first = admin.post("/api/cameras", json=body).json()["id"]
+    db.execute("INSERT INTO recordings (camera_id, path, start_ts, end_ts, size) VALUES (?,?,?,?,?)",
+               (first, f"{first}/19990101/000000.mp4", 1.0, 2.0, 1))
+    assert admin.delete(f"/api/cameras/{first}").status_code == 200
+    second = admin.post("/api/cameras", json=body).json()["id"]
+    assert second > first          # a câmera nova não herda a gravação da apagada
+    assert not db.one("SELECT 1 AS x FROM recordings WHERE camera_id = ?", (second,))
+    admin.delete(f"/api/cameras/{second}")
+    db.execute("DELETE FROM recordings WHERE camera_id = ?", (first,))
