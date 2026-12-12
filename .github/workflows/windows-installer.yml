@@ -147,9 +147,10 @@ jobs:
           if ($st.analytics_fps[0] -le 0) { throw 'Nenhuma análise por segundo' }
           if (-not $ai.engines.plates) { throw 'Leitura de placas não iniciou' }
           Write-Host "IA: $($ai.engines.detector.provider), $($ai.plan.workers) sessões, lote até $($ai.engines.detector.max_batch); placas: $($ai.engines.plates.provider)"
-          $rec = Invoke-RestMethod "$base/api/recordings?camera_id=$($cam.id)" -WebSession $s
-          if ($rec.segments.Count -lt 1) { throw 'Nenhum trecho gravado' }
-          Write-Host "OK: ao vivo, gravação ($($rec.segments.Count) trecho) e analíticos ($($st.analytics_ms) ms)"
+          $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          $tl = Invoke-RestMethod "$base/api/cameras/$($cam.id)/timeline?start=$($now - 3600)&end=$($now + 60)" -WebSession $s
+          if ($tl.local.Count -lt 1) { throw 'Nenhum trecho gravado' }
+          Write-Host "OK: ao vivo, gravação ($($tl.local.Count) trecho) e analíticos ($($st.analytics_ms) ms)"
           # Detecção de câmera sem ONVIF: sem câmera aqui, deve responder com a mensagem de conexão recusada
           try {
             Invoke-RestMethod "$base/api/discovery/rtsp" -Method Post -WebSession $s -ContentType 'application/json' `
