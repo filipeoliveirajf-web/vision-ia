@@ -356,6 +356,96 @@ CREATE TABLE IF NOT EXISTS system_metrics (
     ts INTEGER PRIMARY KEY,
     data TEXT NOT NULL
 );
+-- ===== Vision Face 1.2: coleções, correspondências, histórico, titulares, modelos próprios =====
+CREATE TABLE IF NOT EXISTS face_collections (
+    id INTEGER PRIMARY KEY,
+    company_id INTEGER,
+    name TEXT NOT NULL,
+    purpose TEXT NOT NULL,                 -- finalidade documentada da coleção
+    legal_basis TEXT NOT NULL,
+    priority TEXT NOT NULL DEFAULT 'media',  -- prioridade do alerta de correspondência
+    alert INTEGER NOT NULL DEFAULT 1,
+    cameras TEXT NOT NULL DEFAULT '[]',    -- câmeras que buscam nesta coleção ([] = todas da empresa)
+    retention_days INTEGER,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_by TEXT,
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS face_collection_members (
+    collection_id INTEGER NOT NULL REFERENCES face_collections(id) ON DELETE CASCADE,
+    person_id INTEGER NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
+    PRIMARY KEY (collection_id, person_id)
+);
+CREATE TABLE IF NOT EXISTS face_matches (
+    id INTEGER PRIMARY KEY,
+    ts REAL NOT NULL,
+    camera_id INTEGER,
+    company_id INTEGER,
+    event_id INTEGER,
+    person_id INTEGER,                     -- NULL = rosto sem correspondência (alerta de desconhecido)
+    collection_id INTEGER,
+    kind TEXT NOT NULL,                    -- correspondencia / desconhecido
+    similarity REAL,
+    threshold REAL,
+    quality TEXT,                          -- JSON com cada critério de qualidade
+    candidates TEXT,                       -- JSON: outras candidatas (pessoa, similaridade)
+    model TEXT NOT NULL,
+    model_version TEXT,
+    detector TEXT,
+    template BLOB,                         -- assinatura cifrada (busca forense); apagada na retenção
+    snapshot TEXT,
+    status TEXT NOT NULL DEFAULT 'pendente',  -- pendente/em_analise/confirmado/nao_correspondente/inconclusivo/encerrado
+    operator TEXT,
+    reviewed_ts REAL,
+    review_notes TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_fmatch_ts ON face_matches(ts);
+CREATE INDEX IF NOT EXISTS idx_fmatch_cam ON face_matches(camera_id, ts);
+CREATE INDEX IF NOT EXISTS idx_fmatch_person ON face_matches(person_id, ts);
+CREATE INDEX IF NOT EXISTS idx_fmatch_status ON face_matches(status, ts);
+CREATE TABLE IF NOT EXISTS face_person_history (
+    id INTEGER PRIMARY KEY,
+    person_id INTEGER NOT NULL,
+    company_id INTEGER,
+    ts REAL NOT NULL,
+    username TEXT,
+    action TEXT NOT NULL,
+    details TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_fphist_person ON face_person_history(person_id, ts);
+CREATE TABLE IF NOT EXISTS face_requests (
+    id INTEGER PRIMARY KEY,
+    company_id INTEGER,
+    person_id INTEGER,
+    titular TEXT NOT NULL,
+    kind TEXT NOT NULL,                    -- acesso/correcao/eliminacao/portabilidade/revogacao/informacao/oposicao
+    description TEXT,
+    status TEXT NOT NULL DEFAULT 'aberta', -- aberta/em_andamento/atendida/indeferida
+    response TEXT,
+    created_by TEXT,
+    created_at REAL NOT NULL,
+    due_at REAL,
+    closed_by TEXT,
+    closed_at REAL
+);
+CREATE TABLE IF NOT EXISTS face_models (
+    file TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    family TEXT NOT NULL,
+    name TEXT,
+    version TEXT,
+    sha256 TEXT NOT NULL,
+    license TEXT NOT NULL,
+    commercial INTEGER NOT NULL DEFAULT 0,
+    origin TEXT NOT NULL,
+    dim INTEGER,
+    pre TEXT,
+    threshold REAL,
+    notes TEXT,
+    registered_by TEXT,
+    registered_at REAL,
+    active INTEGER NOT NULL DEFAULT 1
+);
 """
 
 # Colunas adicionadas depois da primeira versão (atualização automática do banco)
@@ -429,6 +519,15 @@ MIGRATIONS = [
     ("plates", "valid_until", "REAL"),
     ("recorders", "company_id", "INTEGER"),
     ("recorders", "unit_id", "INTEGER"),
+    ("persons", "code", "TEXT"),                               # código autorizado (no lugar do nome, se preferir)
+    ("persons", "status", "TEXT NOT NULL DEFAULT 'ativo'"),    # ativo / inativo
+    ("persons", "responsible", "TEXT"),                        # responsável pelo cadastro
+    ("persons", "consent_ref", "TEXT"),                        # documento/termo do consentimento, quando aplicável
+    ("persons", "created_by", "TEXT"),
+    ("persons", "updated_at", "REAL"),
+    ("face_embeddings", "model_version", "TEXT"),
+    ("face_embeddings", "quality", "REAL"),
+    ("face_embeddings", "key_version", "INTEGER"),
 ]
 
 # Ajustes de dados feitos uma vez (depois das colunas novas)
@@ -458,6 +557,10 @@ DATA_MIGRATIONS = [
         "CREATE INDEX IF NOT EXISTS idx_counts_bucket ON counts(bucket)",
         "CREATE INDEX IF NOT EXISTS idx_platecorr_ts ON plate_corrections(ts)",
         "CREATE INDEX IF NOT EXISTS idx_passages_company ON plate_passages(company_id, ts)",
+    ]),
+    # Vision Face 1.2: o limiar por câmera era do modelo antigo (EdgeFace) e não vale para o SFace
+    ("face_120", [
+        "UPDATE cameras SET analytics = json_remove(analytics, '$.face.threshold') WHERE json_valid(analytics)",
     ]),
 ]
 
@@ -531,7 +634,7 @@ def transaction():
 # Tabelas que guardam dados por câmera: o id de uma câmera apagada nunca pode voltar a ser usado,
 # senão a câmera nova "herdaria" gravações, eventos e marcadores da antiga (até de outra empresa).
 _CAMERA_DATA = ("recordings", "events", "markers", "camera_health", "counts", "atividade_ia", "plate_passages",
-                "vehicle_sightings")
+                "vehicle_sightings", "face_matches")
 
 
 def insert_camera(columns: tuple[str, ...], values: tuple) -> int:

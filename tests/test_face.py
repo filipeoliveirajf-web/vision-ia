@@ -1,0 +1,605 @@
+"""Vision Face (reconhecimento facial): os 23 testes obrigatórios.
+
+Usam os modelos comerciais reais (YuNet BSD-3/MIT e SFace Apache-2.0, baixados por scripts/baixar_modelos.sh)
+e quadros do vídeo público face-demographics-walking-and-pause (Intel IoT DevKit sample-videos, CC-BY 4.0).
+Sem os modelos ou o vídeo, os testes que dependem deles são pulados (com o motivo).
+
+ 1 detecção NVIDIA            9 assinatura normalizada e estável   17 exclusão segura (LGPD)
+ 2 detecção Intel/OpenVINO   10 verificação 1:1                    18 retenção
+ 3 fallback para CPU          11 identificação 1:N e "sem match"    19 auditoria das consultas
+ 4 falha do backend           12 isolamento entre empresas          20 criptografia e rotação de chave
+ 5 modelos: licença e hash    13 cadastro exige finalidade          21 backup com senha
+ 6 qualidade recusa rosto ruim 14 licença: recursos e limites       22 sem biometria nos logs
+ 7 oclusão                    15 permissões (operador)              23 fila, atrasos, sem duplicidade, 32 câmeras
+ 8 alinhamento e pose         16 revisão humana (estados)
+"""
+import io
+import json
+import logging
+import threading
+import time
+import zipfile
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+
+from conftest import ADMIN, ROOT, login, make_license, new_user
+
+PW = "Senha2026ok"
+VIDEO = ROOT / "testdata" / "face-demographics-walking-and-pause.mp4"
+MODELS = ROOT / "models"
+NEED = ["face_detection_yunet.onnx", "face_recognition_sface_2021dec.onnx"]
+POLICY = {"finalidade": "Controle de acesso (teste automatizado)", "base_legal": "Consentimento do titular (art. 11, I)",
+          "responsavel": "Encarregado de teste", "retencao_eventos_dias": 30, "retencao_cadastro_dias": 0}
+
+needs_models = pytest.mark.skipif(not all((MODELS / m).exists() for m in NEED),
+                                  reason="modelos faciais ausentes (rode scripts/baixar_modelos.sh)")
+needs_video = pytest.mark.skipif(not VIDEO.exists(), reason="vídeo de teste ausente (testdata/)")
+
+
+def frame(t: float, path: Path = VIDEO) -> np.ndarray:
+    cap = cv2.VideoCapture(str(path))
+    cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
+    ok, img = cap.read()
+    cap.release()
+    assert ok, f"sem quadro em {t}s"
+    return img
+
+
+def jpg(img) -> bytes:
+    return cv2.imencode(".jpg", img)[1].tobytes()
+
+
+# Quadros do vídeo: mesma pessoa em 9 s e 15 s; outras pessoas em 35 s e 41 s
+SAME_A, SAME_B, OTHER = 9, 15, 41
+
+
+@pytest.fixture(scope="module")
+def face(app_client, full_license):
+    from app import db
+    from app.face import ajustes
+
+    before = {r["id"]: r["face_policy"] for r in db.query("SELECT id, face_policy FROM companies")}
+    settings = ajustes.get()
+    login(app_client, *ADMIN)
+    r = app_client.put("/api/face/policy", json=POLICY)
+    assert r.status_code == 200, r.text
+    yield app_client
+    # Não deixa estado para os outros arquivos de teste (o banco é compartilhado na sessão)
+    for cid, pol in before.items():
+        db.execute("UPDATE companies SET face_policy = ? WHERE id = ?", (pol, cid))
+    for t in ("face_collection_members", "face_collections", "face_matches", "face_embeddings", "face_person_history",
+              "face_requests", "persons"):
+        db.execute(f"DELETE FROM {t}")
+    ajustes.save(settings)
+
+
+def best(img, **kw):
+    from app.face.servico import service
+
+    res = service.analyze(img, min_face_px=32, only_best=True, **kw)
+    assert res, "nenhum rosto encontrado"
+    return res[0]
+
+
+def enroll(client, name, t=SAME_A, extra=None):
+    r = client.post("/api/persons", data={"name": name, "list": "conhecido", **(extra or {})},
+                    files=[("photos", ("a.jpg", jpg(frame(t)), "image/jpeg"))])
+    return r
+
+
+# ====================================================================== 1-4 hardware
+def _fake_inventory(monkeypatch, gpus, providers, ov=()):
+    from app.face import hardware
+
+    inv = {"gpus": gpus, "nvidia": [g for g in gpus if g["vendor"] == "nvidia"],
+           "intel": [g for g in gpus if g["vendor"] == "intel"], "providers": list(providers), "onnxruntime": "x",
+           "openvino_devices": list(ov), "nvidia_smi": False, "cpu": "CPU de teste", "cpu_count": 8,
+           "decode_accel": "processador"}
+    monkeypatch.setattr(hardware, "inventory", lambda force=False: inv)
+    monkeypatch.setattr(hardware, "available_providers", lambda: list(providers))
+    return hardware
+
+
+def test_01_nvidia_detectada_usa_tensorrt_cuda_sem_cpu_escondida(monkeypatch):
+    hw = _fake_inventory(monkeypatch, [{"name": "RTX 4060", "vendor": "nvidia", "vram_mb": 8188, "driver": "560"},
+                                       {"name": "RTX 4060", "vendor": "nvidia", "vram_mb": 8188, "driver": "560"}],
+                         ["TensorrtExecutionProvider", "CUDAExecutionProvider", "CPUExecutionProvider"])
+    c = hw.choose({"backend": "auto", "cpu_fallback": True, "gpu_devices": []})
+    assert c.backend == "nvidia" and c.provider == "TensorrtExecutionProvider" and c.devices == [0, 1]
+    provs = hw.providers_for(c, 1)
+    assert provs[0] == ("TensorrtExecutionProvider", {"device_id": "1"})
+    assert "CPUExecutionProvider" not in [p if isinstance(p, str) else p[0] for p in provs]
+    # escolha manual de placas
+    assert hw.choose({"backend": "nvidia", "gpu_devices": [1]}).devices == [1]
+
+
+def test_02_intel_detectada_usa_openvino_na_gpu(monkeypatch):
+    hw = _fake_inventory(monkeypatch, [{"name": "Intel Arc A380", "vendor": "intel", "vram_mb": 6000, "driver": "31"}],
+                         ["OpenVINOExecutionProvider", "CPUExecutionProvider"], ov=["CPU", "GPU.0"])
+    c = hw.choose({"backend": "auto", "cpu_fallback": True})
+    assert c.backend == "intel" and c.provider == "OpenVINOExecutionProvider"
+    assert c.provider_options == {"device_type": "GPU"}
+    assert hw.providers_for(c, 0)[0] == ("OpenVINOExecutionProvider", {"device_type": "GPU"})
+    av = hw.backends()
+    assert not av["nvidia"]["ok"] and "NVIDIA" in av["nvidia"]["detail"]
+
+
+def test_03_sem_placa_cai_para_cpu_ou_recusa_se_proibido(monkeypatch):
+    hw = _fake_inventory(monkeypatch, [{"name": "RTX", "vendor": "nvidia", "vram_mb": 1, "driver": ""}],
+                         ["CPUExecutionProvider"])
+    c = hw.choose({"backend": "nvidia", "cpu_fallback": True})
+    assert c.backend == "cpu" and c.fallback_used and "runtime" in c.reason
+    with pytest.raises(hw.BackendUnavailable):
+        hw.choose({"backend": "nvidia", "cpu_fallback": False})
+
+
+def test_04_falha_do_backend_passa_ao_seguinte(monkeypatch):
+    hw = _fake_inventory(monkeypatch, [{"name": "RTX", "vendor": "nvidia", "vram_mb": 1, "driver": ""},
+                                       {"name": "UHD 770", "vendor": "intel", "vram_mb": 1, "driver": ""}],
+                         ["CUDAExecutionProvider", "OpenVINOExecutionProvider", "CPUExecutionProvider"], ov=["GPU"])
+    assert hw.choose({"backend": "auto"}).backend == "nvidia"
+    assert hw.choose({"backend": "auto"}, failed={"nvidia"}).backend == "intel"
+    assert hw.choose({"backend": "auto"}, failed={"nvidia", "intel"}).backend == "cpu"
+
+
+@needs_models
+def test_04b_servico_recarrega_no_backend_seguinte_quando_a_placa_falha(app_client, monkeypatch):
+    """Placa NVIDIA e Intel presentes mas falhando ao criar a sessão: o serviço registra e carrega na CPU."""
+    _fake_inventory(monkeypatch, [{"name": "RTX", "vendor": "nvidia", "vram_mb": 1, "driver": ""},
+                                  {"name": "UHD 770", "vendor": "intel", "vram_mb": 1, "driver": ""}],
+                    ["CUDAExecutionProvider", "OpenVINOExecutionProvider", "CPUExecutionProvider"], ov=["GPU"])
+    from app.face import servico
+
+    svc = servico.FaceService()
+    real = svc._session_factory
+
+    def factory(model, choice, threads):
+        if choice.backend != "cpu":
+            raise RuntimeError(f"sem memória na placa {choice.backend} (simulado)")
+        return real(model, choice, threads)
+
+    monkeypatch.setattr(svc, "_session_factory", factory)
+    svc.ensure()
+    assert svc.choice.backend == "cpu"
+    assert [r["backend"] for r in svc.recoveries] == ["nvidia", "intel"]
+    assert svc.failed_backends == {"nvidia", "intel"}
+    assert svc.status()["loaded"]
+    svc.reset()
+
+
+# ====================================================================== 5 modelos
+@needs_models
+def test_05_modelos_so_com_licenca_comercial_e_hash_conferido(app_client, tmp_path, monkeypatch):
+    from app.face import modelos
+
+    for m in modelos.CATALOG.values():
+        assert m["commercial"] and m["license"] in modelos.PERMISSIVE, m
+    assert modelos.validate("face_recognition_sface_2021dec.onnx")["license"] == "Apache-2.0"
+    # arquivo adulterado: hash diferente é recusado
+    fake = tmp_path / "face_detection_yunet.onnx"
+    fake.write_bytes((MODELS / "face_detection_yunet.onnx").read_bytes() + b"x")
+    monkeypatch.setattr(modelos, "MODELS_DIR", tmp_path)
+    modelos.sha256.cache_clear() if hasattr(modelos.sha256, "cache_clear") else None
+    with pytest.raises(modelos.ModelError):
+        modelos.validate("face_detection_yunet.onnx")
+    monkeypatch.undo()
+    # modelo próprio sem licença comercial declarada é recusado; pesos InsightFace não estão no catálogo
+    with pytest.raises(modelos.ModelError):
+        modelos.register("meu.onnx", "reconhecimento", "arcface", "X", "1", "Non-commercial research", "github",
+                         commercial_declared=False, username="t")
+    assert not any("w600k" in f or "det_10g" in f or "edgeface" in f for f in modelos.CATALOG)
+
+
+# ====================================================================== 6-8 qualidade, oclusão e alinhamento
+@needs_models
+@needs_video
+def test_06_qualidade_recusa_rosto_borrado_pequeno_e_escuro(app_client):
+    img = frame(SAME_A)
+    assert best(img, embed=False).quality.ok
+    from app.face.servico import service
+
+    blur = cv2.GaussianBlur(img, (0, 0), 6)
+    res = service.analyze(blur, min_face_px=32, only_best=True, conf=0.3, embed=False)
+    assert not res or (not res[0].quality.ok and any("nitidez" in r for r in res[0].quality.reasons))
+    small = cv2.resize(img, None, fx=0.35, fy=0.35)
+
+    res = service.analyze(small, min_face_px=40, conf=0.3)
+    assert not res or not any(a.quality.ok for a in res)
+    dark = (img.astype(np.float32) * 0.12).astype(np.uint8)
+    res = service.analyze(dark, min_face_px=32, conf=0.3)
+    assert not res or not any(a.quality.ok for a in res)
+
+
+@needs_models
+@needs_video
+def test_07_oclusao_dos_olhos_e_recusada(app_client):
+    from app.face.servico import service
+
+    img = frame(SAME_A)
+    a = best(img, embed=False)
+    lm = a.face.landmarks.astype(int)
+    covered = img.copy()
+    (x1, y1), (x2, y2) = lm[0], lm[1]
+    cv2.rectangle(covered, (min(x1, x2) - 14, min(y1, y2) - 9), (max(x1, x2) + 14, max(y1, y2) + 9), (20, 20, 20), -1)
+    res = service.analyze(covered, min_face_px=32, only_best=True, conf=0.3)
+    assert not res or not res[0].quality.ok
+
+
+@needs_models
+@needs_video
+def test_08_alinhamento_e_pose(app_client):
+    from app.face import qualidade
+
+    img = frame(SAME_A)
+    a = best(img, embed=False)
+    assert a.aligned.shape == (112, 112, 3) and a.align_error < 0.12
+    yaw, pitch, _ = qualidade.pose(a.face.landmarks)
+    assert abs(yaw) < 35 and abs(pitch) < 30
+    # rosto girado no plano continua alinhando (erro baixo após a transformação)
+    h, w = img.shape[:2]
+    M = cv2.getRotationMatrix2D((w / 2, h / 2), 15, 1.0)
+    rot = cv2.warpAffine(img, M, (w, h))
+    b = best(rot, embed=False, conf=0.4)
+    assert b.aligned.shape == (112, 112, 3) and b.align_error < 0.15
+
+
+# ====================================================================== 9 assinatura
+@needs_models
+@needs_video
+def test_09_assinatura_normalizada_estavel_e_discriminante(app_client):
+    a, b, c = best(frame(SAME_A)), best(frame(SAME_B)), best(frame(OTHER))
+    for x in (a, b, c):
+        assert abs(float(np.linalg.norm(x.embedding)) - 1.0) < 1e-3
+    from app.face import ajustes
+
+    thr = ajustes.threshold()
+    assert float(a.embedding @ b.embedding) >= thr + 0.2      # mesma pessoa, outro momento
+    assert float(a.embedding @ c.embedding) < thr             # outra pessoa
+    again = best(frame(SAME_A))
+    assert float(a.embedding @ again.embedding) > 0.999       # determinístico
+
+
+# ====================================================================== 10-13 API
+@needs_models
+@needs_video
+def test_10_e_11_verificacao_1_1_e_identificacao_1_n(face):
+    r = enroll(face, "Pessoa Teste API")
+    assert r.status_code == 200, r.text
+    pid = r.json()["id"]
+    r = face.post("/api/face/verify", data={"person_id": pid, "reason": "conferência de acesso"},
+                  files={"photo": ("b.jpg", jpg(frame(SAME_B)), "image/jpeg")})
+    assert r.status_code == 200, r.text
+    assert r.json()["result"] == "compativel" and "não confirma" in r.json()["note"]
+    r = face.post("/api/face/verify", data={"person_id": pid}, files={"photo": ("c.jpg", jpg(frame(OTHER)), "image/jpeg")})
+    assert r.status_code == 400  # motivo obrigatório
+    r = face.post("/api/face/verify", data={"person_id": pid, "reason": "conferência de acesso"},
+                  files={"photo": ("c.jpg", jpg(frame(OTHER)), "image/jpeg")})
+    assert r.json()["result"] == "nao_compativel"
+    # 1:N exige justificativa
+    r = face.post("/api/face/identify", data={"reason": "curta"}, files={"photo": ("b.jpg", jpg(frame(SAME_B)), "image/jpeg")})
+    assert r.status_code == 400
+    r = face.post("/api/face/identify", data={"reason": "Teste automatizado de identificação"},
+                  files={"photo": ("b.jpg", jpg(frame(SAME_B)), "image/jpeg")})
+    assert r.status_code == 200, r.text
+    top = r.json()["candidates"][0]
+    assert top["person_id"] == pid and top["above_threshold"] and not r.json()["no_match"]
+    r = face.post("/api/face/identify", data={"reason": "Teste automatizado sem correspondência"},
+                  files={"photo": ("c.jpg", jpg(frame(OTHER)), "image/jpeg")})
+    assert r.json()["no_match"]
+
+
+@needs_models
+@needs_video
+def test_12_isolamento_entre_empresas(face):
+    from app import db
+    from app.face import cripto
+    from app.face.galeria import Gallery
+    from app.face.servico import service
+
+    emb = best(frame(SAME_A)).embedding
+    now = time.time()
+    cid2 = db.execute("INSERT INTO companies (name, created_at) VALUES (?, ?)", ("Empresa B (teste)", now))
+    pid = db.execute("INSERT INTO persons (name, list, created_at, company_id, purpose, legal_basis, status) "
+                     "VALUES ('Só da empresa B', 'conhecido', ?, ?, 'x', 'y', 'ativo')", (now, cid2))
+    db.execute("INSERT INTO face_embeddings (person_id, model, embedding, created_at) VALUES (?,?,?,?)",
+               (pid, service.model, cripto.seal_template(emb, service.model), now))
+    g = Gallery(service.model, emb.shape[0])
+    g.load()
+    assert any(c.person_id == pid for c in g.identify(emb, cid2, k=5))
+    others = db.one("SELECT id FROM companies WHERE id != ? ORDER BY id LIMIT 1", (cid2,))["id"]
+    assert all(c.person_id != pid for c in g.identify(emb, others, k=20))
+    db.execute("DELETE FROM persons WHERE id = ?", (pid,))
+
+
+@needs_models
+@needs_video
+def test_13_cadastro_exige_finalidade_e_nao_importa_das_gravacoes(face, app_client):
+    from app import db
+
+    pol = db.one("SELECT face_policy FROM companies ORDER BY id LIMIT 1")["face_policy"]
+    db.execute("UPDATE companies SET face_policy = '{}'")
+    try:
+        r = enroll(face, "Sem Finalidade")
+        assert r.status_code == 400 and "finalidade" in r.text.lower()
+    finally:
+        db.execute("UPDATE companies SET face_policy = ?", (pol,))
+    # não há rota de importação automática de rostos das gravações
+    from test_rotas import _todas
+
+    paths = {getattr(r, "path", "") for r in _todas(app_client.app.routes)}
+    assert "/api/persons" in paths
+    assert not any("import" in p and ("face" in p or "persons" in p) for p in paths)
+    # foto ruim é recusada no cadastro (sem criar a pessoa)
+    blur = cv2.GaussianBlur(frame(SAME_A), (0, 0), 7)
+    n = db.one("SELECT COUNT(*) AS n FROM persons")["n"]
+    r = face.post("/api/persons", data={"name": "Foto Ruim"}, files=[("photos", ("x.jpg", jpg(blur), "image/jpeg"))])
+    assert r.status_code == 400
+    assert db.one("SELECT COUNT(*) AS n FROM persons")["n"] == n
+
+
+# ====================================================================== 14 licença
+def _face_license(key, recursos=None, cameras=0, cadastros=0, venc="2099-12-31"):
+    from app import licenca
+
+    text = json.loads(make_license(key, {m: None for m in licenca.MODULES}))
+    data = text["dados"]
+    f = data["modulos"]["FACE"]
+    if recursos is not None:
+        f["recursos"] = recursos
+    if cameras:
+        f["max_cameras"] = cameras
+    if cadastros:
+        f["max_cadastros"] = cadastros
+    f["vencimento"] = venc
+    import base64
+
+    text["assinatura"] = base64.b64encode(key.sign(licenca.canonical(data))).decode()
+    return json.dumps(text)
+
+
+@needs_models
+@needs_video
+def test_14_licenca_por_recurso_limites_e_vencimento_sem_apagar(face, license_key, full_license):
+    from app import db
+    from app.face import licenca as fl
+
+    try:
+        r = face.post("/api/license", json={"content": _face_license(license_key, recursos=["DETECTION", "DATABASE"])})
+        assert r.status_code == 200, r.text
+        assert fl.feature_ok("DETECTION") and not fl.feature_ok("FORENSICS")
+        r = face.post("/api/face/identify", data={"reason": "Teste de recurso não licenciado"},
+                      files={"photo": ("b.jpg", jpg(frame(SAME_B)), "image/jpeg")})
+        assert r.status_code in (402, 403)
+        n = db.one("SELECT COUNT(*) AS n FROM persons")["n"]
+        face.post("/api/license", json={"content": _face_license(license_key, cadastros=n)})
+        r = enroll(face, "Acima do limite")
+        assert r.status_code in (402, 403) and "limite" in r.text.lower()
+        face.post("/api/license", json={"content": _face_license(license_key, cameras=1)})
+        assert fl.limits()["max_cameras"] == 1
+        # vencida: bloqueia, mas não apaga nada
+        before = db.one("SELECT COUNT(*) AS n FROM persons")["n"]
+        face.post("/api/license", json={"content": _face_license(license_key, venc="2020-01-01")})
+        assert not fl.feature_ok("DETECTION")
+        assert db.one("SELECT COUNT(*) AS n FROM persons")["n"] == before
+    finally:
+        r = face.post("/api/license", json={"content": full_license})
+        assert r.status_code == 200
+
+
+# ====================================================================== 15-16 permissões e revisão
+@needs_models
+@needs_video
+def test_15_operador_nao_navega_no_cadastro_nem_busca(face):
+    new_user(face, "op_face", "operador", PW)
+    login(face, "op_face", PW)
+    try:
+        assert face.get("/api/persons").status_code == 403
+        assert face.get("/api/face/collections").status_code == 403
+        r = face.post("/api/face/identify", data={"reason": "Operador tentando buscar"},
+                      files={"photo": ("b.jpg", jpg(frame(SAME_B)), "image/jpeg")})
+        assert r.status_code == 403
+        assert face.get("/api/face/settings").status_code == 403
+        assert face.get("/api/face/matches").status_code == 200       # vê as ocorrências das suas câmeras
+    finally:
+        login(face, *ADMIN)
+
+
+def _fake_match(company=None, person=None, status="pendente", ts=None, emb=None):
+    from app import db
+    from app.face import cripto
+    from app.face.servico import service
+
+    ev = db.execute("INSERT INTO events (ts, camera_id, type, title, data, company_id, category, priority, status) "
+                    "VALUES (?, NULL, 'rosto_conhecido', 't', '{}', ?, 'analitico', 'media', 'novo')",
+                    (ts or time.time(), company))
+    tpl = cripto.seal_template(emb, service.model) if emb is not None else None
+    return db.execute("INSERT INTO face_matches (ts, camera_id, company_id, event_id, person_id, kind, similarity, "
+                      "threshold, quality, candidates, model, template, status) VALUES (?,NULL,?,?,?,?,0.8,0.42,'{}','[]',?,?,?)",
+                      (ts or time.time(), company, ev, person, "correspondencia" if person else "desconhecido",
+                       service.model, tpl, status))
+
+
+@needs_models
+def test_16_revisao_humana_e_estados(face):
+    mid = _fake_match()
+    r = face.post(f"/api/face/matches/{mid}/review", json={"status": "encerrado"})
+    assert r.status_code == 400                                       # não encerra sem concluir
+    r = face.post(f"/api/face/matches/{mid}/review", json={"status": "em_analise"})
+    assert r.status_code == 200 and r.json()["status"] == "em_analise"
+    r = face.post(f"/api/face/matches/{mid}/review", json={"status": "confirmado", "notes": "Conferido"})
+    assert r.json()["status"] == "confirmado" and r.json()["operator"] == "admin"
+    assert face.post(f"/api/face/matches/{mid}/review", json={"status": "encerrado"}).status_code == 200
+    assert face.post(f"/api/face/matches/{mid}/review", json={"status": "inconclusivo"}).status_code == 400
+    assert face.post(f"/api/face/matches/{mid}/review", json={"status": "pendente"}).status_code == 400
+
+
+# ====================================================================== 17-19 LGPD
+@needs_models
+@needs_video
+def test_17_exclusao_segura_apaga_fotos_e_anonimiza(face):
+    from app import config, db
+
+    r = enroll(face, "Titular a excluir")
+    pid = r.json()["id"]
+    photos = [x["photo"] for x in db.query("SELECT photo FROM face_embeddings WHERE person_id = ?", (pid,))]
+    assert photos and all((config.FACES_DIR / p).exists() for p in photos)
+    mid = _fake_match(person=pid, emb=np.ones(128, np.float32) / np.sqrt(128))
+    exp = face.get(f"/api/persons/{pid}/export")
+    assert exp.status_code == 200 and zipfile.ZipFile(io.BytesIO(exp.content)).namelist()
+    r = face.delete(f"/api/persons/{pid}")
+    assert r.status_code == 200
+    assert not any((config.FACES_DIR / p).exists() for p in photos)
+    assert not db.one("SELECT 1 FROM persons WHERE id = ?", (pid,))
+    m = db.one("SELECT person_id, template FROM face_matches WHERE id = ?", (mid,))
+    assert m["person_id"] is None and m["template"] is None
+
+
+@needs_models
+def test_18_retencao_remove_ocorrencias_vencidas(face):
+    from app import db
+    from app.face import lgpd
+
+    comp = db.one("SELECT id FROM companies ORDER BY id LIMIT 1")["id"]
+    old = _fake_match(company=comp, ts=time.time() - 400 * 86400)
+    new = _fake_match(company=comp)
+    lgpd.retention()
+    assert not db.one("SELECT 1 FROM face_matches WHERE id = ?", (old,))
+    assert db.one("SELECT 1 FROM face_matches WHERE id = ?", (new,))
+
+
+@needs_models
+def test_19_consultas_ficam_na_auditoria(face):
+    from app import db
+
+    t = time.time() - 1
+    face.get("/api/face/matches")
+    face.get("/api/persons?q=ninguem")
+    acts = {r["action"] for r in db.query("SELECT action FROM audit WHERE ts >= ?", (t,))}
+    assert "face_consulta" in acts
+    r = face.get("/api/face/lgpd/ripd")
+    assert r.status_code == 200 and "Relatório de Impacto" in r.text
+
+
+# ====================================================================== 20-22 segurança
+@needs_models
+@needs_video
+def test_20_dados_biometricos_cifrados_e_rotacao_de_chave(face):
+    from app import config, db
+    from app.face import cripto
+    from app.face.servico import service
+
+    r = enroll(face, "Titular cifrado")
+    pid = r.json()["id"]
+    row = db.one("SELECT embedding, photo FROM face_embeddings WHERE person_id = ?", (pid,))
+    assert row["embedding"][:3] == b"VFT"
+    raw = (config.FACES_DIR / row["photo"]).read_bytes()
+    assert raw[:3] == b"VFI" and b"JFIF" not in raw[:64]
+    with pytest.raises(cripto.CryptoError):                          # assinatura amarrada ao modelo
+        cripto.open_template(row["embedding"], "outro_modelo.onnx")
+    v1 = cripto.current_version()
+    r = face.post("/api/face/keys/rotate")
+    assert r.status_code == 200, r.text
+    assert cripto.current_version() == v1 + 1
+    row2 = db.one("SELECT embedding, key_version FROM face_embeddings WHERE person_id = ?", (pid,))
+    assert row2["embedding"] != row["embedding"]
+    assert cripto.open_template(row2["embedding"], service.model).shape == (128,)
+    t = time.time() - 1
+    assert face.get(f"/api/face/photos/{db.one('SELECT id FROM face_embeddings WHERE person_id = ?', (pid,))['id']}").content[:2] == b"\xff\xd8"
+    assert db.one("SELECT 1 FROM audit WHERE action = 'face_foto_vista' AND ts >= ?", (t,))  # acesso à foto auditado
+
+
+def test_21_backup_com_senha_protege_a_chave_mestra(face, monkeypatch):
+    from app import api_operacao, config, manutencao
+
+    monkeypatch.setattr(manutencao, "backup_passphrase", lambda: "senha-do-backup-1")
+    r = api_operacao.make_backup("teste", keep=50)
+    path = api_operacao.BACKUP_DIR / r["name"]
+    with zipfile.ZipFile(path) as z:
+        names = z.namelist()
+        assert "secret.key.enc" in names and "secret.key" not in names and "face_keys.json" in names
+        blob = z.read("secret.key.enc")
+    assert api_operacao.unwrap_key(blob, "senha-do-backup-1") == (config.DATA_DIR / "secret.key").read_bytes()
+    with pytest.raises(ValueError):
+        api_operacao.unwrap_key(blob, "senha errada")
+    v = manutencao.verify_backup(path)
+    assert v["ok"] and v["chave_protegida"] and v["chaves_faciais"]
+    path.unlink()
+
+
+@needs_models
+@needs_video
+def test_22_logs_sem_dados_biometricos(face, caplog):
+    from app.face.pipeline import FacePipeline
+
+    caplog.set_level(logging.DEBUG)
+    p = FacePipeline()
+    cfg = {"enabled": True, "mode": "direto", "fps": 25, "alert_unknown": True}
+    for t in (SAME_A, SAME_B, OTHER, OTHER + 1):
+        p.submit(9001, "Câmera de teste", frame(t), [], cfg)
+        time.sleep(0.6)
+    p.stop()
+    text = "\n".join(r.getMessage() for r in caplog.records)
+    assert "Pessoa Teste API" not in text and "Titular" not in text
+    import re
+
+    assert not re.search(r"(-?0\.\d{3,},\s*){8,}", text), "vetor numérico apareceu no log"
+
+
+# ====================================================================== 23 pipeline
+@needs_models
+@needs_video
+def test_23_fila_limitada_descarta_atrasados_sem_duplicidade_e_32_cameras(face, monkeypatch):
+    from app.face import pipeline as pl
+    from app.face.servico import service
+
+    p = pl.FacePipeline()
+    cfg = {"enabled": True, "mode": "direto", "fps": 25}
+    # sem duplicidade: conta processamentos simultâneos da mesma câmera
+    active, max_active, lock = {}, {}, threading.Lock()
+    orig = p._process
+
+    def spy(st, *a):
+        with lock:
+            active[st.camera_id] = active.get(st.camera_id, 0) + 1
+            max_active[st.camera_id] = max(max_active.get(st.camera_id, 0), active[st.camera_id])
+        try:
+            time.sleep(0.05)
+            return orig(st, *a)
+        finally:
+            with lock:
+                active[st.camera_id] -= 1
+
+    monkeypatch.setattr(p, "_process", spy)
+    img = cv2.resize(frame(SAME_A), (640, 360))
+    t_end = time.time() + 6
+    sent = 0
+    while time.time() < t_end:          # 32 câmeras enviando o mais rápido possível
+        for cid in range(1, 33):
+            p.submit(10_000 + cid, f"Simulada {cid}", img, [], cfg)
+            sent += 1
+        time.sleep(0.04)
+    time.sleep(1.5)
+    p.stop()
+    assert len(p.states) == 32
+    assert max(max_active.values()) == 1, "uma câmera foi processada por dois trabalhadores ao mesmo tempo"
+    for st in p.states.values():
+        assert len(st.q) <= st.q.maxlen <= 8
+        assert st.stats["analyzed"] >= 1, f"câmera {st.camera_id} nunca foi analisada"
+    tot = sum(st.stats["analyzed"] for st in p.states.values())
+    dropped = sum(st.stats["dropped"] for st in p.states.values())
+    assert dropped > 0, "sem descarte: a fila não está limitando"
+    s = p.summary()
+    assert s["lat_p99"] >= s["lat_p50"] > 0
+    # quadro atrasado não é processado
+    st = p.states[10_001]
+    before = st.stats["late"]
+    p._process(st, time.time() - pl.LATE_S - 1, img, None)
+    assert st.stats["late"] == before + 1
+    # câmera sem imagem aparece como tal no status
+    st.last_submit = time.time() - 60
+    assert p.camera_status(10_001)["status"] == "sem_imagem"
+    print(f"\n32 câmeras: {sent} quadros enviados, {tot} analisados, {dropped} descartados, "
+          f"P50 {s['lat_p50']} ms, P95 {s['lat_p95']} ms, P99 {s['lat_p99']} ms, backend {service.choice.backend}")

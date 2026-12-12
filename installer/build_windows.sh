@@ -65,7 +65,7 @@ mkdir -p "$STAGE/models" "$STAGE/scripts"
 for m in yolox_s yolox_tiny; do
     if [ -s "models/${m}_lote.onnx" ]; then cp "models/${m}_lote.onnx" "$STAGE/models/"; else cp "models/$m.onnx" "$STAGE/models/"; fi
 done
-cp models/face_detection_yunet.onnx models/edgeface_xs_gamma_06.onnx \
+cp models/face_detection_yunet.onnx models/face_detection_yunet_2023mar.onnx models/face_recognition_sface_2021dec.onnx \
    models/yolo-v9-t-384-license-plates-end2end.onnx models/yolo-v9-t-640-license-plates-end2end.onnx models/cct_xs_v2_global.onnx \
    models/cct_xs_v2_global_plate_config.yaml "$STAGE/models/"
 

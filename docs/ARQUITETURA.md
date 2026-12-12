@@ -63,8 +63,9 @@ Itens do documento que **não** foram feitos nesta versão:
 
 ## Modelos de IA
 
-Os modelos são de terceiros (YOLOX — Apache-2.0; detector/OCR de placas — MIT; YuNet; EdgeFace). Antes
-de vender, confirme a licença comercial de cada um (veja o README). Os resultados de reconhecimento
+Os modelos são de terceiros (YOLOX — Apache-2.0; detector/OCR de placas — MIT; YuNet — BSD-3/MIT; SFace —
+Apache-2.0). O reconhecimento facial 1.2 está descrito em [vision_face/ARQUITETURA.md](vision_face/ARQUITETURA.md)
+e o inventário de licenças em [vision_face/LICENCAS_MODELOS.md](vision_face/LICENCAS_MODELOS.md). Os resultados de reconhecimento
 facial são **correspondências candidatas** sujeitas a validação humana, nunca identificação definitiva.
 
 ## Testes

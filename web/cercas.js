@@ -578,13 +578,35 @@ routes["analiticos"] = async (params) => {
     return [lpr];
   }
   function faceCard() {
+    const f = cfg.face;
     const face = h(`<div class="card stack"><h3>Reconhecimento facial</h3>
-      <label class="inline"><input type="checkbox" data-k="enabled" ${cfg.face.enabled ? "checked" : ""}> Identificar rostos das pessoas cadastradas</label>
-      <label>Semelhança mínima (maior = mais rigoroso)<input type="number" step="0.05" min="0.2" max="0.9" data-k="threshold" value="${cfg.face.threshold}"></label>
-      <label class="inline"><input type="checkbox" data-k="alert_unknown" ${cfg.face.alert_unknown ? "checked" : ""}> Gerar evento para rosto desconhecido</label>
-      <p class="muted" style="font-size:12px;margin:0">Correspondências são candidatas e precisam de validação humana. Ligar exige finalidade e base legal registradas (LGPD) em Vision Face.</p></div>`);
-    bind(face, cfg.face, "enabled", Boolean); bind(face, cfg.face, "threshold", (v) => num(v, 0.45)); bind(face, cfg.face, "alert_unknown", Boolean);
+      <label class="inline"><input type="checkbox" data-k="enabled" ${f.enabled ? "checked" : ""}> Reconhecer rostos nesta câmera</label>
+      <label>Onde procurar rostos<select data-k="mode"><option value="pessoas" ${f.mode !== "direto" ? "selected" : ""}>Nas pessoas detectadas (visão geral; mais leve)</option>
+        <option value="direto" ${f.mode === "direto" ? "selected" : ""}>Na imagem inteira (portaria, controle de acesso)</option></select></label>
+      <div class="row"><label>Análises por segundo<input type="number" step="0.5" min="0.5" max="15" data-k="fps" value="${f.fps ?? ""}" placeholder="padrão do servidor"></label>
+        <label>Rosto mínimo (px)<input type="number" min="24" max="400" data-k="min_face_px" value="${f.min_face_px ?? ""}" placeholder="padrão"></label></div>
+      <label>Limiar próprio desta câmera (vazio = limiar calibrado do modelo)<input type="number" step="0.01" min="0.2" max="0.95" data-k="threshold" value="${f.threshold ?? ""}"></label>
+      <fieldset class="fc-colls" id="face-colls"><legend>Coleções comparadas (nenhuma = as coleções que incluem esta câmera, ou todo o cadastro ativo)</legend><small class="muted">carregando…</small></fieldset>
+      <label class="inline"><input type="checkbox" data-k="alert_unknown" ${f.alert_unknown ? "checked" : ""}> Registrar ocorrência de rosto sem correspondência</label>
+      <p class="muted" style="font-size:12px;margin:0">Correspondências são candidatas e passam por revisão humana. Ligar exige finalidade e base legal registradas (Reconhecimento Facial → LGPD) e câmera disponível na licença. A gravação não depende da análise facial.</p></div>`);
+    const opt = (v) => (v === "" || v == null ? undefined : Number(v));
+    bind(face, f, "enabled", Boolean); bind(face, f, "mode"); bind(face, f, "fps", opt); bind(face, f, "min_face_px", opt);
+    bind(face, f, "threshold", opt); bind(face, f, "alert_unknown", Boolean);
     enableParent(face);
+    const box = $("#face-colls", face);
+    if (!can("face.database")) box.remove();
+    else {
+      api("/api/face/collections").then((cols) => {
+        const sel = new Set(f.collections || []);
+        $("small", box).remove();
+        if (!cols.length) box.append(h(`<small class="muted">Nenhuma coleção criada.</small>`));
+        for (const c of cols) {
+          const l = h(`<label class="inline"><input type="checkbox" value="${c.id}" ${sel.has(c.id) ? "checked" : ""}> ${esc(c.name)}</label>`);
+          $("input", l).addEventListener("change", () => { f.collections = $$("input:checked", box).map((x) => Number(x.value)); markDirty(); });
+          box.append(l);
+        }
+      }).catch(() => box.remove());
+    }
     return face;
   }
   async function lprTest(btn) {

@@ -34,10 +34,13 @@ PERMISSIONS = {
     "events.view": "Ver eventos",
     "events.handle": "Atender eventos (reconhecer, comentar, encerrar)",
     "events.assign": "Encaminhar eventos para outra pessoa",
-    "face.view": "Ver eventos e cadastro facial",
-    "face.manage": "Cadastrar e excluir pessoas (biometria)",
-    "face.validate": "Validar correspondências faciais",
-    "face.config": "Definir finalidade, base legal e retenção (LGPD)",
+    "face.view": "Ver o monitoramento e as correspondências faciais das suas câmeras",
+    "face.database": "Consultar a base de pessoas cadastradas (biometria)",
+    "face.manage": "Cadastrar, alterar, desativar e excluir pessoas e coleções (biometria)",
+    "face.validate": "Revisar correspondências faciais (confirmar ou descartar)",
+    "face.verify": "Verificação facial 1:1 (comparar foto com um cadastro)",
+    "face.forensics": "Busca forense por foto (1:N no cadastro e no histórico)",
+    "face.config": "Configurar o Vision Face e a política LGPD (finalidade, base legal, retenção)",
     "lpr.view": "Ver leituras de placas e veículos",
     "lpr.manage": "Cadastrar veículos, listas e regras",
     "lpr.review": "Revisar e corrigir leituras",
@@ -79,7 +82,7 @@ ROLES = {
     "supervisor": {"name": "Supervisor de segurança", "perms": {
         "dashboard.view", "live.view", "ptz.control", "ptz.manage", "playback.view", "recordings.export",
         "snapshots.export", "exports.history", "markers.manage", "cameras.view", "analytics.manage", "events.view", "events.handle", "events.assign", "face.view",
-        "face.validate", "lpr.view", "lpr.manage", "lpr.review", "vehicles.view", "vehicles.review", "vehicles.reid",
+        "face.validate", "face.database", "face.verify", "lpr.view", "lpr.manage", "lpr.review", "vehicles.view", "vehicles.review", "vehicles.reid",
         "flow.view", "heatmap.view", "reports.view",
         "reports.export", "users.view", "servers.view"}},
     "operador": {"name": "Operador de CFTV", "perms": {
@@ -182,7 +185,13 @@ class Ctx:
         mod = PERM_MODULE.get(perm, "CORE")
         if mod == "CORE":
             return perm in READ_ONLY_CORE or licenca.core_writable()
-        return licenca.module_ok(mod, self.company_id or self.user.get("company_id"))
+        ok = licenca.module_ok(mod, self.company_id or self.user.get("company_id"))
+        if ok and mod == "FACE":
+            from .face import licenca as face_lic
+
+            feat = face_lic.PERM_FEATURE.get(perm)
+            ok = feat is None or feat in face_lic.features()
+        return ok
 
     def require(self, perm: str):
         if perm not in self.perms:

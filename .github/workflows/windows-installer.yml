@@ -18,7 +18,12 @@ jobs:
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
           python -m pip install -q -r requirements-dev.txt
+          # modelos faciais (licença comercial, hash conferido) e vídeos de teste do reconhecimento facial
+          ./scripts/baixar_modelos.sh
+          ./scripts/baixar_videos_teste.sh
           python -m pytest -q
+      - name: Avaliação FAR/FRR (amostra de vídeo, só conferência)
+        run: python scripts/face_avaliacao.py video testdata/face-demographics-walking-and-pause.mp4 --saida avaliacao.md && cat avaliacao.md | head -40
 
   docker:
     needs: testes
@@ -79,6 +84,15 @@ jobs:
             --cliente 'Padaria São João "Ltda" \ Ação' --plano seguranca --cameras 64 --cameras-ia 8 \
             --vencimento 2030-12-31 --obs "$(printf 'linha1\nlinha2\tç € 日本')" --saida a.vlic
           "$GITHUB_WORKSPACE/.venv/bin/python" "$GITHUB_WORKSPACE/scripts/ci_conferir_licenca.py" a.vlic teste_pub.pem
+          # Vision Face: recursos e limites dentro do módulo FACE (mesma assinatura canônica do servidor)
+          mono "$EXE" --emitir --chave teste.pem --chave-publica teste_pub.pem --instalacao VIA-AB12-CD34-EF56 \
+            --cliente Face --plano seguranca --cameras 64 --vencimento 2030-12-31 \
+            --face-recursos DETECTION,VERIFICATION,DATABASE --face-cameras 32 --face-cadastros 5000 --saida f.vlic
+          "$GITHUB_WORKSPACE/.venv/bin/python" "$GITHUB_WORKSPACE/scripts/ci_conferir_licenca.py" f.vlic teste_pub.pem
+          grep -q '"recursos":\["DETECTION","VERIFICATION","DATABASE"\]' f.vlic
+          if mono "$EXE" --emitir --chave teste.pem --chave-publica teste_pub.pem --instalacao VIA-AB12-CD34-EF56 \
+               --cliente X --plano seguranca --cameras 4 --vencimento 2030-12-31 --face-recursos FOO --saida g.vlic; then
+            echo 'aceitou recurso desconhecido'; exit 1; fi
           # chave que não é a do Vision IA: recusa
           if mono "$EXE" --emitir --chave teste.pem --instalacao VIA-AB12-CD34-EF56 --cliente X --plano core \
                --cameras 4 --vencimento 2030-01-01 --saida b.vlic; then echo 'aceitou chave errada'; exit 1; fi

@@ -5,6 +5,7 @@ import logging
 import os
 from dataclasses import dataclass, field
 
+os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")  # ONNX Runtime sem telemetria: nada sai do computador
 import onnxruntime as ort
 
 from .. import config

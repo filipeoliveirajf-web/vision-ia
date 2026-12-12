@@ -84,6 +84,7 @@ class PlateReader:
     """Detector de placas + OCR. Não é compartilhável entre threads: o PlateService mantém vários."""
 
     def __init__(self, device: int | None = None, cpu_only: bool = True, threads: int = 2):
+        os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")  # ONNX Runtime sem telemetria: nada sai do computador
         import onnxruntime as ort
         from fast_plate_ocr import LicensePlateRecognizer
         from open_image_models.detection.factory import create_detector

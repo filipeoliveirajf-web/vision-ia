@@ -10,7 +10,9 @@ import os
 import shutil
 from pathlib import Path
 
-VERSION = "1.1.1"
+os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")  # ONNX Runtime sem telemetria: nada sai do computador
+
+VERSION = "1.2.0"
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_FILE = Path(os.environ["VMS_CONFIG"]) if os.environ.get("VMS_CONFIG") else None
 
@@ -84,7 +86,6 @@ FFPROBE = _tool("ffprobe")
 
 # IA
 DETECTOR_MODEL = os.environ.get("VMS_DETECTOR_MODEL", "yolox_s.onnx")
-FACE_REC_MODEL = os.environ.get("VMS_FACE_REC_MODEL", "edgeface_xs_gamma_06.onnx")
 AI_THREADS = int(os.environ.get("VMS_AI_THREADS", "0"))  # 0 = automático (metade dos núcleos)
 # Sessões de IA em paralelo, imagens por chamada e leitores de placas (0 = automático)
 AI_WORKERS = int(os.environ.get("VMS_AI_WORKERS", "0"))

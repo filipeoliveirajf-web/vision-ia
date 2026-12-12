@@ -194,7 +194,7 @@ const MODULES = {
   dispositivos: { title: "Dispositivos", icon: "pulse", sub: "Saúde, latência e disponibilidade", perm: "cameras.view" },
   analiticos: { title: "Cercas e analíticos", icon: "zone", sub: "Áreas, linhas, placas e rostos por câmera", perm: "analytics.manage" },
   eventos: { title: "Eventos", icon: "bell", sub: "Central de atendimento e histórico", perm: "events.view" },
-  pessoas: { title: "Vision Face", icon: "face", sub: "Correspondências faciais, cadastro e LGPD", perm: "face.view", lic: "FACE" },
+  pessoas: { title: "Reconhecimento Facial", icon: "face", sub: "Monitoramento, revisão, cadastro, busca e LGPD", perm: "face.view", lic: "FACE" },
   placas: { title: "Vision LPR", icon: "plate", sub: "Placas, listas, regras, entradas e saídas", perm: "lpr.view", lic: "LPR" },
   veiculos: { title: "Vision Vehicle", icon: "car", sub: "Marca, modelo, cor e categoria dos veículos", perm: "vehicles.view", lic: "LPR" },
   veiculos_admin: { title: "Vision Vehicle: administração", icon: "car", sub: "Modelos de IA, limiares, consulta externa e desempenho", perm: "settings.manage", lic: "LPR" },
@@ -213,14 +213,14 @@ const MODULES = {
   ajuda: { title: "Ajuda", icon: "help", sub: "Guia rápido" },
   sobre: { title: "Sobre o Vision IA", icon: "info", action: () => showAbout() },
 };
-const ALIASES = { "ao-vivo": "visualizacao", cameras_ao_vivo: "visualizacao", monitoramento: "visualizacao", dashboard: "painel" };
+const ALIASES = { "ao-vivo": "visualizacao", "reconhecimento-facial": "pessoas", reconhecimento_facial: "pessoas", cameras_ao_vivo: "visualizacao", monitoramento: "visualizacao", dashboard: "painel" };
 // Menu lateral fixo (mostra só o que o perfil pode usar; módulo sem licença aparece bloqueado)
 const NAVS = {
   // Ambiente do cliente: operação diária (o operador só enxerga este)
   cliente: [
     [null, ["painel"]],
     ["Monitoramento", ["visualizacao", "gravacoes", "marcadores", "eventos"]],
-    ["Inteligência", ["pessoas", "placas", "veiculos", "contagem", "heatmap", "analytics"]],
+    ["Inteligência Artificial", ["pessoas", "placas", "veiculos", "contagem", "heatmap", "analytics"]],
     ["Gestão do cliente", ["cameras", "analiticos", "relatorios", "usuarios", "auditoria"]],
     ["Suporte", ["conta", "ajuda", "sobre"]],
   ],

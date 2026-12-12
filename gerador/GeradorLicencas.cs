@@ -9,6 +9,8 @@
 //     --cliente "Nome" [--documento X] --plano completo|core|seguranca|varejo|estacionamento [--modulos CORE,LPR]
 //     --cameras 64 [--cameras-ia 0] [--usuarios 20] [--empresas 1] --vencimento 2027-12-31 [--obs X]
 //     [--saida arquivo.vlic] [--chave-publica chave_publica.pem]
+//     [--face-recursos DETECTION,VERIFICATION,...] [--face-cameras 32] [--face-cadastros 5000]
+//     (Vision Face: sem --face-recursos, todos os recursos; 0 = sem limite)
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -223,6 +225,10 @@ namespace VisionIALicencas
         public string Id, Instalacao, Cliente, Documento = "", Plano, Vencimento, Emitida, Observacoes = "";
         public List<string> Mods = new List<string>();
         public int Cameras, CamerasIA, Usuarios = 20, Empresas = 1;
+        // Vision Face: null = todos os recursos (igual ao scripts/licencas.py sem --face-recursos); 0 = sem limite
+        public static readonly string[] RecursosFace = { "DETECTION", "VERIFICATION", "IDENTIFICATION", "TRACKING", "ALERTS", "FORENSICS", "DATABASE" };
+        public List<string> FaceRecursos;
+        public int FaceCameras, FaceCadastros;
 
         public static bool CodigoValido(string c) { return Regex.IsMatch(c ?? "", "^VIA-[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$"); }
 
@@ -260,7 +266,7 @@ namespace VisionIALicencas
         public string Canonico()
         {
             var mods = Mods.OrderBy(m => m, StringComparer.Ordinal)
-                .Select(m => Str(m) + ":{\"vencimento\":" + Str(Vencimento) + "}");
+                .Select(m => Str(m) + ":{" + (m == "FACE" ? Face() : "") + "\"vencimento\":" + Str(Vencimento) + "}");
             // Chaves em ordem alfabética (ordinal), como sort_keys=True
             return "{\"cliente\":{\"documento\":" + Str(Documento) + ",\"nome\":" + Str(Cliente) + "}"
                 + ",\"emitida\":" + Str(Emitida)
@@ -274,6 +280,16 @@ namespace VisionIALicencas
                 + ",\"observacoes\":" + Str(Observacoes)
                 + ",\"plano\":" + Str(Plano)
                 + ",\"vencimento\":" + Str(Vencimento) + "}";
+        }
+
+        // Campos extras do módulo FACE, em ordem alfabética (antes de "vencimento"), como sort_keys=True
+        string Face()
+        {
+            var sb = new StringBuilder();
+            if (FaceCadastros > 0) sb.Append("\"max_cadastros\":").Append(FaceCadastros.ToString(CultureInfo.InvariantCulture)).Append(',');
+            if (FaceCameras > 0) sb.Append("\"max_cameras\":").Append(FaceCameras.ToString(CultureInfo.InvariantCulture)).Append(',');
+            if (FaceRecursos != null) sb.Append("\"recursos\":[").Append(string.Join(",", FaceRecursos.Select(Str))).Append("],");
+            return sb.ToString();
         }
 
         public void Validar()
@@ -292,6 +308,15 @@ namespace VisionIALicencas
             if (!Mods.Contains("CORE")) Mods.Insert(0, "CORE");
             Mods = Mods.Distinct().Where(m => Modulos.Contains(m)).ToList();
             if (string.IsNullOrWhiteSpace(Plano)) Plano = "Personalizado";
+            if (FaceCameras < 0 || FaceCadastros < 0) throw new InvalidDataException("Limites do Vision Face inválidos");
+            if (FaceRecursos != null)
+            {
+                FaceRecursos = FaceRecursos.Select(r => r.Trim().ToUpperInvariant()).Select(r => r.StartsWith("FACE_") ? r.Substring(5) : r)
+                    .Where(r => r.Length > 0).Distinct().ToList();
+                var ruins = FaceRecursos.Where(r => !RecursosFace.Contains(r)).ToList();
+                if (ruins.Count > 0) throw new InvalidDataException("Recursos do Vision Face desconhecidos: " + string.Join(", ", ruins));
+                if (FaceRecursos.Count == 0) throw new InvalidDataException("Escolha ao menos um recurso do Vision Face");
+            }
         }
 
         // Gera o arquivo .vlic; confere a chave e a própria assinatura antes de gravar
@@ -376,6 +401,9 @@ namespace VisionIALicencas
         readonly TextBox codigo = new TextBox(), cliente = new TextBox(), documento = new TextBox(), obs = new TextBox(), busca = new TextBox();
         readonly ComboBox plano = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
         readonly Dictionary<string, CheckBox> mods = new Dictionary<string, CheckBox>();
+        readonly Dictionary<string, CheckBox> recFace = new Dictionary<string, CheckBox>();
+        readonly NumericUpDown faceCameras = Num(0, 0), faceCadastros = Num(0, 0);
+        FlowLayoutPanel linhaFace;
         readonly NumericUpDown cameras = Num(16, 1), camerasIA = Num(0, 0), usuarios = Num(20, 1), empresas = Num(1, 1);
         readonly DateTimePicker venc = new DateTimePicker { Format = DateTimePickerFormat.Short, Width = 130 };
         readonly Label chaveInfo = new Label { AutoSize = true }, resultado = new Label { AutoSize = true, MaximumSize = new Size(820, 0) };
@@ -416,7 +444,7 @@ namespace VisionIALicencas
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }
             AutoScaleMode = AutoScaleMode.Dpi;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(1000, 780);
+            ClientSize = new Size(1000, 830);
             MinimumSize = new Size(900, 660);
             BackColor = Bg; ForeColor = Texto;
             Font = new Font("Segoe UI", 9.5f);
@@ -474,6 +502,19 @@ namespace VisionIALicencas
                 mods[m] = cb; linhaMods.Controls.Add(cb);
             }
 
+            // Recursos do Vision Face (todos marcados = licença com todos os recursos)
+            linhaFace = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0, 4, 0, 0) };
+            foreach (var rf in Licenca.RecursosFace)
+            {
+                var cb = new CheckBox { Text = rf.Substring(0, 1) + rf.Substring(1).ToLowerInvariant(), Checked = true, AutoSize = true, ForeColor = Texto, Margin = new Padding(0, 4, 12, 0) };
+                recFace[rf] = cb; linhaFace.Controls.Add(cb);
+            }
+            linhaFace.Controls.Add(new Label { Text = "Câmeras Face (0 = sem limite)", AutoSize = true, ForeColor = Apagado, Margin = new Padding(8, 7, 6, 0) });
+            linhaFace.Controls.Add(faceCameras);
+            linhaFace.Controls.Add(new Label { Text = "Cadastros (0 = sem limite)", AutoSize = true, ForeColor = Apagado, Margin = new Padding(8, 7, 6, 0) });
+            linhaFace.Controls.Add(faceCadastros);
+            mods["FACE"].CheckedChanged += (o, e) => linhaFace.Enabled = mods["FACE"].Checked;
+
             venc.Value = DateTime.Today.AddYears(1);
             var mais30 = Btn("+30 dias"); mais30.Click += (o, e) => venc.Value = DateTime.Today.AddDays(30);
             var mais1 = Btn("+1 ano"); mais1.Click += (o, e) => venc.Value = DateTime.Today.AddYears(1);
@@ -485,6 +526,7 @@ namespace VisionIALicencas
             Add(form, Rot("Cliente"), 0, r); Add(form, cliente, 1, r);
             Add(form, Rot("CPF / CNPJ"), 2, r); Add(form, documento, 3, r); r++;
             Add(form, Rot("Módulos"), 0, r); Add(form, linhaMods, 1, r); form.SetColumnSpan(linhaMods, 3); r++;
+            Add(form, Rot("Recursos do Face"), 0, r); Add(form, linhaFace, 1, r); form.SetColumnSpan(linhaFace, 3); r++;
             Add(form, Rot("Câmeras"), 0, r); Add(form, cameras, 1, r);
             Add(form, Rot("Câmeras com IA (0 = todas)"), 2, r); Add(form, camerasIA, 3, r); dica.SetToolTip(camerasIA, "Quantas câmeras podem usar analíticos (0 = todas)"); r++;
             Add(form, Rot("Usuários"), 0, r); Add(form, usuarios, 1, r);
@@ -628,6 +670,8 @@ namespace VisionIALicencas
                 Mods = mods.Where(kv => kv.Value.Checked).Select(kv => kv.Key).ToList(),
                 Cameras = (int)cameras.Value, CamerasIA = (int)camerasIA.Value, Usuarios = (int)usuarios.Value, Empresas = (int)empresas.Value,
                 Vencimento = venc.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                FaceRecursos = recFace.Values.All(c => c.Checked) ? null : recFace.Where(kv => kv.Value.Checked).Select(kv => kv.Key).ToList(),
+                FaceCameras = (int)faceCameras.Value, FaceCadastros = (int)faceCadastros.Value,
             };
             try
             {
@@ -777,6 +821,8 @@ namespace VisionIALicencas
                     Cameras = int.Parse(Arg(a, "--cameras", "0")), CamerasIA = int.Parse(Arg(a, "--cameras-ia", "0")),
                     Usuarios = int.Parse(Arg(a, "--usuarios", "20")), Empresas = int.Parse(Arg(a, "--empresas", "1")),
                     Vencimento = Arg(a, "--vencimento"),
+                    FaceRecursos = Arg(a, "--face-recursos") != null ? Arg(a, "--face-recursos").Split(',').ToList() : null,
+                    FaceCameras = int.Parse(Arg(a, "--face-cameras", "0")), FaceCadastros = int.Parse(Arg(a, "--face-cadastros", "0")),
                 };
                 var texto = l.Gerar(seed, pub);
                 var saida = Arg(a, "--saida", l.Instalacao + "_" + l.Id + ".vlic");

@@ -42,6 +42,8 @@ def convert(src: Path, dst: Path) -> None:
 def check(src: Path, dst: Path) -> float:
     """Diferença máxima entre o modelo original (uma imagem por vez) e o de lote."""
     import numpy as np
+    import os as _os
+    _os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")  # ONNX Runtime sem telemetria: nada sai do computador
     import onnxruntime as ort
 
     a = ort.InferenceSession(str(src), providers=["CPUExecutionProvider"])

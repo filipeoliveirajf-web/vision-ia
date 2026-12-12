@@ -383,6 +383,8 @@ class _Model:
         self.scale = float(inp.get("scale", 255.0))
         self.rgb = bool(inp.get("rgb", True))
         self.nchw = inp.get("layout", "NCHW").upper() == "NCHW"
+        import os as _os
+        _os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")  # ONNX Runtime sem telemetria: nada sai do computador
         import onnxruntime as ort
 
         opts = ort.SessionOptions()

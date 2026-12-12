@@ -22,7 +22,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     VMS_DATA_DIR=/data \
     VMS_HOST=0.0.0.0 \
-    VMS_PORT=8080
+    VMS_PORT=8080 \
+    ORT_DISABLE_TELEMETRY=1
 
 RUN apt-get update -q && apt-get install -y -q --no-install-recommends ffmpeg tini libglib2.0-0 libgomp1 \
     && rm -rf /var/lib/apt/lists/*

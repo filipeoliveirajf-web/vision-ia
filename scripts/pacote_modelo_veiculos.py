@@ -51,6 +51,8 @@ def main():
         manifest["labels"] = [ln.strip() for ln in Path(a.labels).read_text(encoding="utf-8").splitlines() if ln.strip()]
     try:
         import numpy as np
+        import os as _os
+        _os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")  # ONNX Runtime sem telemetria: nada sai do computador
         import onnxruntime as ort
 
         sess = ort.InferenceSession(a.onnx, providers=["CPUExecutionProvider"])

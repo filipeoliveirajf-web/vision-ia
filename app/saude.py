@@ -389,44 +389,12 @@ def retention():
     db.execute("DELETE FROM system_metrics WHERE ts < ?", (int(now - KEEP_DAYS * 86400),))
     db.execute("DELETE FROM camera_health WHERE ts < ? AND error = 'amostra'", (now - KEEP_DAYS * 86400,))
     db.execute("DELETE FROM camera_health WHERE ts < ?", (now - 365 * 86400,))
-    from . import empresas
+    try:
+        from .face import lgpd as face_lgpd
 
-    for comp in db.query("SELECT id FROM companies"):
-        pol = empresas.face_policy(comp["id"])
-        days = int(pol.get("retencao_eventos_dias") or 0)
-        if days:
-            old = db.query("SELECT id, snapshot FROM events WHERE company_id = ? AND type LIKE 'rosto%' AND ts < ?",
-                           (comp["id"], now - days * 86400))
-            for e in old:
-                if e["snapshot"]:
-                    try:
-                        (config.SNAPSHOTS_DIR / e["snapshot"]).unlink(missing_ok=True)
-                    except OSError:
-                        pass
-            if old:
-                db.execute(f"DELETE FROM events WHERE id IN ({','.join('?' * len(old))})",
-                           tuple(e["id"] for e in old))
-    expired = db.query("SELECT id, name, company_id FROM persons WHERE expires_at IS NOT NULL AND expires_at < ?",
-                       (now,))
-    if expired:
-        from . import auditoria
-
-        for p in expired:
-            delete_person(p["id"])
-            auditoria.log_action(None, "pessoa_excluida", p["name"], {"motivo": "retenção vencida"},
-                                 company_id=p["company_id"])
-
-
-def delete_person(pid: int):
-    """Apaga a pessoa, as fotos e as assinaturas faciais (direito de eliminação / retenção vencida)."""
-    for r in db.query("SELECT photo FROM face_embeddings WHERE person_id = ?", (pid,)):
-        if r["photo"]:
-            (config.FACES_DIR / r["photo"]).unlink(missing_ok=True)
-    db.execute("DELETE FROM face_embeddings WHERE person_id = ?", (pid,))
-    db.execute("DELETE FROM persons WHERE id = ?", (pid,))
-    from .analytics import AIService
-
-    AIService.reload_gallery()
+        face_lgpd.retention(now)
+    except Exception:  # noqa: BLE001
+        log.exception("retenção do Vision Face")
 
 
 def _loop(stop: threading.Event):

@@ -16,6 +16,8 @@ import sys
 import time
 from pathlib import Path
 
+os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")  # ONNX Runtime sem telemetria: nada sai do computador
+
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 

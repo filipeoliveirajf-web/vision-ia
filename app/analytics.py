@@ -10,7 +10,7 @@ from datetime import datetime
 import cv2
 import numpy as np
 
-from . import atividade, config, db, desempenho, events, stats
+from . import atividade, config, desempenho, events, stats
 from .ai.detector import VEHICLES, Detector
 from .ai.tracker import Track, Tracker
 
@@ -31,7 +31,8 @@ DEFAULT_CONFIG = {
     "lines": [],
     # roi: área de leitura [x1, y1, x2, y2] em frações da imagem (None = imagem inteira)
     "lpr": {"enabled": False, "mode": "veiculos", "min_confidence": 0.6, "roi": None, "direction": "ambos"},
-    "face": {"enabled": False, "threshold": 0.45, "alert_unknown": False},
+    # Vision Face (app/face): fps, modo, limiar, tamanho mínimo e coleções têm padrão no servidor
+    "face": {"enabled": False, "alert_unknown": False},
 }
 
 
@@ -60,10 +61,7 @@ class AIService:
 
     _lock = threading.Lock()
     _detector: Detector | None = None
-    _face_det = None
-    _face_emb = None
     _plates = None
-    gallery = None
 
     @classmethod
     def detector(cls) -> Detector:
@@ -90,33 +88,12 @@ class AIService:
                                                                  "batched": cls._detector.batched}
         if cls._plates is not None:
             out["plates"] = cls._plates.metrics()
-        if cls._face_det is not None:
-            out["faces"] = cls._face_det.engine.metrics()
+        from .face.servico import service as face_service
+
+        if face_service.detector is not None:
+            out["faces"] = face_service.detector.engine.metrics()
+            out["faces_rec"] = face_service.embedder.engine.metrics()
         return out
-
-    @classmethod
-    def faces(cls):
-        with cls._lock:
-            if cls._face_det is None:
-                from .ai.faces import FaceDetector, FaceEmbedder, FaceGallery
-
-                cls._face_det = FaceDetector()
-                cls._face_emb = FaceEmbedder()
-                cls.gallery = FaceGallery()
-                cls.reload_gallery_locked()
-            return cls._face_det, cls._face_emb, cls.gallery
-
-    @classmethod
-    def reload_gallery(cls):
-        with cls._lock:
-            if cls.gallery is not None:
-                cls.reload_gallery_locked()
-
-    @classmethod
-    def reload_gallery_locked(cls):
-        rows = db.query("SELECT person_id, embedding FROM face_embeddings WHERE model = ?",
-                        (cls._face_emb.model_file,))
-        cls.gallery.load([(r["person_id"], r["embedding"]) for r in rows])
 
     @classmethod
     def plates(cls):
@@ -205,7 +182,6 @@ class CameraAnalytics:
         self._mods_t = 0.0
         self._mods = {"LPR": False, "FACE": False, "FLOW": False}
         self.plate_log_t: dict[str, float] = {}
-        self.recent_faces: list[tuple[np.ndarray, float]] = []
         self.plate_votes: dict[int, dict[str, float]] = defaultdict(dict)
         self.zone_counts: dict[str, int] = {}
         self.stats = {"last_ms": 0.0, "frames": 0, "detections": 0}
@@ -273,7 +249,10 @@ class CameraAnalytics:
         if cfg["lpr"]["enabled"] and mods["LPR"] and (detected or cfg["lpr"].get("mode") == "quadro_inteiro"):
             self._lpr(frame, tracks)
         if cfg["face"]["enabled"] and mods["FACE"] and detected:
-            self._faces(frame, tracks)
+            # Só enfileira: o reconhecimento roda nos trabalhadores do Vision Face (nunca atrasa o vídeo)
+            from .face.pipeline import pipeline as face_pipeline
+
+            face_pipeline.submit(self.camera_id, self.camera_name, frame, tracks, cfg["face"])
         # Identificação visual de veículos (marca, modelo, cor): só escolhe o melhor quadro; a inferência
         # roda em fila própria, fora do caminho do vídeo
         if mods["LPR"] and detected:
@@ -286,6 +265,9 @@ class CameraAnalytics:
                     log.exception("veículos")
 
         now = time.time()
+        face_on = bool(cfg["face"]["enabled"] and mods["FACE"])
+        if face_on:
+            from .face.pipeline import pipeline as face_pipeline
         self.plate_overlay = [(ts, o) for ts, o in self.plate_overlay if now - ts < 2]
         overlay.extend(o for _, o in self.plate_overlay)
         for t in tracks:
@@ -293,12 +275,14 @@ class CameraAnalytics:
             color = (0, 200, 255) if t.label in VEHICLES else (0, 255, 0)
             if t.plate:
                 text += f" {t.plate}"
-            if t.face_name:
-                text += f" {t.face_name}"
-                color = (0, 0, 255) if t.face_name.startswith("⚠") else (255, 200, 0)
+            if face_on and (fl := face_pipeline.track_label(self.camera_id, t.id)):
+                text += f" {fl[0]}"
+                color = fl[1]
             if t.zones_inside:
                 color = (0, 0, 255)
             overlay.append({"box": t.box.tolist(), "text": f"#{t.id} {text}", "color": color})
+        if face_on:
+            overlay.extend(face_pipeline.overlay(self.camera_id))
         self.overlay = overlay
         self.stats["last_ms"] = (time.time() - t0) * 1000
         self.stats["frames"] += 1
@@ -562,67 +546,6 @@ class CameraAnalytics:
                        "vehicle": track.label if track else None}, frame, np.asarray(box),
                       priority=r["priority"])
         lpr_regras.passage(self.camera_id, text, direction, lst, info)
-
-    # ------------------------------------------------------------------ rostos
-    def _faces(self, frame, tracks: list[Track]):
-        from .ai.faces import align, face_quality
-
-        fdet, femb, gallery = AIService.faces()
-        thr = float(self.cfg["face"].get("threshold", 0.45))
-        h, w = frame.shape[:2]
-        for t in tracks:
-            if t.label != "pessoa" or t.face_reported or t.face_attempts >= 15:
-                continue
-            x1, y1, x2, y2 = t.box.astype(int)
-            bh = y2 - y1
-            if bh < 80:
-                continue
-            # Procura o rosto na metade de cima da pessoa (mais preciso que no quadro inteiro)
-            cx1, cy1 = max(0, x1 - 10), max(0, y1 - 10)
-            crop = frame[cy1: min(h, y1 + bh // 2), cx1: min(w, x2 + 10)]
-            if crop.size == 0:
-                continue
-            faces = fdet.detect(crop, 0.7)
-            if not faces:
-                continue
-            t.face_attempts += 1
-            face = max(faces, key=lambda f: f.score)
-            if face_quality(face, crop) < 0.15:
-                continue
-            emb = femb.embed(align(crop, face.landmarks))
-            pid, sim = gallery.match(emb)
-            fbox = face.box + np.array([cx1, cy1, cx1, cy1])
-            if pid is not None and sim >= thr:
-                person = db.one("SELECT * FROM persons WHERE id = ?", (pid,))
-                if not person:
-                    continue
-                # Cadastro de outra empresa ou vencido (LGPD): não é usado nesta câmera
-                comp = events.camera_company(self.camera_id)
-                if (person.get("company_id") and comp and person["company_id"] != comp) or \
-                        (person.get("expires_at") and person["expires_at"] < time.time()):
-                    continue
-                blocked = person["list"] == "bloqueado"
-                t.face_name = ("⚠ " if blocked else "") + person["name"] + f" ({sim:.0%}?)"
-                t.face_score = sim
-                t.face_reported = True
-                events.record(self.camera_id, "rosto_bloqueado" if blocked else "rosto_conhecido",
-                              f"Correspondência facial candidata: {person['name']} ({sim:.0%}) - requer validação",
-                              {"person_id": pid, "name": person["name"], "list": person["list"],
-                               "similarity": round(sim, 3), "validation": "pendente"}, frame, fbox)
-            elif t.face_attempts >= 5 and self.cfg["face"].get("alert_unknown"):
-                t.face_reported = True
-                if self._is_recent_unknown(emb):
-                    continue
-                events.record(self.camera_id, "rosto_desconhecido", "Rosto não cadastrado",
-                              {"similarity": round(sim, 3)}, frame, fbox)
-
-    def _is_recent_unknown(self, emb: np.ndarray) -> bool:
-        now = time.time()
-        self.recent_faces = [(e, ts) for e, ts in self.recent_faces if now - ts < 120]
-        if any(float(e @ emb) > 0.5 for e, _ in self.recent_faces):
-            return True
-        self.recent_faces.append((emb, now))
-        return False
 
     def _cleanup(self):
         now = time.time()

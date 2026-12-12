@@ -14,12 +14,12 @@ from datetime import datetime, timedelta
 
 import cv2
 import numpy as np
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import acesso, auditoria, auth, capturas, config, contratos, db, desempenho, empresas, events, hardware, licenca, recorder, seguranca, stats
+from . import acesso, auditoria, auth, config, contratos, db, desempenho, empresas, events, hardware, licenca, recorder, seguranca, stats
 from .acesso import need, need_any
 from .analytics import AIService, merged_config
 from .ai.runtime import plan as ai_plan, providers
@@ -29,6 +29,14 @@ from . import onvif
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("vms")
 _stop = threading.Event()
+
+
+def _face_startup():
+    try:
+        from .face.api import startup_migration
+        startup_migration()
+    except Exception:  # noqa: BLE001
+        log.exception("Vision Face: atualização dos dados biométricos")
 
 
 @asynccontextmanager
@@ -51,7 +59,10 @@ async def lifespan(app: FastAPI):
     from . import manutencao, saude
     saude.set_provider(_health_provider)
     manutencao.start(_stop)  # liga e vigia os serviços internos (gravação, saúde, backup, descoberta)
+    threading.Thread(target=_face_startup, daemon=True, name="face-migracao").start()
     yield
+    from .face.pipeline import pipeline as face_pipeline
+    face_pipeline.stop()
     _stop.set()
     manager.stop_all()
     try:
@@ -75,6 +86,8 @@ from . import cercas  # noqa: E402
 from .cercas import router as _cercas_router  # noqa: E402
 from .manutencao import router as _manutencao_router  # noqa: E402
 from .veiculos import router as _veiculos_router  # noqa: E402
+from .face.api import router as _face_router  # noqa: E402
+from .face.ajustes import get as _face_settings  # noqa: E402
 from . import saude as _saude  # noqa: E402
 
 _saude.install_middleware(app)
@@ -838,153 +851,6 @@ def counts(camera_id: int | None = None, since: float | None = None, until: floa
     return db.query(sql, tuple(args))
 
 
-# ====================================================================== pessoas (rostos)
-def _person_out(p: dict) -> dict:
-    p = dict(p)
-    p["photos"] = [r["photo"] for r in db.query(
-        "SELECT photo FROM face_embeddings WHERE person_id = ? AND photo IS NOT NULL", (p["id"],))]
-    return p
-
-
-@app.get("/api/persons")
-def list_persons(ctx=need("face.view")):
-    s_, a_ = ctx.company_sql()
-    auditoria.log_action(ctx, "face_consulta", "cadastro de pessoas")
-    return [_person_out(p) for p in db.query("SELECT * FROM persons WHERE 1=1" + s_ + " ORDER BY name", tuple(a_))]
-
-
-def _person_check(ctx, pid: int) -> dict:
-    p = db.one("SELECT * FROM persons WHERE id = ?", (pid,))
-    if not p:
-        raise HTTPException(404)
-    ctx.own_company(p["company_id"])
-    return p
-
-
-def _enroll(person_id: int, image: np.ndarray) -> str:
-    from .ai.faces import align
-
-    fdet, femb, _ = AIService.faces()
-    faces = fdet.detect(image, 0.6)
-    if not faces:
-        raise HTTPException(400, "Nenhum rosto encontrado na foto")
-    face = max(faces, key=lambda f: (f.box[2] - f.box[0]) * (f.box[3] - f.box[1]))
-    aligned = align(image, face.landmarks)
-    emb = femb.embed(aligned).astype(np.float32)
-    name = f"{person_id}_{int(time.time() * 1000)}.jpg"
-    x1, y1, x2, y2 = face.box.astype(int)
-    m = int((x2 - x1) * 0.3)
-    crop = image[max(0, y1 - m): y2 + m, max(0, x1 - m): x2 + m]
-    capturas.write_jpeg(config.FACES_DIR / name, crop if crop.size else aligned, 0, "rosto", 90, force=True)
-    db.execute("INSERT INTO face_embeddings (person_id, model, embedding, photo, created_at) VALUES (?,?,?,?,?)",
-               (person_id, femb.model_file, emb.tobytes(), name, time.time()))
-    return name
-
-
-def _decode_upload(data: bytes) -> np.ndarray:
-    img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
-    if img is None:
-        raise HTTPException(400, "Arquivo de imagem inválido")
-    return img
-
-
-@app.post("/api/persons")
-async def create_person(name: str = Form(...), list: str = Form("conhecido"), notes: str = Form(""),
-                        legal_basis: str = Form(""), purpose: str = Form(""), consent: bool = Form(False),
-                        photos: list[UploadFile] = File(...), ctx=need("face.manage")):
-    company = ctx.new_company_id()
-    pol = empresas.face_policy(company)
-    if not (pol.get("finalidade") and pol.get("base_legal")):
-        raise HTTPException(400, "Registre antes a finalidade e a base legal do reconhecimento facial "
-                                 "(Vision Face → Política de uso)")
-    images = [_decode_upload(await f.read()) for f in photos[:10]]
-    days = int(pol.get("retencao_cadastro_dias") or 0)
-    pid = db.execute("INSERT INTO persons (name, list, notes, created_at, company_id, legal_basis, purpose, consent, "
-                     "expires_at) VALUES (?,?,?,?,?,?,?,?,?)",
-                     (name, list, notes, time.time(), company, legal_basis or pol.get("base_legal"),
-                      purpose or pol.get("finalidade"), int(consent), time.time() + days * 86400 if days else None))
-    auditoria.log_action(ctx, "pessoa_criada", name, {"id": pid, "lista": list, "fotos": len(images)})
-    errors = []
-    for i, img in enumerate(images):
-        try:
-            await asyncio.to_thread(_enroll, pid, img)
-        except HTTPException as e:
-            errors.append(f"foto {i + 1}: {e.detail}")
-    if len(errors) == len(images):
-        db.execute("DELETE FROM persons WHERE id = ?", (pid,))
-        raise HTTPException(400, "; ".join(errors))
-    AIService.reload_gallery()
-    return {**_person_out(db.one("SELECT * FROM persons WHERE id = ?", (pid,))), "errors": errors}
-
-
-@app.post("/api/persons/{pid}/photos")
-async def add_person_photo(pid: int, photo: UploadFile = File(...), ctx=need("face.manage")):
-    _person_check(ctx, pid)
-    auditoria.log_action(ctx, "pessoa_alterada", str(pid), {"foto": "adicionada"})
-    await asyncio.to_thread(_enroll, pid, _decode_upload(await photo.read()))
-    AIService.reload_gallery()
-    return _person_out(db.one("SELECT * FROM persons WHERE id = ?", (pid,)))
-
-
-@app.post("/api/persons/from-event/{eid}")
-async def person_from_event(eid: int, name: str = Form(...), list: str = Form("conhecido"), ctx=need("face.manage")):
-    """Cadastra uma pessoa a partir da foto de um evento (ex.: rosto desconhecido)."""
-    s_, a_ = _event_scope(ctx)
-    e = db.one("SELECT * FROM events WHERE id = ?" + s_, (eid, *a_))
-    if not e or not e["snapshot"]:
-        raise HTTPException(404, "Evento sem foto")
-    company = e.get("company_id") or ctx.new_company_id()
-    pol = empresas.face_policy(company)
-    if not (pol.get("finalidade") and pol.get("base_legal")):
-        raise HTTPException(400, "Registre antes a finalidade e a base legal (Vision Face → Política de uso)")
-    img = cv2.imread(str(config.SNAPSHOTS_DIR / e["snapshot"]))
-    pid = db.execute("INSERT INTO persons (name, list, notes, created_at, company_id, legal_basis, purpose) "
-                     "VALUES (?,?,?,?,?,?,?)",
-                     (name, list, f"Cadastrado pelo evento {eid}", time.time(), company, pol.get("base_legal"),
-                      pol.get("finalidade")))
-    auditoria.log_action(ctx, "pessoa_criada", name, {"id": pid, "evento": eid})
-    try:
-        await asyncio.to_thread(_enroll, pid, img)
-    except HTTPException:
-        db.execute("DELETE FROM persons WHERE id = ?", (pid,))
-        raise
-    AIService.reload_gallery()
-    return _person_out(db.one("SELECT * FROM persons WHERE id = ?", (pid,)))
-
-
-class PersonUpdate(BaseModel):
-    name: str
-    list: str = "conhecido"
-    notes: str = ""
-
-
-@app.put("/api/persons/{pid}")
-def update_person(pid: int, body: PersonUpdate, ctx=need("face.manage")):
-    _person_check(ctx, pid)
-    auditoria.log_action(ctx, "pessoa_alterada", body.name, {"id": pid, "lista": body.list})
-    db.execute("UPDATE persons SET name=?, list=?, notes=? WHERE id=?", (body.name, body.list, body.notes, pid))
-    return _person_out(db.one("SELECT * FROM persons WHERE id = ?", (pid,)))
-
-
-@app.delete("/api/persons/{pid}")
-def delete_person(pid: int, ctx=need("face.manage")):
-    p = _person_check(ctx, pid)
-    auditoria.log_action(ctx, "pessoa_excluida", p["name"], {"id": pid})
-    _saude.delete_person(pid)
-    return {"ok": True}
-
-
-@app.get("/media/faces/{name}")
-def face_file(name: str, ctx=need("face.view")):
-    p = (config.FACES_DIR / name).resolve()
-    if config.FACES_DIR.resolve() != p.parent or not p.exists():
-        raise HTTPException(404)
-    pid = name.split("_", 1)[0]
-    if pid.isdigit():
-        _person_check(ctx, int(pid))
-    return FileResponse(p, media_type="image/jpeg")
-
-
 # ====================================================================== placas
 class PlateIn(BaseModel):
     plate: str
@@ -1138,7 +1004,7 @@ def system(ctx=need("dashboard.view")):
         "version": config.VERSION,
         "ai_providers": providers(),
         "detector_model": desempenho.detector_model(),
-        "face_model": config.FACE_REC_MODEL,
+        "face_model": _face_settings()["recognizer"],
         "cpu_count": os.cpu_count(),
         "load": load,
         "storage": recorder.storage_info(),
@@ -1792,3 +1658,4 @@ app.include_router(_perfis_router)
 app.include_router(_veiculos_router)
 app.include_router(_cercas_router)
 app.include_router(_manutencao_router)
+app.include_router(_face_router)

@@ -20,7 +20,7 @@ genéricas ONVIF…), mesmo câmeras simples sem inteligência embarcada.
 | Cerca virtual | Áreas desenhadas na imagem: **intrusão**, **permanência** (tempo parado) e **lotação**; com horário de funcionamento |
 | Linha virtual | Alerta de cruzamento e **contagem de fluxo** (entradas/saídas) por pessoa e tipo de veículo |
 | Leitura de placas | Detector de placas + OCR, com correção para placas brasileiras (antiga e Mercosul); listas permitida/monitorada/bloqueada |
-| Reconhecimento facial | Detecção, alinhamento e comparação com pessoas cadastradas; listas conhecido/VIP/bloqueado; alerta de desconhecido; cadastro a partir de um evento |
+| Reconhecimento facial (1.2) | Detecção, qualidade (nitidez, luz, pose, oclusão), alinhamento, assinatura cifrada (AES-256-GCM), verificação 1:1, identificação 1:N, busca forense, revisão humana, coleções, histórico do titular; NVIDIA, Intel ou processador; menu Inteligência Artificial → Reconhecimento Facial |
 | Eventos | Tudo com foto, com filtros e busca (placa, nome…) |
 | Alertas | Pop-up com foto (e botão "Ver ao vivo") para rostos e cercas virtuais, notificações no canto inferior direito, som e notificação do Windows; configurável em Sistema |
 | Câmeras | Busca automática na rede (ONVIF e portas típicas) e cadastro só com IP, usuário e senha: o endereço RTSP é **detectado direto na câmera, sem precisar de ONVIF** (testa os caminhos de ~30 fabricantes: Intelbras/Dahua, Hikvision, Ezviz, Uniview, TP-Link Tapo/VIGI, Reolink, Xiongmai/iCSee, genéricas chinesas, V380/Yoosee, Hanwha, Axis, Foscam, Vivotek, Milesight, Bosch, Panasonic, Grandstream…), montado pela marca escolhida, detectado pelo ONVIF ou digitado |
@@ -28,7 +28,7 @@ genéricas ONVIF…), mesmo câmeras simples sem inteligência embarcada.
 | Licenciamento | Licença assinada por instalação, sem internet, com módulos **CORE, FACE, LPR, FLOW e HEATMAP**, limites de câmeras/usuários/empresas e avaliação de 30 dias |
 | Central de eventos | Categoria, prioridade, situação (novo, em atendimento, encaminhado, resolvido, falso positivo, encerrado), responsável, comentários e histórico |
 | Vision LPR | Listas com validade, regras de alerta por câmera/setor/sentido, entradas e saídas com permanência, veículos no local, revisão e correção humana |
-| Vision Face | Política LGPD obrigatória, correspondência candidata com validação humana, validade do cadastro, exportação e exclusão dos dados do titular |
+| Vision Face | Política LGPD obrigatória (finalidade e base legal por cadastro), correspondência candidata com validação humana, retenção automática, RIPD, pedidos do titular, exportação e exclusão segura; recursos licenciados DETECTION, VERIFICATION, IDENTIFICATION, TRACKING, ALERTS, FORENSICS e DATABASE |
 | Vision Flow / Heatmap | Fluxo por hora, dia, semana e mês; mapa de circulação e de permanência com comparação de períodos |
 | Relatórios | PDF, Excel e CSV (eventos, placas, entradas/saídas, fluxo, disponibilidade, resumo, auditoria) |
 | Servidores e dispositivos | CPU, memória, disco, GPU, fila da IA, latência e disponibilidade das câmeras, alertas de infraestrutura, `/metrics` para Prometheus |
@@ -186,11 +186,12 @@ O código deste projeto é seu. Os modelos de IA são de terceiros:
 | Modelo | Uso | Licença declarada | Situação |
 |---|---|---|---|
 | YOLOX (Megvii) | Pessoas e veículos | Apache-2.0 | Permite uso comercial |
-| YuNet (libfacedetection) | Detecção de rosto | Verificar | Confirmar no repositório de origem |
-| EdgeFace (Idiap) | Reconhecimento facial | Verificar | Pode haver restrição comercial; confirmar ou trocar o modelo |
+| YuNet 320 (libfacedetection.train) | Detecção de rosto | BSD-3-Clause | Permite uso comercial |
+| YuNet 2023mar (opencv_zoo) | Detecção de rosto (alternativa) | MIT | Permite uso comercial |
+| SFace 2021dec (opencv_zoo) | Reconhecimento facial | Apache-2.0 | Permite uso comercial |
 | open-image-models / fast-plate-ocr | Placas | MIT (código) | Confirmar a licença dos pesos e dados de treino |
 
-Antes de comercializar, confirme cada licença. Se necessário, troque o modelo por um com licença
+Os modelos faciais têm o SHA-256 conferido pelo servidor (arquivo alterado é recusado). Modelos sem licença comercial (InsightFace, EdgeFace) não são distribuídos. Antes de comercializar, confirme cada licença. Se necessário, troque o modelo por um com licença
 comercial: os modelos são arquivos `.onnx` substituíveis em `models/`.
 
 ## LGPD
@@ -211,6 +212,7 @@ exportar e excluir os dados de cada titular. Detalhes em [docs/SEGURANCA_LGPD.md
 | [docs/ARQUITETURA.md](docs/ARQUITETURA.md) | Arquitetura, API e diferenças em relação ao prompt mestre |
 | [docs/LICENCIAMENTO_FORNECEDOR.md](docs/LICENCIAMENTO_FORNECEDOR.md) | Emissão e controle de licenças (fornecedor) |
 | [docs/PARECER_COMERCIAL.md](docs/PARECER_COMERCIAL.md) | Revisão geral 1.1.1 e prontidão para venda |
+| [docs/vision_face/](docs/vision_face/README.md) | Reconhecimento facial 1.2: arquitetura, API, manuais, GPU, segurança, licenças, benchmark e avaliação |
 
 Testes: `pip install -r requirements-dev.txt && python -m pytest`.
 

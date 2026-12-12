@@ -1,7 +1,6 @@
 """Rotas de operação: central de eventos, dispositivos, servidores, Vision LPR/Face/Flow/Heatmap, relatórios e backup."""
 from __future__ import annotations
 
-import io
 import json
 import os
 import time
@@ -133,6 +132,9 @@ def event_action(eid: int, body: EventAction, ctx=need("events.handle")):
             ctx.require("face.validate")
             auditoria.log_action(ctx, "face_validacao", str(eid), {"resultado": body.result,
                                                                     "pessoa": e["data"].get("name")})
+            from .face.eventos import sync_from_event
+
+            sync_from_event(eid, body.result, ctx.username)
         elif e["type"].startswith("placa"):
             ctx.require("lpr.review")
         data = {**e["data"], "validation": body.result, "validated_by": ctx.username, "validated_ts": now}
@@ -504,47 +506,6 @@ def face_policy_put(body: FacePolicy, ctx=need("face.config")):
     return {"ok": True}
 
 
-@router.get("/api/face/review")
-def face_review(days: int = 7, ctx=need("face.validate")):
-    s_, a_ = acesso.event_scope(ctx)
-    rows = db.query("SELECT id, ts, camera_id, type, title, snapshot, data, validation, status FROM events "
-                    "WHERE type IN ('rosto_conhecido','rosto_bloqueado') AND ts > ? AND validation IS NULL" + s_ +
-                    " ORDER BY ts DESC LIMIT 200", (time.time() - max(1, min(days, 90)) * 86400, *a_))
-    names = _camera_names()
-    for r in rows:
-        r["data"] = json.loads(r["data"] or "{}")
-        r["camera"] = names.get(r["camera_id"], "")
-    auditoria.log_action(ctx, "face_consulta", "fila de validação", {"itens": len(rows)})
-    return rows
-
-
-@router.get("/api/persons/{pid}/export")
-def person_export(pid: int, ctx=need("face.manage")):
-    """Dados do titular (LGPD, art. 18): cadastro, fotos e ocorrências em um ZIP."""
-    p = db.one("SELECT * FROM persons WHERE id = ?", (pid,))
-    if not p:
-        raise HTTPException(404)
-    ctx.own_company(p["company_id"])
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("cadastro.json", json.dumps(p, ensure_ascii=False, indent=2, default=str))
-        for r in db.query("SELECT photo FROM face_embeddings WHERE person_id = ? AND photo IS NOT NULL", (pid,)):
-            f = config.FACES_DIR / r["photo"]
-            if f.exists():
-                z.write(f, f"fotos/{r['photo']}")
-        occ = [e for e in db.query("SELECT id, ts, camera_id, type, title, data, validation FROM events "
-                                   "WHERE type LIKE 'rosto%' ORDER BY ts") if json.loads(e["data"] or "{}").get("person_id") == pid]
-        names = _camera_names()
-        z.writestr("ocorrencias.json", json.dumps(
-            [{**e, "data": json.loads(e["data"] or "{}"), "hora": _dt(e["ts"]), "camera": names.get(e["camera_id"])}
-             for e in occ], ensure_ascii=False, indent=2, default=str))
-        z.writestr("LEIA-ME.txt", "Exportação de dados pessoais do titular gerada pelo Vision IA.\r\n"
-                                  f"Gerado em {datetime.now():%d/%m/%Y %H:%M} por {ctx.username}.\r\n")
-    auditoria.log_action(ctx, "face_exportacao", p["name"], {"id": pid})
-    return Response(buf.getvalue(), media_type="application/zip",
-                    headers={"Content-Disposition": f'attachment; filename="titular_{pid}.zip"'})
-
-
 # ====================================================================== Vision Flow
 GROUPS = {"hour": "%Y-%m-%d %H:00", "day": "%Y-%m-%d", "week": "%Y semana %W", "month": "%Y-%m"}
 
@@ -758,9 +719,45 @@ def report_export(kind: str, start: str | None = None, end: str | None = None, f
 BACKUP_DIR = config.DATA_DIR / "backups"
 
 
+KEY_ENC_MAGIC = b"VBK1"
+EXTRAS = ("licenca.vlic", "server.json", "desempenho.json", "face_keys.json")
+
+
+def wrap_key(data: bytes, passphrase: str) -> bytes:
+    """Cifra a chave mestra com a senha do backup (scrypt + AES-256-GCM)."""
+    import hashlib
+
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    salt, nonce = os.urandom(16), os.urandom(12)
+    k = hashlib.scrypt(passphrase.encode(), salt=salt, n=2 ** 15, r=8, p=1, maxmem=64 * 1024 * 1024, dklen=32)
+    return KEY_ENC_MAGIC + salt + nonce + AESGCM(k).encrypt(nonce, data, KEY_ENC_MAGIC)
+
+
+def unwrap_key(blob: bytes, passphrase: str) -> bytes:
+    import hashlib
+
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    if blob[:4] != KEY_ENC_MAGIC:
+        raise ValueError("arquivo de chave desconhecido")
+    salt, nonce, ct = blob[4:20], blob[20:32], blob[32:]
+    k = hashlib.scrypt(passphrase.encode(), salt=salt, n=2 ** 15, r=8, p=1, maxmem=64 * 1024 * 1024, dklen=32)
+    try:
+        return AESGCM(k).decrypt(nonce, ct, KEY_ENC_MAGIC)
+    except InvalidTag:
+        raise ValueError("senha do backup incorreta") from None
+
+
 def make_backup(note: str = "", keep: int = 14) -> dict:
-    """Cópia consistente do banco + chave de cifragem + licença + fotos do cadastro facial."""
+    """Cópia consistente do banco + chave de cifragem + licença + chaves e fotos do cadastro facial.
+
+    Com senha de backup configurada, a chave mestra vai cifrada (secret.key.enc): sem a senha, o arquivo não
+    revela senhas de câmeras nem os modelos faciais (que já são cifrados por chaves derivadas dela)."""
     import sqlite3
+
+    from . import manutencao
 
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
     name = f"vision-ia-backup_{datetime.now():%Y%m%d_%H%M%S}.zip"
@@ -775,14 +772,21 @@ def make_backup(note: str = "", keep: int = 14) -> dict:
     path = BACKUP_DIR / name
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         z.write(tmp_db, "vms.db")
-        for extra in ("secret.key", "licenca.vlic", "server.json", "desempenho.json"):
+        key = config.DATA_DIR / "secret.key"
+        passphrase = manutencao.backup_passphrase()
+        if key.exists():
+            if passphrase:
+                z.writestr("secret.key.enc", wrap_key(key.read_bytes(), passphrase))
+            else:
+                z.write(key, "secret.key")
+        for extra in EXTRAS:
             f = config.DATA_DIR / extra
             if f.exists():
                 z.write(f, extra)
         for f in config.FACES_DIR.glob("*.jpg"):
             z.write(f, f"faces/{f.name}")
-        z.writestr("backup.json", json.dumps({"versao": config.VERSION, "criado": time.time(), "nota": note},
-                                             ensure_ascii=False))
+        z.writestr("backup.json", json.dumps({"versao": config.VERSION, "criado": time.time(), "nota": note,
+                                              "chave_protegida": bool(passphrase)}, ensure_ascii=False))
     tmp_db.unlink(missing_ok=True)
     # Mantém os 14 mais recentes
     olds = sorted(BACKUP_DIR.glob("vision-ia-backup_*.zip"))[:-max(1, keep)]
@@ -820,14 +824,30 @@ def backup_download(name: str, ctx=need("settings.manage")):
     return FileResponse(p, media_type="application/zip", filename=name)
 
 
-def restore(zip_path: str) -> str:
-    """Restauração pelo terminal (serviço parado): vision_ia.py --restaurar arquivo.zip."""
+def restore(zip_path: str, passphrase: str | None = None) -> str:
+    """Restauração pelo terminal (serviço parado): vision_ia.py --restaurar arquivo.zip.
+
+    Backup com senha: a senha vem de VISION_BACKUP_SENHA ou é pedida no terminal."""
     import shutil
 
     with zipfile.ZipFile(zip_path) as z:
         names = z.namelist()
         if "vms.db" not in names:
             raise SystemExit("Arquivo não é um backup do Vision IA (falta vms.db)")
+        key = None
+        if "secret.key.enc" in names:
+            if passphrase is None:
+                passphrase = os.environ.get("VISION_BACKUP_SENHA")
+            if passphrase is None:
+                import getpass
+
+                passphrase = getpass.getpass("Senha do backup: ")
+            try:
+                key = unwrap_key(z.read("secret.key.enc"), passphrase)
+            except ValueError as e:
+                raise SystemExit(f"Não foi possível abrir o backup: {e}") from None
+        elif "secret.key" in names:
+            key = z.read("secret.key")
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         if config.DB_PATH.exists():
             shutil.copy2(config.DB_PATH, config.DATA_DIR / f"vms.antes-da-restauracao_{stamp}.db")
@@ -836,7 +856,9 @@ def restore(zip_path: str) -> str:
             p.unlink(missing_ok=True)
         with z.open("vms.db") as src, open(config.DB_PATH, "wb") as dst:
             shutil.copyfileobj(src, dst)
-        for extra in ("secret.key", "licenca.vlic", "server.json", "desempenho.json"):
+        if key is not None:
+            (config.DATA_DIR / "secret.key").write_bytes(key)
+        for extra in EXTRAS:
             if extra in names:
                 (config.DATA_DIR / extra).write_bytes(z.read(extra))
         for n in names:

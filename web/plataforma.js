@@ -705,47 +705,7 @@ async function openEventCenter(id, onChange) {
   $("#ev-rec2", body)?.addEventListener("click", () => { closeModal(); location.hash = `#/gravacoes?camera=${e.camera_id}&date=${dayStr(new Date(e.ts * 1000))}&ts=${e.ts - 10}`; });
 }
 
-// ------------------------------------------------------------------ Vision Face
-routes["pessoas"] = async (params) => {
-  const pol = await api("/api/face/policy");
-  const p = pol.policy;
-  const wrap = h(`<div class="stack" style="margin-bottom:16px"></div>`);
-  const policy = panel("Política de uso (LGPD)", "lock", `${pol.ready ? `<p><span class="badge ok">Registrada</span> ${esc(p.finalidade)} · ${esc(p.base_legal)}</p>` : `<p class="warn-text">Registre a finalidade e a base legal antes de cadastrar pessoas ou ligar o reconhecimento facial.</p>`}
-    <details ${pol.ready ? "" : "open"}><summary>${can("face.config") ? "Editar política" : "Ver política"}</summary><form id="fpol" class="stack" style="margin-top:10px">
-      <label>Finalidade do tratamento<input name="finalidade" value="${esc(p.finalidade)}" placeholder="Ex.: controle de acesso de colaboradores à área restrita" required></label>
-      <label>Base legal<select name="base_legal">${pol.legal_bases.map((b) => `<option ${b === p.base_legal ? "selected" : ""}>${esc(b)}</option>`).join("")}</select></label>
-      <div class="row"><label>Encarregado / responsável<input name="responsavel" value="${esc(p.responsavel)}"></label><label>Contato para o titular<input name="contato_titular" value="${esc(p.contato_titular)}"></label></div>
-      <div class="row"><label>Guardar eventos faciais por (dias)<input type="number" name="retencao_eventos_dias" min="1" max="3650" value="${p.retencao_eventos_dias}"></label>
-        <label>Cadastro vence após (dias, 0 = sem prazo)<input type="number" name="retencao_cadastro_dias" min="0" max="3650" value="${p.retencao_cadastro_dias}"></label>
-        <label>Similaridade mínima<input type="number" name="similaridade_minima" step="0.01" min="0.3" max="0.95" value="${p.similaridade_minima}"></label></div>
-      <label class="inline"><input type="checkbox" name="exige_validacao" ${p.exige_validacao ? "checked" : ""}> Correspondências exigem validação humana</label>
-      <label class="inline"><input type="checkbox" name="aviso_no_local" ${p.aviso_no_local ? "checked" : ""}> Há aviso de reconhecimento facial no local</label>
-      <label>Observações<textarea name="observacoes" rows="2">${esc(p.observacoes)}</textarea></label>
-      ${can("face.config") ? `<button class="primary">Salvar política</button>` : ""}</form></details>`);
-  wrap.append(policy);
-  if (can("face.validate")) {
-    const rev = await api("/api/face/review").catch(() => []);
-    const vp = panel(`Validação humana (${rev.length})`, "face", rev.length ? `<div class="people">${rev.map((r) => `<div class="card" style="padding:10px">
-      ${r.snapshot ? `<img class="full" src="/media/snapshots/${r.snapshot}" loading="lazy" alt="">` : ""}
-      <div><b>${esc(r.data.name || "")}</b> · ${Math.round((r.data.similarity || 0) * 100)}%</div><small class="muted">${esc(r.camera)} · ${fmtTime(r.ts)}</small>
-      <div class="toolbar" style="margin:8px 0 0"><button data-v="${r.id}" data-r="confirmado">Confirmar</button><button data-v="${r.id}" data-r="falso_positivo">Falso positivo</button></div></div>`).join("")}</div>` : `<div class="empty">Nenhuma correspondência aguardando validação.</div>`);
-    wrap.append(vp);
-  }
-  page().append(wrap);
-  $("#fpol", wrap)?.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const f = e.target;
-    const b = Object.fromEntries(new FormData(f));
-    b.exige_validacao = f.exige_validacao.checked; b.aviso_no_local = f.aviso_no_local.checked;
-    for (const k of ["retencao_eventos_dias", "retencao_cadastro_dias"]) b[k] = Number(b[k]);
-    b.similaridade_minima = Number(b.similaridade_minima);
-    try { await api("/api/face/policy", { method: "PUT", body: b }); toast("Política salva"); renderTab(state.active); } catch (err) { showError(err); }
-  });
-  $$("[data-v]", wrap).forEach((b) => b.addEventListener("click", async () => {
-    try { await api(`/api/events/${b.dataset.v}/action`, { method: "POST", body: { action: "validate", result: b.dataset.r } }); b.closest(".card").remove(); } catch (err) { showError(err); }
-  }));
-  return BASE.pessoas(params);
-};
+// (Reconhecimento Facial fica em face.js)
 
 // ------------------------------------------------------------------ Vision LPR
 routes["placas"] = async (params) => {

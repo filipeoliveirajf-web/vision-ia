@@ -9,6 +9,9 @@ Comandos:
                 --plano "Nome do plano" --modulos CORE,LPR,FLOW --cameras 128 --usuarios 50
                 [--empresas 1] [--cameras-ia 64] --vencimento 2027-12-31
                 [--modulo-vencimento LPR=2027-06-30 ...] [--obs "texto"] [--saida arquivo.vlic]
+                [--face-recursos DETECTION,VERIFICATION,IDENTIFICATION,TRACKING,ALERTS,FORENSICS,DATABASE]
+                [--face-cameras 32] [--face-cadastros 5000]
+                (Vision Face: sem --face-recursos, todos os recursos; 0 = sem limite)
   ver           ARQUIVO.vlic [--pasta PASTA]      (confere a assinatura e mostra o conteúdo)
   clientes      --pasta PASTA                     (instalações, licenças vigentes e histórico)
   vencendo      --pasta PASTA [--dias 30]         (licenças que vencem nos próximos dias)
@@ -31,6 +34,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 MODULES = ["CORE", "FACE", "LPR", "FLOW", "HEATMAP"]
+FACE_FEATURES = ["DETECTION", "VERIFICATION", "IDENTIFICATION", "TRACKING", "ALERTS", "FORENSICS", "DATABASE"]
 PLANS = {
     "core": ["CORE"],
     "seguranca": ["CORE", "FACE", "LPR"],
@@ -98,12 +102,24 @@ def cmd_issue(a):
     for item in a.modulo_vencimento or []:
         m, _, d = item.partition("=")
         per[m.strip().upper()] = d.strip()
+    modules = {m: {"vencimento": per.get(m, a.vencimento)} for m in mods}
+    if "FACE" in modules:
+        if a.face_recursos:
+            rec = [r.strip().upper().removeprefix("FACE_") for r in a.face_recursos.split(",") if r.strip()]
+            bad = [r for r in rec if r not in FACE_FEATURES]
+            if bad:
+                sys.exit(f"Recursos do Vision Face desconhecidos: {bad}. Use {FACE_FEATURES}")
+            modules["FACE"]["recursos"] = rec
+        if a.face_cameras:
+            modules["FACE"]["max_cameras"] = a.face_cameras
+        if a.face_cadastros:
+            modules["FACE"]["max_cadastros"] = a.face_cadastros
     data = {
         "id": "LIC-" + uuid.uuid4().hex[:10].upper(),
         "instalacao": a.instalacao.strip().upper(),
         "cliente": {"nome": a.cliente, "documento": a.documento or ""},
         "plano": a.plano or "Personalizado",
-        "modulos": {m: {"vencimento": per.get(m, a.vencimento)} for m in mods},
+        "modulos": modules,
         "max_cameras": a.cameras, "max_usuarios": a.usuarios, "max_empresas": a.empresas,
         "max_cameras_ia": a.cameras_ia, "vencimento": a.vencimento,
         "emitida": datetime.now().strftime("%Y-%m-%d %H:%M"), "observacoes": a.obs or "",
@@ -179,6 +195,8 @@ def main():
     s.add_argument("--cameras", type=int, required=True); s.add_argument("--usuarios", type=int, default=20)
     s.add_argument("--empresas", type=int, default=1); s.add_argument("--cameras-ia", type=int, default=0)
     s.add_argument("--vencimento", required=True); s.add_argument("--modulo-vencimento", action="append")
+    s.add_argument("--face-recursos", default=""); s.add_argument("--face-cameras", type=int, default=0)
+    s.add_argument("--face-cadastros", type=int, default=0)
     s.add_argument("--obs"); s.add_argument("--saida"); s.set_defaults(fn=cmd_issue)
     s = sub.add_parser("ver"); s.add_argument("arquivo"); s.add_argument("--pasta"); s.set_defaults(fn=cmd_show)
     s = sub.add_parser("clientes"); s.add_argument("--pasta", required=True); s.set_defaults(fn=cmd_clients)

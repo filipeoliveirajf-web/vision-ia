@@ -159,6 +159,25 @@ def sanitize_line(ln: dict, used: set, n: int) -> dict:
     return out
 
 
+def _face_cfg(f: dict) -> dict:
+    """Configuração facial da câmera, só com campos conhecidos e dentro dos limites."""
+    out = {"enabled": bool(f.get("enabled")), "alert_unknown": bool(f.get("alert_unknown"))}
+    try:
+        if f.get("fps"):
+            out["fps"] = min(25.0, max(0.2, float(f["fps"])))
+        if f.get("mode") in ("pessoas", "direto"):
+            out["mode"] = f["mode"]
+        if f.get("threshold"):
+            out["threshold"] = min(0.95, max(0.2, float(f["threshold"])))
+        if f.get("min_face_px"):
+            out["min_face_px"] = min(400, max(16, int(f["min_face_px"])))
+        if f.get("collections"):
+            out["collections"] = [int(x) for x in f["collections"]][:50]
+    except (TypeError, ValueError):
+        raise HTTPException(400, "Configuração do reconhecimento facial inválida")
+    return out
+
+
 def sanitize(cfg: dict) -> dict:
     """Normaliza áreas e linhas de uma configuração de analíticos (o resto da configuração não é tocado)."""
     zones, lines = cfg.get("zones") or [], cfg.get("lines") or []
@@ -213,6 +232,14 @@ def apply(ctx, cid: int, cfg: dict, *, source: str = "editor") -> dict:
         if not (pol.get("finalidade") and pol.get("base_legal")):
             raise HTTPException(400, "Antes de ligar o reconhecimento facial, registre a finalidade e a base legal "
                                      "(LGPD) em Vision Face → Política de uso")
+    if cfg["face"].get("enabled"):
+        from .face import licenca as face_lic
+
+        try:
+            face_lic.check_camera_enable(cid)
+        except face_lic.FaceLicenseError as e:
+            raise HTTPException(402, str(e))
+    cfg["face"] = _face_cfg(cfg["face"])
     cfg["rev"] = old_rev + 1
     db.execute("UPDATE cameras SET analytics = ? WHERE id = ?", (db.dumps(cfg), cid))
     before, after = _names(old), _names(cfg)

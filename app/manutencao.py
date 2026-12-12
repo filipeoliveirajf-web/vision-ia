@@ -186,6 +186,8 @@ def backup_status() -> dict:
             problem = f"O último backup tem {int(age)} horas."
     else:
         problem = "O backup automático está desligado."
+    cfg = {k: v for k, v in cfg.items() if k != "senha_cifrada"}
+    cfg["com_senha"] = bool(_get(BACKUP_KEY, DEFAULT_BACKUP).get("senha_cifrada"))
     return {"config": cfg, "ultimo": last or None, "idade_horas": round(age, 1) if age is not None else None, "problema": problem}
 
 
@@ -217,6 +219,20 @@ class BackupConfigIn(BaseModel):
     hora: str = Field("03:30", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     manter: int = Field(14, ge=1, le=365)
     destino: str = Field("", max_length=300)
+    senha: str | None = Field(None, max_length=200)   # None = mantém; "" = remove
+
+
+def backup_passphrase() -> str | None:
+    from . import seguranca
+
+    enc = _get(BACKUP_KEY, DEFAULT_BACKUP).get("senha_cifrada")
+    if not enc:
+        return None
+    try:
+        return seguranca.decrypt(enc) or None
+    except Exception:  # noqa: BLE001 — chave trocada: segue sem senha e avisa no status
+        log.warning("senha do backup ilegível; backup segue sem proteção da chave")
+        return None
 
 
 @router.get("/api/backup/config")
@@ -240,9 +256,16 @@ def backup_config_save(body: BackupConfigIn, ctx=need("settings.manage")):
             t.unlink()
         except OSError as e:
             raise HTTPException(422, f"Não foi possível gravar na pasta de destino: {e}") from None
-    _set(BACKUP_KEY, {"ativo": body.ativo, "hora": body.hora, "manter": body.manter, "destino": dest})
+    from . import seguranca
+
+    old = _get(BACKUP_KEY, DEFAULT_BACKUP).get("senha_cifrada", "")
+    if body.senha is not None and body.senha and len(body.senha) < 8:
+        raise HTTPException(422, "A senha do backup precisa de pelo menos 8 caracteres")
+    enc = old if body.senha is None else (seguranca.encrypt(body.senha) if body.senha else "")
+    _set(BACKUP_KEY, {"ativo": body.ativo, "hora": body.hora, "manter": body.manter, "destino": dest,
+                      "senha_cifrada": enc})
     auditoria.log_action(ctx, "configuracao", "backup", {"ativo": body.ativo, "hora": body.hora, "manter": body.manter,
-                                                          "destino": bool(dest)})
+                                                          "destino": bool(dest), "com_senha": bool(enc)})
     return backup_status()
 
 
@@ -272,9 +295,12 @@ def verify_backup(path: Path) -> dict:
             if res != "ok":
                 out["erro"] = f"banco com problemas: {res}"
                 return out
-            out.update(ok=True, tabelas=tables, usuarios=users, chave_incluida="secret.key" in z.namelist(),
-                       licenca_incluida="licenca.vlic" in z.namelist())
-            if "secret.key" not in z.namelist():
+            names = z.namelist()
+            out.update(ok=True, tabelas=tables, usuarios=users,
+                       chave_incluida="secret.key" in names or "secret.key.enc" in names,
+                       chave_protegida="secret.key.enc" in names, licenca_incluida="licenca.vlic" in names,
+                       chaves_faciais="face_keys.json" in names)
+            if not out["chave_incluida"]:
                 out["aviso"] = "O backup não tem a chave de cifragem: senhas de câmeras guardadas não poderiam ser lidas."
     except (zipfile.BadZipFile, OSError, sqlite3.Error) as e:
         out["erro"] = str(e)

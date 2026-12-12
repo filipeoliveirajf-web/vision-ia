@@ -115,7 +115,7 @@ routes["manutencao"] = async () => {
     const [b, list] = await Promise.all([api("/api/backup/config"), api("/api/backups")]);
     const c = b.config, u = b.ultimo;
     const p = panel("Backup", "folder", `
-      <p class="muted" style="font-size:13px;margin-top:0">Cada backup é <b>conferido</b> logo depois de feito (arquivo íntegro e banco abrindo). Inclui banco, chave de cifragem das senhas, licença e fotos do cadastro facial: guarde em local seguro. Para restaurar, use o atalho <b>Restaurar backup do Vision IA</b> com o serviço parado.</p>
+      <p class="muted" style="font-size:13px;margin-top:0">Cada backup é <b>conferido</b> logo depois de feito (arquivo íntegro e banco abrindo). Inclui banco, chave de cifragem, licença e as chaves e fotos (cifradas) do cadastro facial. Com <b>senha do backup</b>, a chave de cifragem vai protegida por ela: sem a senha, o arquivo não revela senhas de câmeras nem dados biométricos. Guarde a senha em local seguro: sem ela o backup não pode ser restaurado. Para restaurar, use o atalho <b>Restaurar backup do Vision IA</b> com o serviço parado.</p>
       ${b.problema ? `<p style="color:var(--warn);font-size:13px">⚠ ${esc(b.problema)}</p>` : ""}
       ${u ? `<div class="mt-box">Último: ${mtWhen(u.ts)} · ${u.ok ? `<span class="badge ok">verificado</span> ${fmtBytes(u.tamanho)}${u.copiado_para ? ` · copiado para <code>${esc(u.copiado_para)}</code>` : ""}` : `<span class="badge danger">falhou</span> ${esc(u.erro || "")}`}</div>` : ""}
       <form id="mt-bf" class="mt-form">
@@ -123,6 +123,8 @@ routes["manutencao"] = async () => {
         <label>Horário <input type="time" name="hora" value="${esc(c.hora)}" required></label>
         <label>Manter os últimos <input type="number" name="manter" min="1" max="365" value="${c.manter}" style="width:70px"> backups</label>
         <label style="flex:1;min-width:260px">Segunda cópia em (pasta completa, disco externo ou rede) <input name="destino" value="${esc(c.destino || "")}" placeholder="D:\\Backups\\VisionIA   ou   \\\\servidor\\backup"></label>
+        <label>Senha do backup ${c.com_senha ? `<span class="badge ok">definida</span>` : `<span class="badge">sem senha</span>`}<input type="password" name="senha" minlength="8" autocomplete="new-password" placeholder="${c.com_senha ? "deixe vazio para manter" : "mínimo 8 caracteres"}"></label>
+        ${c.com_senha ? `<label class="inline"><input type="checkbox" name="sem_senha"> Remover a senha</label>` : ""}
         <button class="btn">Salvar</button>
       </form>
       <div class="row-actions" style="margin:10px 0"><button class="primary" id="mt-bnow">Fazer backup agora</button></div>
@@ -135,7 +137,7 @@ routes["manutencao"] = async () => {
       e.preventDefault();
       const f = new FormData(e.target);
       try {
-        await api("/api/backup/config", { method: "PUT", body: { ativo: f.get("ativo") === "on", hora: f.get("hora"), manter: Number(f.get("manter")), destino: f.get("destino") || "" } });
+        await api("/api/backup/config", { method: "PUT", body: { ativo: f.get("ativo") === "on", hora: f.get("hora"), manter: Number(f.get("manter")), destino: f.get("destino") || "", senha: f.get("sem_senha") === "on" ? "" : (f.get("senha") || null) } });
         toast("Configuração do backup salva");
       } catch (err) { showError(err); }
       await loadBackup();

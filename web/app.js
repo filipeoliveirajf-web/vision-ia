@@ -337,52 +337,6 @@ routes["contagem"] = async () => {
 
 // (O editor de Cercas e Analíticos fica em cercas.js)
 
-// ------------------------------------------------------------------ Pessoas
-const LISTS_P = { conhecido: "Conhecido", vip: "VIP", bloqueado: "Bloqueado" };
-routes["pessoas"] = async () => {
-  const isAdmin = can("face.manage");
-  const people = await api("/api/persons");
-  const el = h(`<div>
-    <div class="toolbar"><h2>Pessoas cadastradas</h2>${isAdmin ? `<button class="primary" id="add">Cadastrar pessoa</button>` : ""}</div>
-    <p class="muted">Use fotos nítidas e de frente, de preferência 2 a 5 por pessoa. Rostos de câmeras também podem ser cadastrados a partir de um evento.</p>
-    <div class="people" id="list"></div></div>`);
-  page().append(el);
-  if (!people.length) $("#list", el).append(h(`<div class="card muted">Ninguém cadastrado ainda.</div>`));
-  for (const p of people) {
-    const card = h(`<div class="card person">
-      <div class="toolbar" style="margin:0"><strong>${esc(p.name)}</strong><span class="badge ${p.list === "bloqueado" ? "danger" : p.list === "vip" ? "warn" : "ok"}">${LISTS_P[p.list] || p.list}</span></div>
-      <div class="photos">${p.photos.map((f) => `<img src="/media/faces/${f}" alt="">`).join("")}</div>
-      ${p.notes ? `<p class="muted">${esc(p.notes)}</p>` : ""}
-      ${isAdmin ? `<div class="toolbar" style="margin:0"><label class="auto"><span class="link" style="color:var(--accent);cursor:pointer">+ Foto</span><input type="file" accept="image/*" class="hidden ph"></label><a href="/api/persons/${p.id}/export" title="Exportar os dados do titular (LGPD)">Dados do titular</a><button class="danger del">Excluir</button></div>` : ""}</div>`);
-    $(".ph", card)?.addEventListener("change", async (e) => {
-      const fd = new FormData(); fd.append("photo", e.target.files[0]);
-      try { await api(`/api/persons/${p.id}/photos`, { method: "POST", body: fd }); toast("Foto adicionada"); route(); } catch (err) { showError(err); }
-    });
-    $(".del", card)?.addEventListener("click", async () => {
-      if (!confirm(`Excluir ${p.name} e todas as fotos?`)) return;
-      await api(`/api/persons/${p.id}`, { method: "DELETE" }).catch(showError); route();
-    });
-    $("#list", el).append(card);
-  }
-  $("#add", el)?.addEventListener("click", () => {
-    const body = openModal(`<h3>Cadastrar pessoa</h3><form id="pf" class="stack">
-      <label>Nome<input name="name" required></label>
-      <label>Lista<select name="list">${Object.entries(LISTS_P).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label>
-      <label>Observações<input name="notes"></label>
-      <label>Fotos do rosto<input type="file" name="photos" accept="image/*" multiple required></label>
-      <p class="muted">Dados biométricos são dados sensíveis pela LGPD: cadastre apenas com base legal (ex.: consentimento ou segurança) e informe as pessoas sobre o monitoramento.</p>
-      <button class="primary">Salvar</button></form>`);
-    $("#pf", body).addEventListener("submit", async (e) => {
-      e.preventDefault();
-      try {
-        const r = await api("/api/persons", { method: "POST", body: new FormData(e.target) });
-        if (r.errors?.length) toast(`Algumas fotos foram ignoradas: ${r.errors.join("; ")}`);
-        closeModal(); route();
-      } catch (err) { showError(err); }
-    });
-  });
-};
-
 // ------------------------------------------------------------------ Placas
 const LISTS_V = { permitida: "Permitida", monitorada: "Monitorada", bloqueada: "Bloqueada" };
 routes["placas"] = async () => {

@@ -1,0 +1,551 @@
+{
+ "data": "2026-12-12 03:52",
+ "duracao_s": 90.3,
+ "cameras": 32,
+ "fps_alvo_por_camera": 2.0,
+ "galeria": 5000,
+ "hardware": {
+  "cpu": "x86_64",
+  "nucleos": 4,
+  "ram_gb": 15.7,
+  "so": "Linux-6.18.44-fc-v1607-x86_64-with-glibc2.39",
+  "backend": "cpu",
+  "provedor": "CPUExecutionProvider"
+ },
+ "modelos": {
+  "detector": "face_detection_yunet.onnx",
+  "reconhecimento": "face_recognition_sface_2021dec.onnx"
+ },
+ "total": {
+  "fps_analise": 31.0,
+  "fps_decodificado": 383.4,
+  "cameras_no_alvo": 0,
+  "lat_p50": 15.4,
+  "lat_p95": 212.6,
+  "lat_p99": 350.0,
+  "e2e_p50": 176.4,
+  "e2e_p95": 844.3,
+  "e2e_p99": 1025.1,
+  "descartados": 668,
+  "cpu_processo_medio": 52.6,
+  "cpu_sistema_medio": 75.1,
+  "cpu_sistema_max": 99.8,
+  "ram_mb_max": 384,
+  "gpu": null,
+  "eventos_simulados": 0
+ },
+ "por_camera": [
+  {
+   "camera": 1,
+   "resolucao": [
+    768,
+    432
+   ],
+   "fps_decodificado": 11.97,
+   "fps_analise": 0.9,
+   "descartados": 28,
+   "atrasados": 0,
+   "rostos": 58,
+   "lat_p50": 11.3,
+   "lat_p95": 324.1,
+   "e2e_p95": 935.9,
+   "erros_leitura": 0
+  },
+  {
+   "camera": 2,
+   "resolucao": [
+    768,
+    432
+   ],
+   "fps_decodificado": 11.99,
+   "fps_analise": 1.02,
+   "descartados": 16,
+   "atrasados": 0,
+   "rostos": 59,
+   "lat_p50": 14.2,
+   "lat_p95": 157.9,
+   "e2e_p95": 770.0,
+   "erros_leitura": 0
+  },
+  {
+   "camera": 3,
+   "resolucao": [
+    768,
+    432
+   ],
+   "fps_decodificado": 11.97,
+   "fps_analise": 0.95,
+   "descartados": 22,
+   "atrasados": 0,
+   "rostos": 66,
+   "lat_p50": 56.5,
+   "lat_p95": 248.4,
+   "e2e_p95": 914.4,
+   "erros_leitura": 0
+  },
+  {
+   "camera": 4,
+   "resolucao": [
+    768,
+    432
+   ],
+   "fps_decodificado": 11.98,
+   "fps_analise": 0.96,
+   "descartados": 21,
+   "atrasados": 0,
+   "rostos": 55,
+   "lat_p50": 12.0,
+   "lat_p95": 79.5,
+   "e2e_p95": 717.1,
+   "erros_leitura": 0
+  },
+  {
+   "camera": 5,
+   "resolucao": [
+    768,
+    432
+   ],
+   "fps_decodificado": 11.97,
+   "fps_analise": 0.92,
+   "descartados": 26,
+   "atrasados": 0,
+   "rostos": 61,
+   "lat_p50": 14.2,
+   "lat_p95": 322.2,
+   "e2e_p95": 915.1,
+   "erros_leitura": 0
+  },
+  {
+   "camera": 6,
+   "resolucao": [
+    768,
+    432
+   ],
+   "fps_decodificado": 12.01,
+   "fps_analise": 1.04,
+   "descartados": 15,
+   "atrasados": 0,
+   "rostos": 60,
+   "lat_p50": 29.0,
+   "lat_p95": 180.9,
+   "e2e_p95": 764.4,
+   "erros_leitura": 0
+  },
+  {
+   "camera": 7,
+   "resolucao": [
+    768,
+    432
+   ],
+   "fps_decodificado": 11.97,
+   "fps_analise": 0.9,
+   "descartados": 28,
+   "atrasados": 0,
+   "rostos": 59,
+   "lat_p50": 12.1,
+   "lat_p95": 255.3,
+   "e2e_p95": 929.4,
+   "erros_leitura": 0
+  },
+  {
+   "camera": 8,
+   "resolucao": [
+    768,
+    432
+   ],
+   "fps_decodificado": 12.03,
+   "fps_analise": 1.02,
+   "descartados": 16,
+   "atrasados": 0,
+   "rostos": 61,
+   "lat_p50": 22.5,
+   "lat_p95": 163.7,
+   "e2e_p95": 787.9,
+   "erros_leitura": 0
+  },
+  {
+   "camera": 9,
+   "resolucao": [
+    768,
+    432
+   ],
+   "fps_decodificado": 11.97,
+   "fps_analise": 0.93,
+   "descartados": 25,
+   "atrasados": 0,
+   "rostos": 61,
+   "lat_p50": 12.4,
+   "lat_p95": 242.2,
+   "e2e_p95": 903.4,
+   "erros_leitura": 0
+  },
+  {
+   "camera": 10,
+   "resolucao": [
+    768,
+    432
+   ],
+   "fps_decodificado": 11.98,
+   "fps_analise": 1.02,
+   "descartados": 16,
+   "atrasados": 0,
+   "rostos": 59,
+   "lat_p50": 13.0,
+   "lat_p95": 111.5,
+   "e2e_p95": 783.9,
+   "erros_leitura": 0
+  },
+  {
+   "camera": 11,
+   "resolucao": [
+    768,
+    432
+   ],
+   "fps_decodificado": 11.97,
+   "fps_analise": 0.95,
+   "descartados": 22,
+   "atrasados": 0,
+   "rostos": 67,
+   "lat_p50": 30.9,
+   "lat_p95": 242.6,
+   "e2e_p95": 830.0,
+   "erros_leitura": 0
+  },
+  {
+   "camera": 12,
+   "resolucao": [
+    768,
+    432
+   ],
+   "fps_decodificado": 11.98,
+   "fps_analise": 1.01,
+   "descartados": 17,
+   "atrasados": 0,
+   "rostos": 58,
+   "lat_p50": 13.3,
+   "lat_p95": 93.4,
+   "e2e_p95": 745.1,
+   "erros_leitura": 0
+  },
+  {
+   "camera": 13,
+   "resolucao": [
+    768,
+    432
+   ],
+   "fps_decodificado": 11.97,
+   "fps_analise": 0.87,
+   "descartados": 29,
+   "atrasados": 0,
+   "rostos": 57,
+   "lat_p50": 12.9,
+   "lat_p95": 273.3,
+   "e2e_p95": 855.0,
+   "erros_leitura": 0
+  },
+  {
+   "camera": 14,
+   "resolucao": [
+    768,
+    432
+   ],
+   "fps_decodificado": 11.98,
+   "fps_analise": 1.0,
+   "descartados": 18,
+   "atrasados": 0,
+   "rostos": 59,
+   "lat_p50": 12.0,
+   "lat_p95": 96.6,
+   "e2e_p95": 756.8,
+   "erros_leitura": 0
+  },
+  {
+   "camera": 15,
+   "resolucao": [
+    768,
+    432
+   ],
+   "fps_decodificado": 11.97,
+   "fps_analise": 0.93,
+   "descartados": 24,
+   "atrasados": 0,
+   "rostos": 62,
+   "lat_p50": 17.5,
+   "lat_p95": 277.3,
+   "e2e_p95": 984.0,
+   "erros_leitura": 0
+  },
+  {
+   "camera": 16,
+   "resolucao": [
+    768,
+    432
+   ],
+   "fps_decodificado": 11.98,
+   "fps_analise": 1.0,
+   "descartados": 18,
+   "atrasados": 0,
+   "rostos": 57,
+   "lat_p50": 10.8,
+   "lat_p95": 100.6,
+   "e2e_p95": 761.5,
+   "erros_leitura": 0
+  },
+  {
+   "camera": 17,
+   "resolucao": [
+    768,
+    432
+   ],
+   "fps_decodificado": 11.97,
+   "fps_analise": 0.9,
+   "descartados": 28,
+   "atrasados": 0,
+   "rostos": 58,
+   "lat_p50": 14.6,
+   "lat_p95": 224.1,
+   "e2e_p95": 745.1,
+   "erros_leitura": 0
+  },
+  {
+   "camera": 18,
+   "resolucao": [
+    768,
+    432
+   ],
+   "fps_decodificado": 11.98,
+   "fps_analise": 1.0,
+   "descartados": 18,
+   "atrasados": 0,
+   "rostos": 58,
+   "lat_p50": 12.1,
+   "lat_p95": 85.1,
+   "e2e_p95": 761.9,
+   "erros_leitura": 0
+  },
+  {
+   "camera": 19,
+   "resolucao": [
+    768,
+    432
+   ],
+   "fps_decodificado": 11.97,
+   "fps_analise": 0.96,
+   "descartados": 21,
+   "atrasados": 0,
+   "rostos": 68,
+   "lat_p50": 45.9,
+   "lat_p95": 306.6,
+   "e2e_p95": 960.9,
+   "erros_leitura": 0
+  },
+  {
+   "camera": 20,
+   "resolucao": [
+    768,
+    432
+   ],
+   "fps_decodificado": 11.98,
+   "fps_analise": 0.97,
+   "descartados": 20,
+   "atrasados": 0,
+   "rostos": 57,
+   "lat_p50": 11.5,
+   "lat_p95": 89.5,
+   "e2e_p95": 742.4,
+   "erros_leitura": 0
+  },
+  {
+   "camera": 21,
+   "resolucao": [
+    768,
+    432
+   ],
+   "fps_decodificado": 11.97,
+   "fps_analise": 0.92,
+   "descartados": 26,
+   "atrasados": 0,
+   "rostos": 60,
+   "lat_p50": 11.2,
+   "lat_p95": 240.9,
+   "e2e_p95": 923.7,
+   "erros_leitura": 0
+  },
+  {
+   "camera": 22,
+   "resolucao": [
+    768,
+    432
+   ],
+   "fps_decodificado": 11.98,
+   "fps_analise": 1.01,
+   "descartados": 17,
+   "atrasados": 0,
+   "rostos": 58,
+   "lat_p50": 11.3,
+   "lat_p95": 110.5,
+   "e2e_p95": 829.3,
+   "erros_leitura": 0
+  },
+  {
+   "camera": 23,
+   "resolucao": [
+    768,
+    432
+   ],
+   "fps_decodificado": 11.97,
+   "fps_analise": 0.91,
+   "descartados": 27,
+   "atrasados": 0,
+   "rostos": 57,
+   "lat_p50": 14.1,
+   "lat_p95": 206.4,
+   "e2e_p95": 837.9,
+   "erros_leitura": 0
+  },
+  {
+   "camera": 24,
+   "resolucao": [
+    768,
+    432
+   ],
+   "fps_decodificado": 11.98,
+   "fps_analise": 1.0,
+   "descartados": 18,
+   "atrasados": 0,
+   "rostos": 59,
+   "lat_p50": 11.9,
+   "lat_p95": 84.3,
+   "e2e_p95": 728.2,
+   "erros_leitura": 0
+  },
+  {
+   "camera": 25,
+   "resolucao": [
+    768,
+    432
+   ],
+   "fps_decodificado": 11.97,
+   "fps_analise": 0.97,
+   "descartados": 20,
+   "atrasados": 0,
+   "rostos": 69,
+   "lat_p50": 61.8,
+   "lat_p95": 241.3,
+   "e2e_p95": 928.2,
+   "erros_leitura": 0
+  },
+  {
+   "camera": 26,
+   "resolucao": [
+    768,
+    432
+   ],
+   "fps_decodificado": 11.99,
+   "fps_analise": 1.02,
+   "descartados": 16,
+   "atrasados": 0,
+   "rostos": 61,
+   "lat_p50": 20.5,
+   "lat_p95": 159.5,
+   "e2e_p95": 789.3,
+   "erros_leitura": 0
+  },
+  {
+   "camera": 27,
+   "resolucao": [
+    768,
+    432
+   ],
+   "fps_decodificado": 11.97,
+   "fps_analise": 0.92,
+   "descartados": 26,
+   "atrasados": 0,
+   "rostos": 58,
+   "lat_p50": 15.9,
+   "lat_p95": 280.1,
+   "e2e_p95": 897.2,
+   "erros_leitura": 0
+  },
+  {
+   "camera": 28,
+   "resolucao": [
+    768,
+    432
+   ],
+   "fps_decodificado": 11.98,
+   "fps_analise": 1.02,
+   "descartados": 16,
+   "atrasados": 0,
+   "rostos": 60,
+   "lat_p50": 15.5,
+   "lat_p95": 168.2,
+   "e2e_p95": 769.3,
+   "erros_leitura": 0
+  },
+  {
+   "camera": 29,
+   "resolucao": [
+    768,
+    432
+   ],
+   "fps_decodificado": 11.97,
+   "fps_analise": 1.0,
+   "descartados": 18,
+   "atrasados": 0,
+   "rostos": 70,
+   "lat_p50": 50.0,
+   "lat_p95": 227.9,
+   "e2e_p95": 807.2,
+   "erros_leitura": 0
+  },
+  {
+   "camera": 30,
+   "resolucao": [
+    768,
+    432
+   ],
+   "fps_decodificado": 12.06,
+   "fps_analise": 1.04,
+   "descartados": 15,
+   "atrasados": 0,
+   "rostos": 63,
+   "lat_p50": 22.9,
+   "lat_p95": 143.9,
+   "e2e_p95": 766.8,
+   "erros_leitura": 0
+  },
+  {
+   "camera": 31,
+   "resolucao": [
+    768,
+    432
+   ],
+   "fps_decodificado": 11.97,
+   "fps_analise": 0.93,
+   "descartados": 24,
+   "atrasados": 0,
+   "rostos": 64,
+   "lat_p50": 17.9,
+   "lat_p95": 260.9,
+   "e2e_p95": 927.0,
+   "erros_leitura": 0
+  },
+  {
+   "camera": 32,
+   "resolucao": [
+    768,
+    432
+   ],
+   "fps_decodificado": 11.98,
+   "fps_analise": 1.01,
+   "descartados": 17,
+   "atrasados": 0,
+   "rostos": 58,
+   "lat_p50": 12.5,
+   "lat_p95": 90.0,
+   "e2e_p95": 799.0,
+   "erros_leitura": 0
+  }
+ ]
+}

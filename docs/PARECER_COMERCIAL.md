@@ -78,7 +78,7 @@ itens, e nenhum deles é de programação:
 | Item | Risco | O que fazer |
 |---|---|---|
 | Instaladores sem assinatura | O Windows mostra "editor desconhecido" e antivírus podem bloquear | Comprar um certificado de assinatura de código (OV ou EV) em nome da empresa |
-| Modelos de IA de terceiros | O de reconhecimento facial (EdgeFace) pode ter restrição comercial; os pesos do OCR de placas precisam ser confirmados | Confirmar as licenças ou trocar os arquivos `.onnx` por modelos com licença comercial |
+| Modelos de IA de terceiros | Resolvido na 1.2: reconhecimento facial trocado por YuNet (BSD-3/MIT) + SFace (Apache-2.0), com hash conferido; os pesos do OCR de placas têm licença MIT declarada | Manter o inventário em `docs/vision_face/LICENCAS_MODELOS.md` atualizado a cada modelo novo |
 | Marca e modelo de veículo | Não há modelo treinado incluído (só cor, categoria e placa) | Vender como "em breve" ou treinar/licenciar um modelo |
 | Teste em campo | Câmeras reais variam (firmware, codec H.265, limite de conexões) | Piloto em 1 ou 2 clientes antes da venda ampla |
 | Escala | SQLite atende bem uma instalação de até cerca de 100 câmeras por servidor (teste de carga anterior) | Acima disso, usar vários servidores; PostgreSQL fica para depois |

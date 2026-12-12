@@ -44,6 +44,8 @@ LICENSE_FILE = config.DATA_DIR / "licenca.vlic"
 TRIAL_DAYS = 30
 TRIAL_CAMERAS = 16
 TRIAL_USERS = 10
+TRIAL_FACE_CAMERAS = 4
+TRIAL_FACE_PERSONS = 50
 GRACE_DAYS = 7  # após vencer, avisa por 7 dias antes de bloquear os módulos
 
 _lock = threading.Lock()
@@ -150,6 +152,10 @@ def _compute() -> dict:
             st = "ativo" if days is None or days >= 0 else ("carencia" if days >= -GRACE_DAYS else "vencido")
             mods[m] = {"vencimento": exp.isoformat() if exp else None, "dias": days, "status": st,
                        "ativo": st in ("ativo", "carencia")}
+            # Recursos e limites próprios do módulo (ex.: FACE: recursos, max_cameras, max_cadastros)
+            for k in ("recursos", "max_cameras", "max_cadastros"):
+                if (info or {}).get(k) is not None:
+                    mods[m][k] = info[k]
         exp = _parse_date(data.get("vencimento"))
         days = (exp - today).days if exp else None
         status = "ativa" if days is None or days >= 0 else ("carencia" if days >= -GRACE_DAYS else "vencida")
@@ -164,6 +170,8 @@ def _compute() -> dict:
     active = left >= 0
     mods = {m: {"vencimento": None, "dias": left, "status": "avaliacao" if active else "vencido", "ativo": active}
             for m in MODULES}
+    # Avaliação do Vision Face: todos os recursos, com limites de demonstração
+    mods["FACE"].update(max_cameras=TRIAL_FACE_CAMERAS, max_cadastros=TRIAL_FACE_PERSONS)
     return {**base, "status": "avaliacao" if active else "avaliacao_encerrada", "dias": left, "cliente": None,
             "plano": "Avaliação", "vencimento": None, "modulos": mods, "max_cameras": TRIAL_CAMERAS,
             "max_usuarios": TRIAL_USERS, "max_empresas": 1, "max_cameras_ia": 0}
