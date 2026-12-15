@@ -1,0 +1,87 @@
+{
+  "data": "2026-12-15 15:49",
+  "maquina": {
+    "sistema": "Linux 6.18.44-fc-v1782",
+    "processador": "x86_64",
+    "nucleos_logicos": 4,
+    "nucleos_fisicos": 4,
+    "ram_gb": 15.7,
+    "python": "3.13.18"
+  },
+  "aceleracao": "none",
+  "origem": "simulada (mediamtx, 1080p + 360p H.264 15 q/s)",
+  "parametros": {
+    "etapas": [
+      8
+    ],
+    "cenarios": [
+      "analiticos",
+      "completo"
+    ],
+    "analiticos_fps": 5,
+    "mosaico_fps": 8,
+    "limite_cpu": 80,
+    "aquecimento": 20,
+    "medicao": 60
+  },
+  "resultados": [
+    {
+      "cameras": 8,
+      "cenario": "analiticos",
+      "cpu_servidor_pct": 48.3,
+      "cpu_servidor_nucleos": 1.93,
+      "cpu_sistema_pct": 50.07,
+      "cpu_sistema_pico_pct": 64.1,
+      "ram_servidor_mb": 748,
+      "ram_sistema_usada_mb": 1222,
+      "processos": 25,
+      "processos_ffmpeg": 24,
+      "cameras_online": 8,
+      "cameras_gravando": 8,
+      "analiticos": {
+        "fps_pedido": 5,
+        "fps_medio": 2.62,
+        "fps_minimo": 2.52,
+        "total_por_segundo": 21.0,
+        "ms_medio": 937.5
+      },
+      "dentro_do_limite": false,
+      "motivo": "análises abaixo de 80% do pedido (mínimo 2.52 por câmera)"
+    },
+    {
+      "cameras": 8,
+      "cenario": "completo",
+      "cpu_servidor_pct": 47.48,
+      "cpu_servidor_nucleos": 1.9,
+      "cpu_sistema_pct": 49.57,
+      "cpu_sistema_pico_pct": 63.5,
+      "ram_servidor_mb": 756,
+      "ram_sistema_usada_mb": 1234,
+      "processos": 25,
+      "processos_ffmpeg": 24,
+      "cameras_online": 8,
+      "cameras_gravando": 8,
+      "ao_vivo": {
+        "modo": "direto",
+        "kbps_medio": 561,
+        "kbps_minimo": 561,
+        "cameras_sem_video": 0,
+        "reconexoes": 0,
+        "mbps_total": 4.49
+      },
+      "analiticos": {
+        "fps_pedido": 5,
+        "fps_medio": 2.78,
+        "fps_minimo": 2.75,
+        "total_por_segundo": 22.2,
+        "ms_medio": 0.6
+      },
+      "dentro_do_limite": false,
+      "motivo": "análises abaixo de 80% do pedido (mínimo 2.75 por câmera)"
+    }
+  ],
+  "capacidade": {
+    "analiticos": 0,
+    "completo": 0
+  }
+}

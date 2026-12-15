@@ -36,7 +36,7 @@ Evolui, em etapas e com compatibilidade:
    fixação do certificado no Cliente, revisão LGPD, teste de restauração.
 5. **Etapas 8 e 9**: testes de integração e carga, instaladores.
 
-## Etapa 4 — Motor de vídeo (concluída nesta versão)
+## Etapa 4 — Motor de vídeo (concluída)
 
 ### O que mudou
 
@@ -99,3 +99,93 @@ Evolui, em etapas e com compatibilidade:
 - O Dashboard (painel) e as telas de alerta continuam em JPEG; avaliar miniaturas a partir do
   quadro-chave já recebido, sem decodificação contínua.
 - Versões das bibliotecas ainda abertas (`>=`); fixar no instalador (Etapa 9).
+
+## Etapa 5 — Serviços (concluída)
+
+### O que mudou
+
+- **IA num processo separado** (`app/ai/processo.py` no servidor, `app/ai/trabalhador.py` no processo de IA).
+  As sessões do ONNX Runtime (detector de pessoas e veículos, detector de rostos e assinatura facial, leitura
+  de placas e modelos de veículos) saíram do processo do servidor. O servidor continua fazendo a preparação
+  das imagens, o rastreamento, as regras, os eventos e o banco; só a inferência vai para o outro processo.
+  - **Por quê**: o ONNX Runtime e os drivers das placas de vídeo rodam código nativo; uma falha ali
+    (driver que cai, memória da placa esgotada, travamento numa chamada) derrubava ou travava o servidor
+    inteiro, inclusive o ao vivo e a gravação.
+  - **Queda**: detectada em até 1 s; as análises daquele instante são puladas (sem erro no log a cada
+    quadro), o processo é reiniciado com espera crescente (1 s, 2 s, 5 s… até 1 min) e os modelos são
+    recarregados sozinhos. Os mesmos objetos do detector continuam valendo (nada precisa ser recriado).
+  - **Travamento**: sem sinal de vida por 20 s, ou uma análise parada há mais de 120 s
+    (`VMS_IA_TRAVADA_S`), o processo é encerrado e reiniciado.
+  - **Memória**: limite opcional (`VMS_IA_MEMORIA_MAX_MB`) com reinício controlado (não conta como queda).
+  - **Placa de vídeo instável**: 3 quedas em 10 minutos com modelo na placa → a IA passa para o
+    processador até o servidor ser reiniciado, com aviso no painel.
+  - **Comunicação segura**: canal local (pipe nomeado no Windows, soquete Unix no Linux; nunca a rede)
+    autenticado por chave aleatória de 256 bits criada a cada início e entregue pela entrada padrão (não
+    aparece na linha de comando). Imagens por memória compartilhada com nome aleatório. O processo de IA
+    só atende fábricas de sessão e funções de uma lista fixa; simulação de falhas só com
+    `VMS_IA_DIAGNOSTICO=1` (testes).
+  - **Monitoramento**: novo item "Processo de IA" nos serviços do painel do servidor (estado, memória,
+    reinícios, queda recente) e linha "Processo de IA" no desempenho da IA. Logs próprios:
+    `vision-ia-ia.log` e `vision-ia-ia-console.log` (mensagens nativas de CUDA/DirectML).
+  - **Compatibilidade**: `VMS_IA_PROCESSO=0` volta ao modo anterior (IA dentro do servidor). O motor
+    ganhou uma descrição das sessões (`SessionSpec`/`motor()`) com a mesma interface do `BatchEngine`;
+    o uso antigo com função (ex.: `scripts/face_avaliacao.py`) continua funcionando.
+- **Serviço do Windows em C#** (`servico/ServicoVisionIA.cs`, `servico\VisionIA-Servico.exe`) no lugar da
+  tarefa agendada:
+  - hospeda o supervisor que já existia (`vision_ia.py`: reinício do servidor e reversão automática de
+    atualização continuam iguais), com todos os processos num job do Windows (nada sobra se o serviço cair);
+  - **parada controlada**: o serviço cria o arquivo de parada, o servidor fecha como num Ctrl+C
+    (câmeras, gravações, banco, processo de IA) e o supervisor não reinicia; só força depois de 45 s.
+    Antes, parar a tarefa agendada matava os processos;
+  - **vigia de respostas**: pergunta `/api/info` a cada 20 s; sem resposta por 2 minutos (depois dos 5
+    minutos iniciais), reinicia tudo de forma controlada e registra o motivo (o supervisor só percebia
+    quando o servidor *terminava*, não quando travava);
+  - **recuperação pelo Windows** se o próprio serviço cair (5 s, 15 s, 1 min), início automático;
+  - registro em `servico.log` e no Visualizador de Eventos; estado em `servico-estado.json`, mostrado no
+    painel do servidor;
+  - instalação: `instalar_servico.ps1` registra o serviço; se não conseguir, usa a tarefa agendada como
+    antes. `remover_servico.ps1` remove os dois (atualização a partir de versões antigas). Atalhos de
+    reiniciar, iniciar manualmente, restaurar backup e diagnóstico funcionam com os dois.
+
+### Arquivos
+
+Novos: `app/ai/processo.py`, `app/ai/trabalhador.py`, `servico/ServicoVisionIA.cs`,
+`tests/test_processo_ia.py`, `tests/test_servico_windows.py`.
+Alterados: `app/ai/engine.py`, `app/ai/detector.py`, `app/ai/plates.py`, `app/ai/vehicles.py`,
+`app/face/deteccao.py`, `app/face/reconhecimento.py`, `app/face/servico.py`, `app/analytics.py`,
+`app/camera.py`, `app/config.py`, `app/main.py`, `app/manutencao.py`, `vision_ia.py`, `web/app.js`,
+`web/manutencao.js`, `installer/build_windows.sh`, `installer/instalar_servico.ps1`,
+`installer/remover_servico.ps1`, `installer/cmd/*.cmd`, `.github/workflows/windows-installer.yml`,
+`tests/conftest.py`, `README.md`, `docs/ARQUITETURA.md`, `docs/desempenho/`.
+
+### Compatibilidade
+
+- Nenhuma mudança no banco, na licença, na API existente ou na interface (só campos novos no status).
+- Resultados da IA idênticos nos dois modos (mesmas caixas, testado).
+- Docker: `docker-compose.yml` já reserva 1 GB de memória compartilhada; no Linux o uso é limitado a
+  metade do espaço livre em `/dev/shm` (o que passar vai pelo canal).
+
+### Testes realizados
+
+- `pytest`: suíte completa (ver o número no relatório da etapa), com 14 testes novos: resultado igual ao
+  modo antigo; queda do processo (reinicia, recarrega, o mesmo detector volta a funcionar, análises
+  puladas em menos de 5 s); congelamento sem sinal de vida; análise travada; troca para o processador após
+  3 quedas com placa de vídeo; reinício controlado por memória; só funções da lista; canal recusa chave
+  errada; leitura de placas no processo de IA; modo antigo; **câmera gravando com analíticos enquanto a
+  IA cai: o vídeo continua, o FFmpeg da gravação é o mesmo e as análises voltam sozinhas**; parada pedida
+  pelo serviço (o servidor fecha em ordem e o supervisor não reinicia); compilação do serviço contra as
+  definições do .NET Framework 4.8.
+- Teste de carga (8 câmeras, processador): custo do isolamento ~2,5% nas análises e ~13 MB, dentro da
+  variação. Ver [desempenho/README.md](desempenho/README.md).
+- CI no Windows real (a cada envio): serviço registrado com início automático e recuperação; o processo
+  de IA é derrubado e volta sem a câmera parar de gravar; o painel identifica o serviço; parada controlada
+  sem processos sobrando; o serviço volta depois de reiniciar.
+
+### Pendências desta etapa (para as próximas)
+
+- Medir no servidor com a GTX 1660 (o processo de IA usa a placa como antes; a troca automática para o
+  processador só acontece se a placa derrubar a IA).
+- Um processo de IA por placa de vídeo (hoje um processo com sessões em várias placas): avaliar na Etapa 6
+  junto com a distribuição de carga e os limites por placa.
+- O teste de modelo de veículos na instalação do pacote (`_selftest`) ainda roda no servidor (ação rara do
+  administrador).

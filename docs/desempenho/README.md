@@ -69,3 +69,18 @@ um servidor de produção nem a GTX 1660.
   (2,74 sem e 2,76 com). A capacidade de analíticos precisa ser medida no servidor com a placa de vídeo.
 - Memória medida como memória exclusiva dos processos (servidor + FFmpeg): 4,5 GB com 128 câmeras
   gravando e no mosaico direto.
+
+### IA em processo separado (Etapa 5)
+
+Mesmo computador, 8 câmeras, 5 análises/s pedidas, 60 s de medição por cenário
+([processo separado](teste_carga_20261215_1547_ia-processo.md), [no próprio servidor](teste_carga_20261215_1549_ia-local.md),
+este com `VMS_IA_PROCESSO=0`). O processador e a memória somam o servidor, o processo de IA e os FFmpeg.
+
+| Cenário | IA no processo separado (padrão) | IA no próprio servidor (antigo) |
+|---|---|---|
+| Analíticos | 2,55 análises/s por câmera · 1,95 núcleo · 761 MB | 2,62 · 1,93 núcleo · 748 MB |
+| Completo (+ mosaico direto) | 2,71 · 1,96 núcleo · 768 MB | 2,78 · 1,90 núcleo · 756 MB |
+
+Custo do isolamento: ~2,5% nas análises e ~13 MB de memória, dentro da variação entre medições
+(a Etapa 4 mediu 2,74 e 2,76 com o mesmo código). As imagens vão por memória compartilhada; o tempo
+por análise é o mesmo nos dois modos (~100 ms no processador, medido à parte).
