@@ -108,5 +108,88 @@ def test_company_list_has_state_and_license_headroom(app_client, cliente):
     assert me["state"]["state"] in ("ativo", "carencia") and "contract_sig" not in me
     v = app_client.get(f"/api/companies/{cliente['id']}/contract").json()
     assert "cameras" in v and v["license_max_cameras"] is not None
-    over = _put(app_client, cliente["id"], max_cameras=10 ** 6).json()
-    assert over["warnings"]
+    # Etapa 7: contratar mais do que a licença permite é recusado (antes só gerava aviso)
+    over = _put(app_client, cliente["id"], max_cameras=10 ** 6)
+    assert over.status_code == 400 and "Disponível para este cliente" in over.text
+
+
+def _cam_ia(client, cid):
+    from app.analytics import merged_config
+
+    cfg = merged_config({})
+    cfg["enabled"] = True
+    return client.put(f"/api/cameras/{cid}/analytics", json=cfg)
+
+
+def test_distribuicao_da_licenca_entre_clientes(app_client, cliente):
+    """A soma do que os clientes contratam não passa da licença; o limite de IA do cliente vale no servidor."""
+    from app import contratos, db, licenca
+
+    login(app_client, *ADMIN)
+    total = licenca.state()["max_cameras"]
+    outro = app_client.post("/api/companies", json={"name": "Cliente Distribuição B"}).json()
+    others = (db.one("SELECT COALESCE(SUM(max_cameras), 0) AS n FROM companies WHERE id NOT IN (?, ?)",
+                     (cliente["id"], outro["id"])) or {})["n"]
+    mine = db.one("SELECT max_cameras FROM companies WHERE id = ?", (cliente["id"],))["max_cameras"] or 0
+    livre = total - others - mine
+    assert livre > 1
+    r = app_client.put(f"/api/companies/{outro['id']}/contract",
+                       json={"name": "Cliente Distribuição B", "max_cameras": livre + 1, "modules": ["CORE"]})
+    assert r.status_code == 400 and f"Disponível para este cliente: {livre}" in r.text
+    r = app_client.put(f"/api/companies/{outro['id']}/contract",
+                       json={"name": "Cliente Distribuição B", "max_cameras": livre, "max_cameras_ia": 1, "modules": ["CORE"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["max_cameras_ia"] == 1 and r.json()["history"][0]["text"].count("Câmeras com IA") == 1
+    assert r.json()["state"]["state"] == "ativo"                       # assinatura inclui o campo novo
+
+    d = app_client.get("/api/license/distribuicao").json()
+    assert d["max_cameras"]["free"] == 0 and d["max_cameras"]["allocated"] == total
+    linha = next(c for c in d["companies"] if c["id"] == outro["id"])
+    assert linha["max_cameras_ia"] == 1 and linha["cameras"] == 0
+
+    # limite de câmeras com IA do cliente
+    c1 = _cam(app_client, outro["id"], 101).json()["id"]
+    c2 = _cam(app_client, outro["id"], 102).json()["id"]
+    assert _cam_ia(app_client, c1).status_code == 200
+    r = _cam_ia(app_client, c2)
+    assert r.status_code == 402 and "contratado pela empresa" in r.text
+    assert app_client.get("/api/license/distribuicao").json()["max_cameras_ia"]["used"] >= 1
+
+    # alteração do limite de IA por fora do sistema quebra a assinatura
+    db.execute("UPDATE companies SET max_cameras_ia = 50 WHERE id = ?", (outro["id"],))
+    assert contratos.state(outro["id"])["state"] == "violacao"
+    db.execute("UPDATE companies SET max_cameras_ia = 1 WHERE id = ?", (outro["id"],))
+    assert contratos.state(outro["id"])["state"] == "ativo"
+
+    # reduzir libera espaço; contrato antigo acima do total ainda salva se não aumentar
+    for cam in (c1, c2):
+        app_client.delete(f"/api/cameras/{cam}")
+    assert app_client.put(f"/api/companies/{outro['id']}/contract",
+                          json={"name": "Cliente Distribuição B", "max_cameras": 1, "modules": ["CORE"]}).status_code == 200
+    assert app_client.get("/api/license/distribuicao").json()["max_cameras"]["free"] == livre - 1
+
+
+def test_assinatura_antiga_sem_campo_novo_continua_valida(app_client, cliente):
+    from app import contratos, db
+
+    login(app_client, *ADMIN)
+    row = db.one("SELECT * FROM companies WHERE id = ?", (cliente["id"],))
+    assert row["max_cameras_ia"] is None
+    legado = dict(row)
+    legado.pop("max_cameras_ia")                    # como o banco era antes da migração
+    assert contratos._sig(legado) == contratos._sig(row) == row["contract_sig"]
+
+
+def test_modulo_sem_licenca_nao_pode_ser_contratado(app_client, cliente, monkeypatch):
+    from app import licenca
+
+    login(app_client, *ADMIN)
+    real = licenca.state
+
+    def sem_lpr(*a, **k):
+        st = real(*a, **k)
+        return {**st, "modulos": {m: i for m, i in st["modulos"].items() if m != "HEATMAP"}}
+
+    monkeypatch.setattr(licenca, "state", sem_lpr)
+    r = _put(app_client, cliente["id"], max_cameras=20, modules=["CORE", "LPR", "HEATMAP"])
+    assert r.status_code == 400 and "Heatmap" in r.text

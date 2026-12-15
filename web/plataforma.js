@@ -329,12 +329,13 @@ routes["empresas"] = async () => {
           <div class="row"><label>Plano<input name="plan" value="${esc(d.plan || "")}" placeholder="Ex.: Completo 64 câmeras"></label><label>Valor mensal (R$)<input name="price" type="number" step="0.01" min="0" value="${d.price ?? ""}"></label></div>
           <div class="row"><label>Data de ativação<input name="contract_start" type="date" value="${esc(d.contract_start || "")}"></label><label>Data de vencimento<input name="contract_end" type="date" value="${esc(d.contract_end || "")}"></label></div>
           <div class="row"><label>Câmeras contratadas (vazio = sem limite próprio)<input name="max_cameras" type="number" min="0" value="${d.max_cameras || ""}"></label>
-            <label>Servidores autorizados<input name="max_servers" type="number" min="0" value="${d.max_servers || ""}"></label></div>
+            <label>Câmeras com IA contratadas (vazio = sem limite próprio)<input name="max_cameras_ia" type="number" min="0" value="${d.max_cameras_ia || ""}"></label></div>
+          <div class="row"><label>Servidores autorizados<input name="max_servers" type="number" min="0" value="${d.max_servers || ""}"></label><span></span></div>
           <div class="row"><label>Limite de armazenamento (GB)<input name="storage_limit_gb" type="number" min="0" step="1" value="${d.storage_limit_gb || ""}"></label>
             <label>Retenção das gravações (dias)<input name="retention_days" type="number" min="0" value="${d.retention_days || ""}"></label></div>
-          <p class="muted" style="font-size:12px;margin:0">Em uso: <b>${d.cameras_used}</b> câmera(s). Limite efetivo agora: <b>${d.cameras_effective_limit || "sem limite"}</b> (o menor entre o contrato e a licença desta instalação${d.license_max_cameras ? `: ${d.license_max_cameras}` : ""}). Mudanças valem na hora, sem reinstalar. O limite de armazenamento é registrado agora e passa a ser aplicado na etapa de armazenamento.</p>
+          <p class="muted" style="font-size:12px;margin:0">Em uso: <b>${d.cameras_used}</b> câmera(s), <b>${d.cameras_ia_used ?? 0}</b> com IA${d.license_max_cameras_ia ? ` (a licença permite ${d.license_max_cameras_ia} com IA no total)` : ""}. Limite efetivo agora: <b>${d.cameras_effective_limit || "sem limite"}</b> (o menor entre o contrato e a licença desta instalação${d.license_max_cameras ? `: ${d.license_max_cameras}` : ""}). Mudanças valem na hora, sem reinstalar. O limite de armazenamento é registrado agora e passa a ser aplicado na etapa de armazenamento.</p>
           <fieldset><legend>Módulos de IA contratados</legend><label class="inline"><input type="checkbox" name="all" ${!m ? "checked" : ""}> Todos os módulos da licença da instalação</label>
-            <div class="checks">${mods.map((x) => `<label class="inline"><input type="checkbox" name="mod" value="${x}" ${x === "CORE" ? "checked disabled" : (m || []).includes(x) ? "checked" : ""}> ${esc(MOD_NAMES[x] || x)}${d.license_modules.includes(x) ? "" : ' <small class="muted">(sem licença na instalação)</small>'}</label>`).join("")}</div></fieldset>
+            <div class="checks">${mods.map((x) => `<label class="inline"><input type="checkbox" name="mod" value="${x}" ${x === "CORE" ? "checked disabled" : (m || []).includes(x) ? "checked" : d.license_modules.includes(x) ? "" : "disabled"}> ${esc(MOD_NAMES[x] || x)}${d.license_modules.includes(x) ? "" : ' <small class="muted">(sem licença na instalação)</small>'}</label>`).join("")}</div></fieldset>
         </div>
         <div data-p="b" class="stack hidden">
           <div class="row"><label>Nome da empresa<input name="name" required value="${esc(d.name)}"></label><label>CNPJ<input name="document" value="${esc(d.document || "")}"></label></div>
@@ -361,7 +362,7 @@ routes["empresas"] = async () => {
       const num = (n) => (f[n].value === "" ? null : Number(f[n].value));
       const b = { name: f.name.value, document: f.document.value, responsible: f.responsible.value, email: f.email.value, phone: f.phone.value,
         address: f.address.value, notes: f.notes.value, plan: f.plan.value, price: num("price"), contract_start: f.contract_start.value || null,
-        contract_end: f.contract_end.value || null, max_cameras: num("max_cameras"), max_servers: num("max_servers"),
+        contract_end: f.contract_end.value || null, max_cameras: num("max_cameras"), max_cameras_ia: num("max_cameras_ia"), max_servers: num("max_servers"),
         storage_limit_gb: num("storage_limit_gb"), retention_days: num("retention_days"),
         modules: f.all.checked ? null : ["CORE", ...$$("input[name=mod]:checked:not(:disabled)", f).map((i) => i.value)] };
       try { await api(`/api/companies/${id}/contract`, { method: "PUT", body: b }); closeModal(); toast("Contrato salvo"); renderTab(state.active); setupCompanySwitch(); } catch (err) { showError(err); }
@@ -417,8 +418,23 @@ routes["licenciamento"] = async () => {
     ["vencimento", "Vencimento", (v) => (v ? new Date(v + "T12:00").toLocaleDateString("pt-BR") : "—")],
     ["uso", "Câmeras usando", (v) => esc(v ?? "—")],
   ], Object.keys(lic.modulos_disponiveis || MOD_NAMES).map((m) => ({ m, ...(lic.modulos[m] || { ativo: false }), uso: m === "CORE" ? uso.cameras : uso.por_modulo?.[m] }))));
+  let dist = null;
+  if (can("companies.manage")) {
+    const d = await api("/api/license/distribuicao").catch(() => null);
+    if (d && d.companies.length) {
+      const lim = (v) => (v ? v : '<span class="muted">sem limite próprio</span>');
+      const sum = (k, label) => { const x = d[k]; return `<b>${label}:</b> ${x.license ? `licença ${x.license} · distribuídas ${x.allocated} · livres ${x.free}` : `distribuídas ${x.allocated} (licença sem limite)`} · em uso ${x.used}${x.unlimited_companies ? ` · ${x.unlimited_companies} cliente(s) sem limite próprio` : ""}${x.over ? ' <span class="badge warn">distribuído além da licença</span>' : ""}`; };
+      dist = panel("Distribuição entre os clientes", "building", `<p style="margin:0 0 6px">${sum("max_cameras", "Câmeras")}<br>${sum("max_cameras_ia", "Câmeras com IA")}</p>
+        <p class="muted" style="font-size:12px;margin:0 0 8px">O total contratado pelos clientes não pode passar do que a licença desta instalação permite. Cliente sem limite próprio usa o que estiver livre na licença. Altere em Clientes → Contrato.</p>` +
+        table([["name", "Cliente"], ["state", "Situação", (v) => stateBadge({ state: v })],
+          ["cameras", "Câmeras (em uso / contratadas)", (v, r) => `${v} / ${lim(r.max_cameras)}`],
+          ["cameras_ia", "Com IA (em uso / contratadas)", (v, r) => `${v} / ${lim(r.max_cameras_ia)}`],
+          ["modules", "Módulos", (v) => (v ? v.filter((m) => m !== "CORE").map((m) => `<span class="badge">${esc(MOD_NAMES[m] || m)}</span>`).join(" ") || '<span class="muted">somente o núcleo</span>' : '<span class="muted">todos os da licença</span>')]],
+        d.companies));
+    }
+  }
   const h2 = panel("Histórico", "clock", table([["ts", "Quando", fmtTime], ["action", "Ação"], ["text", "Descrição"], ["username", "Usuário"]], hist, "Nenhuma licença instalada ainda."));
-  el.append(head, modules, limits, h2);
+  el.append(head, modules, limits, ...(dist ? [dist] : []), h2);
   page().append(el);
   $("#copy", el).addEventListener("click", () => { navigator.clipboard?.writeText(lic.instalacao); toast("Código copiado"); });
   $("#lic-file", el)?.addEventListener("change", async (e) => {

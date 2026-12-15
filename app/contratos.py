@@ -33,7 +33,7 @@ SIGNED = ("name", "plan", "contract_start", "contract_end", "status", "max_camer
           "retention_days", "modules")
 LABELS = {"name": "Nome", "document": "CNPJ", "plan": "Plano", "price": "Valor", "contract_start": "Ativação",
           "contract_end": "Vencimento", "status": "Situação", "max_cameras": "Câmeras contratadas",
-          "max_servers": "Servidores autorizados", "storage_limit_gb": "Armazenamento (GB)",
+          "max_servers": "Servidores autorizados", "max_cameras_ia": "Câmeras com IA", "storage_limit_gb": "Armazenamento (GB)",
           "retention_days": "Retenção (dias)", "modules": "Módulos de IA", "responsible": "Responsável",
           "email": "E-mail", "phone": "Telefone", "address": "Endereço", "notes": "Observações", "contact": "Contato"}
 
@@ -43,6 +43,8 @@ def _sig(row: dict) -> str:
     data = {k: row.get(k) for k in SIGNED}
     if isinstance(data["modules"], list):
         data["modules"] = json.dumps(sorted(data["modules"]))
+    if row.get("max_cameras_ia") is not None:   # campo novo: só entra quando definido (assinaturas antigas continuam válidas)
+        data["max_cameras_ia"] = row["max_cameras_ia"]
     raw = json.dumps(data, sort_keys=True, ensure_ascii=False, default=str).encode()
     return hmac.new(auth.SECRET, b"contrato:" + str(row["id"]).encode() + raw, hashlib.sha256).hexdigest()
 
@@ -144,6 +146,7 @@ class ContractIn(BaseModel):
     contract_end: str | None = None
     max_cameras: int | None = Field(None, ge=0)
     max_servers: int | None = Field(None, ge=0)
+    max_cameras_ia: int | None = Field(None, ge=0)
     storage_limit_gb: float | None = Field(None, ge=0)
     retention_days: int | None = Field(None, ge=0)
     modules: list[str] | None = None
@@ -176,8 +179,16 @@ def _view(cid: int) -> dict:
     for m in c["modules"] or []:
         if m != "CORE" and not (lic["modulos"].get(m) or {}).get("ativo"):
             warnings.append(f"O módulo {m} está contratado pelo cliente, mas não está liberado na licença da instalação.")
-    cams = db.query("SELECT id, name, enabled, record, group_name FROM cameras WHERE company_id = ? ORDER BY name", (cid,))
-    return {**c, "state": state(cid), "cameras_used": used, "cameras_effective_limit": eff, "license_max_cameras": lic_max,
+    cams = db.query("SELECT id, name, enabled, record, group_name, analytics FROM cameras WHERE company_id = ? "
+                    "ORDER BY name", (cid,))
+    for x in cams:
+        x["ia"] = _ia_on(x.pop("analytics"))
+    lic_ia = lic.get("max_cameras_ia") or None
+    if c.get("max_cameras_ia") and lic_ia and c["max_cameras_ia"] > lic_ia:
+        warnings.append(f"O limite de câmeras com IA deste cliente ({c['max_cameras_ia']}) passa do que a licença da "
+                        f"instalação permite ({lic_ia}).")
+    return {**c, "state": state(cid), "cameras_used": used, "cameras_ia_used": sum(1 for x in cams if x["ia"]),
+            "license_max_cameras_ia": lic_ia, "cameras_effective_limit": eff, "license_max_cameras": lic_max,
             "license_modules": [m for m, i in lic["modulos"].items() if i.get("ativo")], "warnings": warnings,
             "cameras": cams, "users": (db.one("SELECT COUNT(*) AS n FROM users WHERE company_id = ?", (cid,)) or {})["n"],
             "history": history_list(cid, 100)}
@@ -188,6 +199,68 @@ def history_list(cid: int, limit: int = 200) -> list[dict]:
     for r in rows:
         r["details"] = json.loads(r["details"] or "{}")
     return rows
+
+
+# ------------------------------------------------------------------ distribuição da licença entre os clientes
+ALLOCATED = (("max_cameras", "max_cameras", "câmeras"), ("max_cameras_ia", "max_cameras_ia", "câmeras com IA"))
+
+
+def _ia_on(analytics: str | None) -> bool:
+    try:
+        return bool(json.loads(analytics or "{}").get("enabled"))
+    except ValueError:
+        return False
+
+
+def _check_distribution(cid: int, new: dict, old: dict, old_mods: list | None):
+    """O que se distribui aos clientes não passa do que a licença da instalação permite.
+
+    Só barra o que aumenta: um contrato antigo que já passava do total continua podendo ser salvo sem ampliar.
+    """
+    lic = licenca.state()
+    for key, lic_key, label in ALLOCATED:
+        total, val, before = int(lic.get(lic_key) or 0), new.get(key), old.get(key)
+        if not total or not val or (before and val <= before):
+            continue
+        others = (db.one(f"SELECT COALESCE(SUM({key}), 0) AS n FROM companies WHERE id != ?", (cid,)) or {"n": 0})["n"]
+        if val + others > total:
+            free = max(total - others, 0)
+            raise HTTPException(400, f"A licença desta instalação permite {total} {label}; os outros clientes já têm "
+                                     f"{others} contratada(s). Disponível para este cliente: {free}. "
+                                     "Peça ao fornecedor uma licença ampliada.")
+    if new["modules"] is not None:
+        had = set(old_mods or [])
+        for m in new["modules"]:
+            if m != "CORE" and m not in had and not (lic["modulos"].get(m) or {}).get("ativo"):
+                raise HTTPException(400, f"O módulo {licenca.MODULES.get(m, m).split(' — ')[0]} não está liberado na "
+                                         "licença desta instalação: não pode ser contratado para o cliente.")
+
+
+def distribution() -> dict:
+    """Quanto da licença está distribuído entre os clientes, quanto está livre e quanto cada um usa."""
+    lic = licenca.state()
+    cams = db.query("SELECT company_id, analytics FROM cameras")
+    rows = []
+    for c in db.query("SELECT id, name, status, max_cameras, max_cameras_ia, modules FROM companies ORDER BY name"):
+        mine = [x for x in cams if x["company_id"] == c["id"]]
+        rows.append({"id": c["id"], "name": c["name"], "state": state(c["id"])["state"],
+                     "max_cameras": c["max_cameras"], "max_cameras_ia": c["max_cameras_ia"],
+                     "modules": json.loads(c["modules"]) if c["modules"] else None,
+                     "cameras": len(mine), "cameras_ia": sum(1 for x in mine if _ia_on(x["analytics"]))})
+    out = {"companies": rows}
+    for key, lic_key, _ in ALLOCATED:
+        total = int(lic.get(lic_key) or 0)
+        allocated = sum(r[key] or 0 for r in rows)
+        used = len(cams) if key == "max_cameras" else sum(1 for x in cams if _ia_on(x["analytics"]))
+        out[key] = {"license": total or None, "allocated": allocated, "free": max(total - allocated, 0) if total else None,
+                    "unlimited_companies": sum(1 for r in rows if not r[key]), "used": used,
+                    "over": bool(total and allocated > total)}
+    return out
+
+
+@router.get("/api/license/distribuicao")
+def get_distribution(ctx=need("companies.manage")):
+    return distribution()
 
 
 @router.get("/api/companies/{cid}/contract")
@@ -218,9 +291,11 @@ def put_contract(cid: int, body: ContractIn, ctx=need("companies.manage")):
            "email": body.email.strip(), "phone": body.phone.strip(), "address": body.address.strip(),
            "plan": body.plan.strip(), "price": body.price, "contract_start": body.contract_start or None,
            "contract_end": body.contract_end or None, "max_cameras": body.max_cameras or None,
-           "max_servers": body.max_servers or None, "storage_limit_gb": body.storage_limit_gb or None,
+           "max_servers": body.max_servers or None, "max_cameras_ia": body.max_cameras_ia or None,
+           "storage_limit_gb": body.storage_limit_gb or None,
            "retention_days": body.retention_days or None, "modules": mods, "notes": body.notes.strip()}
     old_mods = json.loads(old["modules"]) if old["modules"] else None
+    _check_distribution(cid, new, old, old_mods)
     changes = {}
     for k, v in new.items():
         before = old_mods if k == "modules" else old.get(k)

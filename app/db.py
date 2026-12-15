@@ -469,6 +469,8 @@ MIGRATIONS = [
     ("companies", "storage_limit_gb", "REAL"),
     ("companies", "notes", "TEXT"),
     ("companies", "contract_sig", "TEXT"),
+    # 2.0 (Etapa 7): câmeras com IA contratadas pelo cliente (NULL = sem limite próprio, vale a licença)
+    ("companies", "max_cameras_ia", "INTEGER"),
     ("camera_health", "latency_ms", "REAL"),
     ("cameras", "group_name", "TEXT NOT NULL DEFAULT 'Grupo Padrão'"),
     ("cameras", "onvif_port", "INTEGER NOT NULL DEFAULT 80"),

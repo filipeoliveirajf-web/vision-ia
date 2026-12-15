@@ -227,6 +227,14 @@ def apply(ctx, cid: int, cfg: dict, *, source: str = "editor") -> dict:
                         if json.loads(r["analytics"] or "{}").get("enabled"))
             if using >= limit:
                 raise HTTPException(402, f"Limite da licença: {limit} câmera(s) com analíticos")
+        own = (db.one("SELECT max_cameras_ia FROM companies WHERE id = ?", (company,)) or {}).get("max_cameras_ia") \
+            if company else None
+        if own:
+            using = sum(1 for r in db.query("SELECT analytics FROM cameras WHERE company_id = ? AND id != ?",
+                                            (company, cid)) if json.loads(r["analytics"] or "{}").get("enabled"))
+            if using >= own:
+                raise HTTPException(402, f"Limite contratado pela empresa: {own} câmera(s) com analíticos "
+                                         f"(hoje: {using})")
     if cfg["face"].get("enabled") and not old["face"].get("enabled"):
         pol = empresas.face_policy(company)
         if not (pol.get("finalidade") and pol.get("base_legal")):
