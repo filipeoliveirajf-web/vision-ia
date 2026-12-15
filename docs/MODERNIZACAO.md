@@ -252,17 +252,22 @@ Alterados: `app/camera.py`, `app/analytics.py`, `app/desempenho.py`, `app/ai/run
 
 ### Testes realizados
 
-- `pytest`: suíte completa, 281 testes passando, com 25 testes novos: divisão por peso,
+- `pytest`: suíte completa, 282 testes passando, com 26 testes novos: divisão por peso,
   máx-mín, 128 câmeras gastando exatamente o orçamento, prioridade, imagem parada, cota mínima, saída de
-  câmeras, capacidade desconhecida/medida/ao vivo (suavização, sondagem), balde de fichas, análise sem
+  câmeras, capacidade desconhecida/medida/ao vivo (suavização, sondagem, aquecimento), balde de fichas, análise sem
   ficha reaproveitando o resultado, prioridade na configuração, configurações de carga e placas (validação,
   recriação do detector), plano com placas e sessões escolhidas, medição no processador e **pelo botão no
   processo de IA**, recusa de modelo fora da pasta, dimensionamento, permissão, e **duas câmeras reais com
   a IA no limite** (a de prioridade alta fica com mais detector; a de baixa roda o detector só na cota e
   continua conferindo a imagem; sem economia por movimento o ritmo vira a cota).
 - Teste de carga com prioridades, antes e depois: ver [desempenho/README.md](desempenho/README.md)
-  (espera na fila do detector de 540 ms para 227 ms; detector alta/baixa 2,7:1; análises de 2,79 para 4,22
-  por câmera). A primeira versão (dividir as análises) foi medida, saiu pior e foi trocada.
+  (duas rodadas de cada: espera média na fila do detector de 540–634 ms para 277–299 ms; detector
+  alta/baixa ~2:1, antes 1:1; análises de 2,6–2,8 para 3,8–4,0 por câmera). A primeira versão (dividir as
+  análises) foi medida, saiu pior e foi trocada.
+- CI do Windows pegou um caso que o Linux não mostrou: a primeira execução do detector (aquecimento) é
+  lenta e a estimativa ao vivo começava baixa demais, limitando até uma câmera sozinha; com o detector
+  limitado o uso ficava abaixo do mínimo e a estimativa não se corrigia. Corrigido: o aquecimento (15 s)
+  é ignorado, a estimativa vale com qualquer uso e o tempo da análise usa relógio de alta resolução.
 - Painel conferido no navegador (capacidade, medição, dimensionamento, carga máxima, prioridade).
 - Correção encontrada pelos testes: câmeras sem imagem entravam na divisão e tiravam capacidade das outras.
 - Testes rodados no Linux; a CI do Windows roda a cada envio.
@@ -275,6 +280,6 @@ Alterados: `app/camera.py`, `app/analytics.py`, `app/desempenho.py`, `app/ai/run
   entre as placas pela velocidade de cada uma) e fica para quando houver servidor com mais de uma placa.
 - Rostos e placas têm leitores próprios e não entram na divisão do detector (rostos já têm ritmo próprio
   por câmera e fila limitada).
-- Visto em 1 de 5 rodadas da suíte completa (não se repetiu): `test_reproducao` (quadro de gravação em
+- Visto em 1 de 6 rodadas da suíte completa (não se repetiu): `test_reproducao` (quadro de gravação em
   horário sem gravação) respondeu 500 em vez de 404; código de gravações não alterado nesta etapa. Investigar
   na Etapa 8 (provável número de câmera reaproveitado com gravações da câmera apagada).

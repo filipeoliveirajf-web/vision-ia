@@ -29,7 +29,10 @@ PESOS = {"alta": 4.0, "normal": 2.0, "baixa": 1.0}
 PRIORIDADES = tuple(PESOS)
 INTERVALO = 2.0          # refaz a divisão no máximo a cada 2 s
 EXPIRA = 10.0            # câmera que parou de se apresentar sai da conta
-UTIL_MIN_MEDIDA = 0.30   # abaixo disso a medição ao vivo é imprecisa (pouca carga): não atualiza a capacidade
+# Capacidade ao vivo = imagens feitas ÷ tempo ocupado das sessões: vale com qualquer carga, desde que haja
+# algumas imagens na janela de 10 s e que o aquecimento (primeiras execuções, bem mais lentas) já tenha passado
+AMOSTRAS_MIN = 0.3       # imagens/s mínimas na janela (~3 imagens)
+AQUECIMENTO = 15.0       # segundos ignorados depois que o detector começa (ou volta) a trabalhar
 SUAVIZACAO = 0.3         # média móvel da capacidade medida (evita oscilar a cada ciclo)
 SONDAGEM = 0.03         # no limite e sem fila: sobe a capacidade estimada 3% por ciclo
 FPS_MIN = 0.2            # cota mínima de detector (uma imagem a cada 5 s), para a câmera não sumir da análise
@@ -116,6 +119,8 @@ class Distribuidor:
         self._cams: dict[int, _Camera] = {}
         self.estado = Estado()
         self._cap_viva = 0.0
+        self._ativo_desde: float | None = None
+        self.aquecimento = AQUECIMENTO
         self._fonte_metricas = None   # função que devolve as métricas do detector (definida em analytics)
         self._carga_max = None        # função que devolve a carga máxima (0.5 a 0.95)
         self._cap_medida = None       # função que devolve a capacidade medida (imagens/s) ou 0
@@ -170,7 +175,13 @@ class Distribuidor:
         if m:
             util = float(m.get("utilization") or 0.0)
             ps = float(m.get("per_second") or 0.0)
-            if util >= UTIL_MIN_MEDIDA and ps > 0:
+            agora = time.monotonic()
+            if ps <= 0:
+                self._ativo_desde = None        # parado (ou processo de IA reiniciado): o próximo início aquece
+            elif self._ativo_desde is None:
+                self._ativo_desde = agora
+            aquecido = self._ativo_desde is not None and agora - self._ativo_desde >= self.aquecimento
+            if aquecido and ps >= AMOSTRAS_MIN and util > 0:
                 cap = ps / util
                 self._cap_viva = cap if not self._cap_viva else \
                     self._cap_viva * (1 - SUAVIZACAO) + cap * SUAVIZACAO
@@ -180,7 +191,7 @@ class Distribuidor:
                 wait, lote = float(m.get("wait_ms") or 0.0), float(m.get("avg_ms") or 0.0)
                 if self.estado.limitado and lote > 0 and wait < lote:
                     self._cap_viva *= 1 + SONDAGEM
-            elif ps > self._cap_viva:
+            elif aquecido and ps > self._cap_viva:
                 # Fazendo mais do que a capacidade estimada: a estimativa estava baixa
                 self._cap_viva = ps
         if self._cap_viva:
@@ -252,6 +263,7 @@ class Distribuidor:
         """Modelo ou placas trocados: a capacidade ao vivo antiga não vale mais."""
         with self._lock:
             self._cap_viva = 0.0
+            self._ativo_desde = None
 
 
 distribuidor = Distribuidor()

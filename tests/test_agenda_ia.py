@@ -23,6 +23,7 @@ def _novo(capacidade=10.0, util=1.0, carga=0.8, medida=0.0):
     from app.ai.agenda import Distribuidor
 
     d = Distribuidor()
+    d.aquecimento = 0.0
     estado = {"m": {"per_second": capacidade * util, "utilization": util} if capacidade else None}
     d.configurar(metricas=lambda: estado["m"], carga_max=lambda: carga, capacidade_medida=lambda: medida)
     return d, estado
@@ -147,7 +148,7 @@ def test_capacidade_ao_vivo_suavizada_e_pouca_carga_ignorada():
     d, estado = _novo(capacidade=10.0, util=1.0)
     d.informar(1, 5)
     assert d.status()["capacidade"] == 10.0
-    estado["m"] = {"per_second": 1.0, "utilization": 0.05}   # pouca carga: medição imprecisa, não muda
+    estado["m"] = {"per_second": 0.1, "utilization": 0.05}   # quase nenhuma imagem na janela: não muda
     d._recalcular(time.monotonic())
     assert d.status()["capacidade"] == 10.0
     estado["m"] = {"per_second": 20.0, "utilization": 1.0}   # placa ficou mais rápida: sobe aos poucos
@@ -420,3 +421,24 @@ def test_analise_sem_ficha_reaproveita_o_resultado(monkeypatch):
     assert len(chamadas) == 1          # só a primeira análise
     feitas, det = a.rates()
     assert a.need_ratio() == 1.0 and det < feitas
+
+
+def test_aquecimento_e_carga_baixa_no_limite():
+    """Primeiras execuções (lentas) não contam; limitado com pouco uso, a estimativa continua se corrigindo."""
+    from app.ai import agenda
+
+    d, estado = _novo(capacidade=0.0)
+    d.aquecimento = 15.0
+    estado["m"] = {"per_second": 0.6, "utilization": 1.0}   # aquecendo: 1,6 s por imagem
+    for c in range(1):
+        assert d.informar(c, 2) == 2
+    assert d.status()["capacidade"] == 0.0 and not d.status()["limitado"]
+    d._ativo_desde -= 16                                     # passou o aquecimento
+    estado["m"] = {"per_second": 0.5, "utilization": 0.05}  # 10 imagens/s de verdade, com pouca carga
+    d._recalcular(time.monotonic())
+    assert d.status()["capacidade"] == 10.0 and not d.status()["limitado"]
+    estado["m"] = {"per_second": 0.0, "utilization": 0.0}   # IA reiniciou: aquece de novo
+    d._recalcular(time.monotonic())
+    assert d._ativo_desde is None
+    d.reiniciar_medicao()
+    assert d._cap_viva == 0.0

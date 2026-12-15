@@ -242,6 +242,7 @@ class CameraAnalytics:
         IA está no limite; sem ficha, reaproveita o último resultado (como numa imagem parada)."""
         cfg = self.cfg
         t0 = time.time()
+        p0 = time.perf_counter()   # tempo da análise (relógio de alta resolução: no Windows time() anda de 15 ms)
         h, w = frame.shape[:2]
         detected = True
         gray = self._thumb(frame)
@@ -323,7 +324,7 @@ class CameraAnalytics:
         if face_on:
             overlay.extend(face_pipeline.overlay(self.camera_id))
         self.overlay = overlay
-        self.stats["last_ms"] = (time.time() - t0) * 1000
+        self.stats["last_ms"] = (time.perf_counter() - p0) * 1000
         self.stats["frames"] += 1
         self._cleanup()
 

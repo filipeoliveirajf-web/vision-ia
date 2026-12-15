@@ -1,4 +1,4 @@
-# Teste de carga do Vision IA — 2026-12-15 16:58
+# Teste de carga do Vision IA — 2026-12-15 17:31
 
 Computador: {'sistema': 'Linux 6.18.44-fc-v1782', 'processador': 'x86_64', 'nucleos_logicos': 4, 'nucleos_fisicos': 4, 'ram_gb': 15.7, 'python': '3.13.18'}
 
@@ -6,7 +6,7 @@ Aceleração de vídeo usada pelo servidor: none · Analíticos: 5 análises/s p
 
 | Câmeras | Cenário | Processador (sistema) | Núcleos (servidor) | Memória (MB) | FFmpeg | Ao vivo | Análises/s por câmera | GPU | Resultado |
 |---:|---|---:|---:|---:|---:|---|---|---|---|
-| 8 | analiticos | 46.18% (pico 62.5%) | 1.8 | 760 | 24 |  | 4.22/5 (mín. 3.78) · fila 226.98 ms · detector/s por câmera: alta 1.27, normal 0.77, baixa 0.47 |  | acima: análises abaixo de 80% do pedido (mínimo 3.78 por câmera) |
+| 8 | analiticos | 48.67% (pico 62.3%) | 1.89 | 760 | 24 |  | 3.84/5 (mín. 3.53) · fila 298.5 ms · detector/s por câmera: alta 1.12, normal 0.8, baixa 0.57 |  | acima: análises abaixo de 80% do pedido (mínimo 3.53 por câmera) |
 
 ## Capacidade medida (maior quantidade dentro dos limites)
 
