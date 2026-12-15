@@ -10,7 +10,8 @@ import time
 import cv2
 import numpy as np
 
-from . import config, db, events
+from . import config, db, desempenho, events
+from .ai.agenda import Cota, distribuidor
 from .ai.engine import IAIndisponivel
 from .analytics import CameraAnalytics
 from .stream import MainStream, StreamReader
@@ -110,6 +111,10 @@ class CameraWorker:
         if time.time() < self.want_until:
             return LIVE_FPS
         fps = float(self.analytics.cfg.get("fps", 5))
+        # Servidor no limite: decodifica só o que a IA vai conseguir analisar (ritmo efetivo da distribuição)
+        ef = distribuidor.efetivo(self.id)
+        if ef is not None:
+            fps = min(fps, ef)
         # Um pouco acima do ritmo da análise: com exatamente o mesmo ritmo, qualquer atraso na
         # análise faz perder o quadro seguinte e a câmera acaba analisada na metade do pedido
         return int(min(LIVE_FPS, max(3, math.ceil(fps) + 2)))
@@ -267,21 +272,39 @@ class CameraWorker:
     # ------------------------------------------------------------------ analíticos
     def _ai_loop(self):
         last_seq = -1
+        razao, razao_t = 1.0, 0.0
+        self._cota = Cota()
+        try:
+            self._ai_loop_inner(last_seq, razao, razao_t)
+        finally:
+            distribuidor.remover(self.id)
+
+    def _ai_loop_inner(self, last_seq: int, razao: float, razao_t: float):
         while not self.stop_event.is_set():
             cfg = self.analytics.cfg
             if not cfg.get("enabled"):
                 self.analytics.overlay = []
+                distribuidor.remover(self.id)
                 self.stop_event.wait(1)
                 continue
-            interval = 1.0 / max(0.5, float(cfg.get("fps", 5)))
+            if time.time() - razao_t >= 2:
+                # Fração das análises em que a imagem mudou e o detector deveria rodar (o resto: imagem parada)
+                razao, razao_t = self.analytics.need_ratio(), time.time()
             t0 = time.time()
             with self.cond:
                 self.cond.wait_for(lambda: self.frame_seq != last_seq or self.stop_event.is_set(), timeout=2)
                 frame, last_seq = self.frame, self.frame_seq
             if frame is None or time.time() - self.frame_ts > 3:
+                # Sem imagem (câmera fora do ar ou conectando): não ocupa parte da capacidade da IA
+                distribuidor.remover(self.id)
                 continue
+            # Ritmo efetivo: o pedido, ou a parte da capacidade da IA que cabe a esta câmera (app/ai/agenda.py)
+            efetivo = distribuidor.informar(self.id, float(cfg.get("fps", 5)), cfg.get("prioridade", "normal"),
+                                            razao, economia=desempenho.motion_saver())
+            self._cota.definir(distribuidor.cota(self.id))
+            interval = 1.0 / max(0.2, efetivo)
             try:
-                self.analytics.process(frame)
+                self.analytics.process(frame, self._cota)
             except IAIndisponivel:
                 # Processo de IA reiniciando: pula as análises por um instante; o vídeo e a gravação seguem
                 self.analytics.overlay = []
@@ -421,6 +444,10 @@ class CameraWorker:
             # Análises por segundo de fato (pedido x conseguido) e quantas passaram pelo detector
             "analytics_fps": self.analytics.rates() if self.analytics.cfg.get("enabled") else None,
             "analytics_target": float(self.analytics.cfg.get("fps", 5)) if self.analytics.cfg.get("enabled") else None,
+            "analytics_effective": distribuidor.efetivo(self.id) if self.analytics.cfg.get("enabled") else None,
+            "analytics_priority": self.analytics.cfg.get("prioridade", "normal"),
+            # Imagens/s de detector que cabem a esta câmera com a IA no limite (None = sem limite)
+            "analytics_quota": distribuidor.cota(self.id) if self.analytics.cfg.get("enabled") else None,
             "zone_counts": self.analytics.zone_counts,
             "lpr": self.analytics.lpr_info if self.analytics.cfg["lpr"].get("enabled") else None,
         }

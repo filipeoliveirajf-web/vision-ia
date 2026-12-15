@@ -41,6 +41,8 @@ Módulos principais (`app/`):
 | `relatorios.py` | Exportação PDF, Excel e CSV |
 | `camera.py`, `stream.py`, `recorder.py` | Captura, gravação, reconexão e ao vivo direto (uma conexão por fluxo, dividida entre gravação, analíticos e navegador) |
 | `analytics.py`, `ai/` | Analíticos e motor de IA |
+| `ai/agenda.py` | Distribuição da capacidade da IA entre as câmeras: capacidade medida ao vivo, carga máxima, prioridade (alta/normal/baixa) e ritmo efetivo de cada câmera |
+| `ai/capacidade.py` | Medição da capacidade do detector (imagens/s por lote, memória de vídeo por sessão) e dimensionamento (câmeras por ritmo de análise) |
 | `ai/processo.py`, `ai/trabalhador.py` | Processo de IA separado: canal autenticado, memória compartilhada, vigia (queda, travamento, memória), reinício e recarga dos modelos |
 | `servicos.py` | Laços de fundo vigiados e religados; verificações mostradas no painel do servidor |
 | `servico/ServicoVisionIA.cs` | Serviço do Windows que hospeda o supervisor (job do Windows, parada controlada, vigia de respostas, estado em `servico-estado.json`) |

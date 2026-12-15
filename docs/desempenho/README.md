@@ -84,3 +84,32 @@ este com `VMS_IA_PROCESSO=0`). O processador e a memória somam o servidor, o pr
 Custo do isolamento: ~2,5% nas análises e ~13 MB de memória, dentro da variação entre medições
 (a Etapa 4 mediu 2,74 e 2,76 com o mesmo código). As imagens vão por memória compartilhada; o tempo
 por análise é o mesmo nos dois modos (~100 ms no processador, medido à parte).
+
+### Distribuição da IA por prioridade (Etapa 6)
+
+Mesmo computador (4 núcleos, sem placa de vídeo), 8 câmeras pedindo 5 análises/s, IA no limite, 2 câmeras
+de prioridade alta, 4 normais e 2 baixas (`--prioridades 25,50,25`), economia por movimento ligada, 60 s
+de medição ([sem distribuição](teste_carga_20261215_1656_sem-distribuicao.md), comportamento anterior com
+`VMS_IA_DISTRIBUIR=0`; [com distribuição](teste_carga_20261215_1658_com-distribuicao.md), padrão).
+
+| | Sem distribuição (antes) | Com distribuição (padrão) |
+|---|---|---|
+| Análises por câmera (conferência da imagem) | 2,79 de 5 | 4,22 de 5 |
+| Espera na fila do detector (média / pior trecho) | 540 ms / 667 ms | 227 ms / 469 ms |
+| Detector por câmera: alta / normal / baixa | 0,92 / 0,92 / 0,90 por s | 1,27 / 0,77 / 0,47 por s |
+| Detector no total | 7,3 imagens/s (uso 77%) | 6,6 imagens/s (uso 72%) |
+| Processador · memória | 47,8% · 759 MB | 46,2% · 760 MB |
+
+- **Atraso das análises menos da metade**: a fila do detector fica curta porque só 85% da capacidade
+  medida é distribuída (a folga custa ~10% de imagens no detector).
+- **Prioridade respeitada**: as câmeras de prioridade alta recebem 2,7 vezes o detector das de prioridade
+  baixa; antes, todas recebiam o mesmo.
+- **Mais análises**: o detector é que é dividido (balde de fichas por câmera), não as análises. A
+  conferência de movimento continua no ritmo pedido e, quando a imagem muda e há ficha, o detector roda na
+  hora. A primeira versão desta etapa dividia as análises e ficou **pior** neste teste (1,31 análises/s por
+  câmera, porque com análises espaçadas quase toda imagem muda e precisa do detector); o desenho foi
+  trocado antes da entrega por causa dessa medição.
+- Neste computador o limite real é o processador inteiro (vídeo + IA), por isso a espera não chega a
+  zero. No servidor com a GTX 1660, repita com `--prioridades 25,50,25` e compare com `--sem-distribuicao`,
+  e use o botão **Medir capacidade** (Desempenho da IA) para ver imagens/s por lote e a memória de vídeo
+  por sessão.

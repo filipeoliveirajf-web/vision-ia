@@ -52,11 +52,14 @@ def plan() -> Plan:
     # Deixa metade do processador livre para o vídeo e para o Windows
     ai_threads = config.AI_THREADS or max(1, cpu // 2)
     if provs[0] != "CPUExecutionProvider":
-        devices = config.AI_GPUS or [0]
+        from .. import desempenho
+
+        # Placas: as do arquivo de configuração (VMS_AI_GPUS), senão as escolhidas no Desempenho da IA
+        devices = config.AI_GPUS or desempenho.gpus() or [0]
         if provs[0] not in _DEVICE_ID:
             devices = [0]
-        # Duas sessões por placa: enquanto uma roda na placa, a outra prepara o próximo lote
-        workers = config.AI_WORKERS or 2 * len(devices)
+        # Duas sessões por placa (padrão): enquanto uma roda na placa, a outra prepara o próximo lote
+        workers = config.AI_WORKERS or desempenho.sessoes_por_placa() * len(devices)
         return Plan(provs[0], devices, workers, threads=2, max_batch=config.AI_BATCH or 8,
                     plate_workers=config.LPR_WORKERS or 2 * len(devices),
                     face_workers=len(devices) + 1)

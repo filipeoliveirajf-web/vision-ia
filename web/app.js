@@ -384,8 +384,13 @@ routes["sistema"] = async () => {
       <div class="toolbar ai-opts" style="margin:0;gap:14px;flex-wrap:wrap">
         <label style="min-width:260px">Modelo de detecção<select id="ai-model"><option value="preciso">Preciso (YOLOX-S): melhor alcance</option><option value="rapido">Rápido (YOLOX-Tiny): 3 a 4x mais câmeras</option></select></label>
         <label class="inline" title="Quando a imagem não muda, a IA reaproveita o último resultado e confere de novo a cada 2 segundos"><input type="checkbox" id="ai-motion"> Economia por movimento (só analisa quando algo muda)</label>
+        <label style="min-width:200px" title="Parte da capacidade medida que é dividida entre as câmeras. O resto fica de folga para a fila continuar curta e as análises saírem sem atraso">Carga máxima da IA<select id="ai-carga">${[50, 60, 70, 75, 80, 85, 90, 95].map((v) => `<option value="${v}">${v}%${v === 85 ? " (recomendado)" : ""}</option>`).join("")}</select></label>
+        <span id="ai-gpu-opts" style="display:contents"></span>
         <button id="ai-save" class="auto">Salvar</button><span class="muted" id="ai-msg"></span></div>
-      <div class="table-wrap"><table><thead><tr><th>Câmera</th><th>Vídeo</th><th>FPS do vídeo</th><th>Análises/s (feitas / pedidas)</th><th>Detector/s</th><th>Análise (ms)</th></tr></thead><tbody id="ai-cams"></tbody></table></div>
+      <div class="ai-cap stack" id="ai-cap"><div class="toolbar" style="margin:0;gap:10px;flex-wrap:wrap"><b>Capacidade medida neste servidor</b>
+        <button id="ai-medir" class="auto" title="Roda o detector como está configurado (modelo, placas, sessões) por alguns segundos e mede quantas imagens por segundo ele aguenta">Medir capacidade</button><span class="muted" id="ai-cap-msg"></span></div>
+        <div id="ai-cap-body" class="muted">Carregando…</div></div>
+      <div class="table-wrap"><table><thead><tr><th>Câmera</th><th>Vídeo</th><th>FPS do vídeo</th><th>Prioridade</th><th title="Feitas / ritmo efetivo dado pelo distribuidor / pedidas na câmera">Análises/s (feitas / efetivas / pedidas)</th><th title="Execuções do detector por segundo e, com a IA no limite, a cota desta câmera">Detector/s (cota)</th><th>Análise (ms)</th></tr></thead><tbody id="ai-cams"></tbody></table></div>
       <p class="muted" style="font-size:12px;margin:0" id="ai-foot"></p>
     </div>
     <div class="grid-2">
@@ -426,7 +431,9 @@ routes["sistema"] = async () => {
     const bar = $("#ai-bar", el);
     bar.style.width = `${d ? Math.max(2, pct) : 0}%`;
     bar.className = pct >= 90 ? "hi" : pct >= 70 ? "mid" : "";
+    const ag = a.agenda || {};
     $("#ai-state", el).innerHTML = !a.cameras ? "Nenhuma câmera com analíticos ligados."
+      : ag.limitado ? `<span class="st-off">IA no limite: o pedido das câmeras (${ag.demanda} imagens/s) passa da capacidade reservada (${ag.orcamento} de ${ag.capacidade}/s).</span> ${ag.cameras_limitadas} câmera(s) com o detector limitado, primeiro as de prioridade baixa; as análises continuam sem atraso. Para atender todas: modelo rápido, menos análises por segundo, outra placa de vídeo ou outro servidor.`
       : a.behind ? `<span class="st-off">No limite: ${a.behind} câmera(s) recebendo menos análises do que o pedido.</span> Use o modelo rápido, reduza as análises por segundo ou divida as câmeras entre servidores.`
       : pct >= 85 ? "Perto do limite, mas todas as câmeras estão sendo analisadas no ritmo pedido."
       : '<span class="st-on">● Com folga: todas as câmeras estão sendo analisadas no ritmo pedido.</span>';
@@ -438,6 +445,8 @@ routes["sistema"] = async () => {
       ["Câmeras com analíticos", `${a.cameras}${a.lpr_cameras ? ` · ${a.lpr_cameras} com placas` : ""}${a.face_cameras ? ` · ${a.face_cameras} com rostos` : ""}`],
       ["Análises por segundo", `${a.done_fps} de ${a.wanted_fps} pedidas`],
       ["Detector", d ? `${d.per_second}/s · ${d.avg_ms} ms por lote · espera ${d.wait_ms} ms` : "—"],
+      ["Capacidade do detector", ag.capacidade ? `${ag.capacidade} imagens/s (${ag.origem === "ao_vivo" ? "medida ao vivo" : "medição"}) · distribui até ${Math.round(ag.carga_max * 100)}%` : "ainda sem carga para medir"],
+      ["Pedido das câmeras", ag.capacidade ? `${ag.demanda} imagens/s de detector · reservado ${ag.orcamento}/s` : `${ag.demanda ?? 0} imagens/s de detector`],
       ["Economia por movimento", a.settings.motion_saver ? `${saved}% das análises sem precisar do detector` : "desligada"],
       ["Leitura de placas", pl ? `${accelName(pl.provider)} · ${pl.workers} leitor(es) · ${Math.round(pl.utilization * 100)}% de uso` : "—"],
       ["Processador", `${sys.cpu_count} núcleos · carga ${sys.load.map((x) => x.toFixed(1)).join(" / ")}`],
@@ -450,10 +459,14 @@ routes["sistema"] = async () => {
     const cams = Object.values(sys.cameras);
     $("#ai-cams", el).innerHTML = cams.map((c) => {
       const r = c.analytics_fps;
-      const slow = r && c.online && r[0] < c.analytics_target * 0.7;
+      const ef = c.analytics_effective ?? c.analytics_target;
+      const slow = r && c.online && r[0] < ef * 0.7;
+      const lim = r && ef < c.analytics_target - 0.01;
+      const prio = { alta: "alta", normal: "normal", baixa: "baixa" }[c.analytics_priority] || "normal";
       return `<tr><td>${esc(camName(c.id))}</td><td>${c.decoding ? "processando" : c.direct_viewers ? "vídeo direto (sem decodificar)" : "em espera"}</td><td>${c.fps}</td>
-        <td>${r ? `<span class="${slow ? "st-off" : ""}">${r[0]} / ${c.analytics_target}</span>` : '<span class="muted">desligados</span>'}</td>
-        <td>${r ? r[1] : ""}</td><td>${r ? c.analytics_ms : ""}</td></tr>`;
+        <td>${r ? prio : ""}</td>
+        <td>${r ? `<span class="${slow ? "st-off" : ""}">${r[0]}</span> / <span class="${lim ? "st-off" : ""}" title="${lim ? "Ritmo reduzido pelo distribuidor: IA no limite" : "Ritmo pedido atendido"}">${ef}</span> / ${c.analytics_target}` : '<span class="muted">desligados</span>'}</td>
+        <td>${r ? `${r[1]}${c.analytics_quota != null ? ` <span class="st-off" title="IA no limite: cota de detector desta câmera (pela prioridade)">(${c.analytics_quota})</span>` : ""}` : ""}</td><td>${r ? c.analytics_ms : ""}</td></tr>`;
     }).join("");
     $("#ai-foot", el).textContent = `${cams.filter((c) => c.decoding).length} de ${cams.length} câmeras processando vídeo agora. As demais só gravam e repassam o vídeo direto a quem assiste; o servidor decodifica quando há analíticos ligados ou alguém assiste em imagens (JPEG).`;
   };
@@ -461,13 +474,66 @@ routes["sistema"] = async () => {
   const aiSet = await api("/api/ai/settings");
   $("#ai-model", el).value = aiSet.model;
   $("#ai-motion", el).checked = aiSet.motion_saver;
+  $("#ai-carga", el).value = String(aiSet.carga_max);
   if (aiSet.env_model) { $("#ai-model", el).disabled = true; $("#ai-model", el).title = "Definido por VMS_DETECTOR_MODEL no arquivo de configuração"; }
-  if (!isAdmin) $$(".ai-opts select, .ai-opts input, .ai-opts button", el).forEach((i) => (i.disabled = true));
+  // Placas de vídeo: só aparece com placa NVIDIA e acelerador que aceita escolher a placa
+  const gpuOk = aiSet.available_gpus.length && ["CUDAExecutionProvider", "TensorrtExecutionProvider", "DmlExecutionProvider"].includes(aiSet.accelerator);
+  if (gpuOk) {
+    const sel = aiSet.gpus.length ? aiSet.gpus : [0];
+    $("#ai-gpu-opts", el).innerHTML = `<fieldset class="ai-gpus" style="border:0;padding:0;margin:0"><legend class="muted" style="font-size:12px">Placas de vídeo da IA</legend>
+      ${aiSet.available_gpus.map((g) => `<label class="inline" title="${g.mem_total_mb ? `${Math.round(g.mem_total_mb)} MB de memória` : ""}"><input type="checkbox" data-gpu="${g.index}" ${sel.includes(g.index) ? "checked" : ""}> ${g.index}: ${esc(g.name)}</label>`).join("")}</fieldset>
+      <label style="min-width:150px" title="Duas sessões por placa: enquanto uma roda, a outra prepara o próximo lote. Mais sessões usam mais memória de vídeo">Sessões por placa<select id="ai-sess">${[1, 2, 3, 4].map((v) => `<option value="${v}">${v}</option>`).join("")}</select></label>`;
+    $("#ai-sess", el).value = String(aiSet.sessoes_por_placa);
+    if (aiSet.env_gpus) $$("[data-gpu]", el).forEach((i) => { i.disabled = true; i.title = "Definido por VMS_AI_GPUS no arquivo de configuração"; });
+    if (aiSet.env_workers) { $("#ai-sess", el).disabled = true; $("#ai-sess", el).title = "Definido por VMS_AI_WORKERS no arquivo de configuração"; }
+  }
+  if (!isAdmin) $$(".ai-opts select, .ai-opts input, .ai-opts button, #ai-medir", el).forEach((i) => (i.disabled = true));
   $("#ai-save", el).addEventListener("click", async () => {
     try {
-      await api("/api/ai/settings", { method: "PUT", body: { model: $("#ai-model", el).value, motion_saver: $("#ai-motion", el).checked } });
+      const body = { model: $("#ai-model", el).value, motion_saver: $("#ai-motion", el).checked, carga_max: Number($("#ai-carga", el).value) };
+      if (gpuOk && !aiSet.env_gpus) {
+        const g = $$("[data-gpu]", el).filter((i) => i.checked).map((i) => Number(i.dataset.gpu));
+        if (!g.length) return showError(new Error("Escolha pelo menos uma placa de vídeo para a IA."));
+        body.gpus = g;
+      }
+      if (gpuOk && !aiSet.env_workers) body.sessoes_por_placa = Number($("#ai-sess", el).value);
+      await api("/api/ai/settings", { method: "PUT", body });
       $("#ai-msg", el).textContent = "Salvo. Vale já para as próximas análises.";
+      loadCap();
     } catch (err) { showError(err); }
+  });
+  const fmtWhen = (t) => new Date(t * 1000).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  const capHtml = (c) => {
+    const m = c.medicao;
+    const sizing = c.dimensionamento.some((x) => x.cameras) ? `<div class="table-wrap"><table><thead><tr><th>Análises/s por câmera</th><th>Câmeras sem economia</th><th>Câmeras com a economia por movimento atual (${Math.round((1 - c.razao_detector) * 100)}% sem detector)</th></tr></thead><tbody>
+      ${c.dimensionamento.map((x) => `<tr><td>${x.fps}</td><td>até ${x.cameras}</td><td>até ${x.cameras_com_economia}</td></tr>`).join("")}</tbody></table></div>
+      <p class="muted" style="font-size:12px;margin:0">Considerando ${Math.round(c.carga_max * 100)}% da capacidade${c.ao_vivo ? " medida ao vivo" : " medida"}, só para a detecção de pessoas e veículos. Placas e rostos usam leitores próprios.</p>` : "";
+    if (!m) return `<div>Ainda não medida para o modelo e as placas atuais.${c.ultima ? ` Última medição: ${esc(c.ultima.modelo)} em ${esc(accelName(c.ultima.provider))}, ${c.ultima.capacidade} imagens/s.` : ""} Clique em <b>Medir capacidade</b> (leva cerca de meio minuto; as câmeras continuam funcionando).</div>${sizing}`;
+    const placas = Object.entries(m.por_placa || {}).map(([i, p]) => `placa ${i}: ${p.sessoes} sessão(ões), ${p.vram_por_sessao_mb} MB de memória de vídeo por sessão`).join(" · ");
+    return `<div><b>${m.capacidade} imagens/s</b> com ${esc(m.modelo)} em ${esc(accelName(m.provider))}, ${m.sessoes} sessão(ões), melhor lote ${m.melhor_lote} · uma imagem sozinha: ${m.ms_uma_imagem} ms
+      <span class="muted">· medido em ${fmtWhen(m.quando)}${m.cameras_ativas ? ` com ${m.cameras_ativas} câmera(s) analisando ao mesmo tempo (a capacidade livre é maior)` : " sem câmeras analisando"}</span></div>
+      ${placas ? `<div class="muted">${esc(placas)}</div>` : ""}
+      <div class="table-wrap"><table><thead><tr><th>Lote</th><th>Imagens/s</th><th>Tempo do lote (mediana)</th><th>Tempo do lote (95%)</th></tr></thead><tbody>
+      ${m.lotes.map((l) => `<tr><td>${l.lote}${l.lote === m.melhor_lote ? " (melhor)" : ""}</td><td>${l.imagens_s}</td><td>${l.ms_lote} ms</td><td>${l.ms_lote_p95} ms</td></tr>`).join("")}</tbody></table></div>${sizing}`;
+  };
+  const loadCap = async () => {
+    try {
+      const c = await api("/api/ai/capacidade");
+      $("#ai-cap-body", el).innerHTML = capHtml(c);
+      $("#ai-cap-body", el).classList.remove("muted");
+      if (c.em_andamento) $("#ai-cap-msg", el).textContent = "Medição em andamento…";
+    } catch (err) { $("#ai-cap-body", el).textContent = "Não foi possível consultar a capacidade."; }
+  };
+  loadCap();
+  $("#ai-medir", el).addEventListener("click", async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    $("#ai-cap-msg", el).textContent = "Medindo… (cerca de meio minuto)";
+    try {
+      await api("/api/ai/capacidade/medir", { method: "POST" });
+      $("#ai-cap-msg", el).textContent = "Medição concluída.";
+      await loadCap();
+    } catch (err) { $("#ai-cap-msg", el).textContent = ""; showError(err); } finally { b.disabled = false; }
   });
   const aiTimer = setInterval(async () => {
     if (!el.isConnected) return clearInterval(aiTimer);

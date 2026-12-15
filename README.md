@@ -142,13 +142,14 @@ menor, e a gravação usa o principal. Isso economiza muito processamento.
 | `VMS_DETECTOR_MODEL` | (escolhido na tela) | Força um modelo; normalmente se escolhe em Configurações → Desempenho da IA |
 | `VMS_AI_WORKERS` | 0 (automático) | Sessões do detector em paralelo (2 por placa de vídeo; no processador, 1 a cada 2 núcleos da IA) |
 | `VMS_AI_BATCH` | 0 (automático) | Imagens por chamada (8 na placa de vídeo, 4 no processador) |
-| `VMS_AI_GPUS` | (só a primeira) | Placas de vídeo usadas pela IA, ex.: `0,1` |
+| `VMS_AI_GPUS` | (escolhido na tela; senão a primeira) | Placas de vídeo usadas pela IA, ex.: `0,1` (tem prioridade sobre a tela) |
 | `VMS_AI_THREADS` | 0 (metade dos núcleos) | Núcleos do processador reservados para a IA |
 | `VMS_LPR_WORKERS` | 0 (automático) | Leitores de placas em paralelo |
 | `VMS_LPR_GPU` | auto | `0` força a leitura de placas no processador |
 | `VMS_IA_PROCESSO` | 1 | IA num processo separado (se cair ou travar, só ela reinicia). `0` roda a IA dentro do servidor, como nas versões anteriores |
 | `VMS_IA_TRAVADA_S` | 120 | Segundos com uma análise parada para considerar a IA travada e reiniciá-la |
 | `VMS_IA_MEMORIA_MAX_MB` | 0 (sem limite) | Memória do processo de IA que provoca um reinício controlado |
+| `VMS_IA_DISTRIBUIR` | 1 | Divide o detector entre as câmeras por prioridade quando a IA chega no limite. `0` volta ao comportamento antigo (todas ficam lentas por igual e as análises atrasam) |
 | `VMS_PLATE_COUNTRY` | BR | Correções de placa brasileira |
 | `VMS_PORT` | 8080 | Porta do servidor web |
 
@@ -166,9 +167,14 @@ Como o servidor aguenta muitas câmeras (versão 0.10):
   processador se a placa de vídeo falhar).
 - **Economia por movimento**: imagem parada não passa pelo detector (confere de novo a cada 2 s).
 - **Vídeo decodificado só no ritmo necessário**: sem ninguém assistindo, só os quadros que a IA usa.
-- **No limite, nada trava**: cada câmera passa a ser analisada menos vezes por segundo, por igual.
-  Configurações → **Desempenho da IA** mostra a carga, as análises pedidas e feitas por câmera, e
-  permite trocar para o modelo **Rápido** (3 a 4 vezes mais leve) sem reiniciar.
+- **No limite, nada trava e nada atrasa** (Etapa 6): a capacidade do detector é medida ao vivo e só 85%
+  dela é dividida entre as câmeras, por **prioridade** (alta, normal, baixa, nas regras da câmera). Cada
+  câmera tem uma cota do detector; a conferência de movimento continua no ritmo pedido e o detector roda na
+  hora quando a imagem muda e há cota. A fila fica curta e as análises saem sem atraso.
+  Configurações → **Desempenho da IA** mostra a carga, a capacidade, o pedido das câmeras, as análises e a
+  cota de cada câmera, **mede a capacidade** do servidor (imagens/s por lote, memória de vídeo por sessão,
+  quantas câmeras cabem em cada ritmo), escolhe as **placas de vídeo** e as sessões por placa, a carga
+  máxima, e permite trocar para o modelo **Rápido** (3 a 4 vezes mais leve) sem reiniciar.
 - **Disco**: além dos dias de retenção, o servidor mantém um espaço livre mínimo apagando as gravações
   mais antigas (conferido a cada 30 s, como um DVR/NVR).
 

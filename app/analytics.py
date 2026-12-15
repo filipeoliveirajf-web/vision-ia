@@ -25,6 +25,8 @@ MOTION_MIN = 6      # pixels mudados (numa miniatura 160x90) para considerar que
 DEFAULT_CONFIG = {
     "enabled": False,
     "fps": 5,
+    # Prioridade na divisão da IA quando o servidor chega no limite (app/ai/agenda.py): alta, normal ou baixa
+    "prioridade": "normal",
     "confidence": 0.45,
     "classes": ["pessoa", "carro", "moto", "onibus", "caminhao", "bicicleta"],
     "zones": [],
@@ -53,6 +55,8 @@ def merged_config(cfg: dict | None) -> dict:
         except (TypeError, ValueError):
             out["lpr"]["roi"] = None
     out["face"] = {**DEFAULT_CONFIG["face"], **(cfg or {}).get("face", {})}
+    if out.get("prioridade") not in ("alta", "normal", "baixa"):
+        out["prioridade"] = "normal"
     return out
 
 
@@ -62,17 +66,23 @@ class AIService:
     _lock = threading.Lock()
     _detector: Detector | None = None
     _plates = None
+    _rev = 0
 
     @classmethod
     def detector(cls) -> Detector:
         with cls._lock:
             wanted = desempenho.detector_model()
-            if cls._detector is not None and cls._detector.model_file != wanted:
-                # Modelo trocado em Configurações: o antigo termina o que estava fazendo e é descartado
+            rev = desempenho.revisao()
+            if cls._detector is not None and (cls._detector.model_file != wanted or cls._rev != rev):
+                # Modelo ou placas trocados em Configurações: o antigo termina o que estava fazendo e é descartado
                 cls._detector.close()
                 cls._detector = None
             if cls._detector is None:
+                from .ai.agenda import distribuidor
+
+                distribuidor.reiniciar_medicao()   # a capacidade medida ao vivo era do detector antigo
                 cls._detector = Detector(wanted)
+                cls._rev = rev
                 log.info("detector %s: %s, %d sessão(ões), lote até %d%s", wanted, cls._detector.provider,
                          cls._detector.plan.workers, cls._detector.engine.max_batch,
                          "" if cls._detector.batched else " (modelo sem lote)")
@@ -112,6 +122,22 @@ class AIService:
 
                     cls._plates = PlateService()
             return cls._plates
+
+
+def _detector_metrics():
+    d = AIService._detector
+    return d.engine.metrics() if d is not None else None
+
+
+def _configurar_distribuidor():
+    from .ai import capacidade
+    from .ai.agenda import distribuidor
+
+    distribuidor.configurar(metricas=_detector_metrics, carga_max=desempenho.carga_max,
+                            capacidade_medida=capacidade.capacidade_atual)
+
+
+_configurar_distribuidor()
 
 
 def _side(a, b, p) -> float:
@@ -211,7 +237,9 @@ class CameraAnalytics:
         self.cfg = merged_config(cfg)
 
     # ------------------------------------------------------------------ principal
-    def process(self, frame: np.ndarray):
+    def process(self, frame: np.ndarray, cota=None):
+        """Analisa um quadro. cota (app/ai/agenda.Cota): limita as execuções do detector desta câmera quando a
+        IA está no limite; sem ficha, reaproveita o último resultado (como numa imagem parada)."""
         cfg = self.cfg
         t0 = time.time()
         h, w = frame.shape[:2]
@@ -227,15 +255,17 @@ class CameraAnalytics:
                      and int(np.count_nonzero(cv2.absdiff(gray, ref) > MOTION_PIXEL)) < MOTION_MIN)
             if still:
                 detected = False
-            else:
-                self.motion_ref = gray
+        wanted = detected
+        if detected and cota is not None and self.last_dets is not None and not cota.pegar():
+            detected = False   # IA no limite e a cota desta câmera acabou: espera a próxima ficha
         if detected:
+            self.motion_ref = gray
             dets = AIService.detector().detect(frame, cfg["confidence"], set(cfg["classes"]) or None)
             self.last_dets, self.last_detect_t = dets, time.time()
             self.stats["detections"] += 1
         else:
             dets = self.last_dets
-        self.recent.append((time.time(), detected))
+        self.recent.append((time.time(), detected, wanted))
         tracks = [t for t in self.tracker.update(dets, w, h) if t.confirmed]
         overlay: list[dict] = []
 
@@ -305,11 +335,17 @@ class CameraAnalytics:
     def rates(self, window: float = 10.0) -> tuple[float, float]:
         """Análises por segundo e, delas, quantas rodaram o detector (as outras: imagem parada)."""
         now = time.time()
-        items = [d for t, d in list(self.recent) if now - t <= window]
+        items = [d for t, d, _ in list(self.recent) if now - t <= window]
         # Câmera analisada há pouco tempo (recém-ligada): divide pelo tempo desde que começou
         first = self.recent[0][0] if self.recent else now
         span = min(window, max(1.0, now - first))
         return round(len(items) / span, 2), round(sum(items) / span, 2)
+
+    def need_ratio(self, window: float = 10.0) -> float:
+        """Fração das análises em que a imagem mudou e o detector deveria rodar (com ou sem ficha da cota)."""
+        now = time.time()
+        items = [w for t, _, w in list(self.recent) if now - t <= window]
+        return sum(items) / len(items) if items else 1.0
 
     # ------------------------------------------------------------------ áreas
     def _zones(self, frame, tracks: list[Track], w, h, overlay):

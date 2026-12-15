@@ -100,6 +100,9 @@ LPR_GPU = os.environ.get("VMS_LPR_GPU", "auto")
 AI_PROCESS = os.environ.get("VMS_IA_PROCESSO", "1") != "0"
 # Lote rodando há mais que isto (segundos) = IA travada: o processo de IA é reiniciado
 AI_HANG_SECONDS = float(os.environ.get("VMS_IA_TRAVADA_S", "120"))
+# Distribuição da capacidade da IA entre as câmeras por prioridade (app/ai/agenda.py). 0 = cada câmera pede o seu
+# ritmo sem limite (comportamento antigo: no limite, todas ficam lentas e as análises atrasam)
+AI_SCHEDULER = os.environ.get("VMS_IA_DISTRIBUIR", "1") != "0"
 # Memória máxima do processo de IA (MB) antes de um reinício controlado (0 = sem limite)
 AI_MAX_MEMORY_MB = int(os.environ.get("VMS_IA_MEMORIA_MAX_MB", "0"))
 # Decodificação de vídeo pela placa de vídeo quando houver ("auto"); "none" desliga

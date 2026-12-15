@@ -189,3 +189,92 @@ Alterados: `app/ai/engine.py`, `app/ai/detector.py`, `app/ai/plates.py`, `app/ai
   junto com a distribuição de carga e os limites por placa.
 - O teste de modelo de veículos na instalação do pacote (`_selftest`) ainda roda no servidor (ação rara do
   administrador).
+
+## Etapa 6 — IA: distribuição da carga e limites por placa (concluída)
+
+### O que mudou
+
+- **Distribuidor de carga da IA** (`app/ai/agenda.py`). Antes, quando o detector chegava no limite, todas
+  as câmeras ficavam igualmente lentas e a fila do detector crescia: as análises saíam cada vez mais
+  atrasadas em relação ao vídeo (uma cerca virtual avisava segundos depois da invasão). Agora:
+  - a **capacidade do detector é medida ao vivo** (imagens por segundo ÷ fração do tempo ocupado, com
+    média móvel); antes de haver carga, vale a medição de capacidade (abaixo). Nada é presumido sobre a
+    placa de vídeo;
+  - só uma parte da capacidade é distribuída (**carga máxima**, padrão 85%, ajustável de 50% a 95%): a
+    fila fica curta e as análises saem sem atraso;
+  - cada câmera recebe uma **cota do detector** (a parte cara), dividida por **prioridade** (alta, normal,
+    baixa, pesos 4:2:1) com justiça máx-mín ponderada: ninguém recebe mais do que pediu, quem pede pouco é
+    atendido inteiro e as sobras vão para quem pediu mais. A demanda de cada câmera é o ritmo pedido vezes a
+    fração das análises em que a imagem mudou (economia por movimento);
+  - a cota é um **balde de fichas** por câmera: a conferência de movimento continua no ritmo pedido (quase
+    de graça) e, quando a imagem muda e há ficha, o detector roda na hora; sem ficha, a análise reaproveita
+    o último resultado. Sem a economia por movimento, o ritmo das análises passa a ser a própria cota (e a
+    câmera decodifica só o que vai analisar);
+  - cota mínima de uma imagem a cada 5 s: nenhuma câmera some da análise;
+  - câmeras sem imagem (fora do ar, conectando) não ocupam parte da capacidade;
+  - sem carga suficiente para medir, ou com folga, cada câmera recebe exatamente o que pediu (igual a antes).
+  - `VMS_IA_DISTRIBUIR=0` volta ao comportamento anterior (saída de emergência e comparação).
+- **Prioridade por câmera** nas regras de analíticos (Detecção geral → "Prioridade quando a IA estiver no
+  limite"). Campo novo `prioridade` na configuração de analíticos da câmera (JSON já existente; sem
+  mudança de banco: câmeras antigas ficam com "normal").
+- **Medição de capacidade** (`app/ai/capacidade.py`, botão "Medir capacidade" no Desempenho da IA, só
+  administradores). Cria as mesmas sessões do detector (mesmo modelo, placas e número de sessões) **no
+  processo de IA** e mede, para cada tamanho de lote, imagens por segundo, tempo do lote (mediana e 95%),
+  o tempo de uma imagem sozinha e a **memória de vídeo por sessão** em cada placa (nvidia-smi). Guarda em
+  `ia_capacidade.json` por modelo, acelerador e placas, registra se havia câmeras analisando (o resultado
+  sai menor que a capacidade livre) e calcula o **dimensionamento**: até quantas câmeras cabem a 1, 2, 5 e
+  10 análises por segundo, com e sem a economia por movimento observada.
+- **Limites por placa de vídeo** (Desempenho da IA): escolher quais placas NVIDIA a IA usa e quantas
+  sessões por placa (1 a 4; mais sessões, mais memória de vídeo — a medição mostra quanto cada sessão usa).
+  Trocar recria o detector sem reiniciar o servidor. `VMS_AI_GPUS` e `VMS_AI_WORKERS` no arquivo de
+  configuração continuam tendo prioridade (a tela mostra que estão definidos lá). Antes, usar uma segunda
+  placa exigia editar o arquivo de configuração.
+- **Painel**: capacidade do detector (ao vivo ou medida), pedido das câmeras e quanto está reservado,
+  aviso "IA no limite" com quantas câmeras tiveram o detector limitado; na tabela de câmeras, a prioridade,
+  as análises feitas / efetivas / pedidas e o detector por segundo com a cota.
+- **Teste de carga** (`scripts/teste_carga.py`): mede a espera na fila do detector (atraso das análises),
+  o uso do detector e o resultado por prioridade; opções `--prioridades 25,50,25`, `--sem-distribuicao` e
+  `--rotulo`.
+
+### Arquivos
+
+Novos: `app/ai/agenda.py`, `app/ai/capacidade.py`, `tests/test_agenda_ia.py`.
+Alterados: `app/camera.py`, `app/analytics.py`, `app/desempenho.py`, `app/ai/runtime.py`,
+`app/ai/trabalhador.py` (função `capacidade.medir` na lista), `app/config.py`, `app/main.py`,
+`web/app.js`, `web/cercas.js`, `web/style.css`, `scripts/teste_carga.py`, `docs/`.
+
+### Compatibilidade
+
+- Banco, licença e API existente sem mudança (rotas novas: `GET /api/ai/capacidade`,
+  `POST /api/ai/capacidade/medir`; campos novos em `/api/ai/settings` e no status).
+- Com folga, o comportamento é idêntico ao anterior (cada câmera no ritmo pedido).
+- Configurações antigas de desempenho (`desempenho.json`) continuam valendo; os campos novos têm padrão.
+
+### Testes realizados
+
+- `pytest`: suíte completa, 281 testes passando, com 25 testes novos: divisão por peso,
+  máx-mín, 128 câmeras gastando exatamente o orçamento, prioridade, imagem parada, cota mínima, saída de
+  câmeras, capacidade desconhecida/medida/ao vivo (suavização, sondagem), balde de fichas, análise sem
+  ficha reaproveitando o resultado, prioridade na configuração, configurações de carga e placas (validação,
+  recriação do detector), plano com placas e sessões escolhidas, medição no processador e **pelo botão no
+  processo de IA**, recusa de modelo fora da pasta, dimensionamento, permissão, e **duas câmeras reais com
+  a IA no limite** (a de prioridade alta fica com mais detector; a de baixa roda o detector só na cota e
+  continua conferindo a imagem; sem economia por movimento o ritmo vira a cota).
+- Teste de carga com prioridades, antes e depois: ver [desempenho/README.md](desempenho/README.md)
+  (espera na fila do detector de 540 ms para 227 ms; detector alta/baixa 2,7:1; análises de 2,79 para 4,22
+  por câmera). A primeira versão (dividir as análises) foi medida, saiu pior e foi trocada.
+- Painel conferido no navegador (capacidade, medição, dimensionamento, carga máxima, prioridade).
+- Correção encontrada pelos testes: câmeras sem imagem entravam na divisão e tiravam capacidade das outras.
+- Testes rodados no Linux; a CI do Windows roda a cada envio.
+
+### Pendências desta etapa (para as próximas)
+
+- Medir no servidor com a GTX 1660 (botão Medir capacidade e teste de carga com `--prioridades`): até agora
+  só processador. A medição já mostra a memória de vídeo por sessão para escolher as sessões por placa.
+- Um processo de IA por placa de vídeo: não foi necessário para dividir a carga (a fila única já reparte
+  entre as placas pela velocidade de cada uma) e fica para quando houver servidor com mais de uma placa.
+- Rostos e placas têm leitores próprios e não entram na divisão do detector (rostos já têm ritmo próprio
+  por câmera e fila limitada).
+- Visto em 1 de 5 rodadas da suíte completa (não se repetiu): `test_reproducao` (quadro de gravação em
+  horário sem gravação) respondeu 500 em vez de 404; código de gravações não alterado nesta etapa. Investigar
+  na Etapa 8 (provável número de câmera reaproveitado com gravações da câmera apagada).

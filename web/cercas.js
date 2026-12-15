@@ -550,9 +550,11 @@ routes["analiticos"] = async (params) => {
       <label class="inline"><input type="checkbox" data-k="enabled" ${cfg.enabled ? "checked" : ""}> Analíticos ligados nesta câmera</label>
       <div class="row"><label>Análises por segundo<input type="number" min="1" max="15" data-k="fps" value="${cfg.fps}"></label>
       <label>Confiança geral mínima<input type="number" min="0.1" max="0.95" step="0.05" data-k="confidence" value="${cfg.confidence}"></label></div>
+      <label title="Quando a IA do servidor chega no limite, as câmeras de prioridade alta continuam no ritmo pedido e as de prioridade baixa cedem primeiro">Prioridade quando a IA estiver no limite<select data-k="prioridade">
+        ${[["alta", "Alta: portaria, perímetro, áreas críticas"], ["normal", "Normal"], ["baixa", "Baixa: áreas internas, pouco movimento"]].map(([v, t]) => `<option value="${v}" ${(cfg.prioridade || "normal") === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
       <div><div class="muted">Tipos de objeto detectados</div><div id="gcls"></div></div>
       <p class="muted" style="font-size:12px;margin:0">Cada regra tem a sua própria sensibilidade e seus tipos de objeto, dentro do que for detectado aqui.</p></div>`);
-    bind(g, cfg, "enabled", Boolean); bind(g, cfg, "fps", (v) => Math.min(15, Math.max(1, Math.round(num(v, 5))))); bind(g, cfg, "confidence", (v) => num(v, 0.45));
+    bind(g, cfg, "enabled", Boolean); bind(g, cfg, "fps", (v) => Math.min(15, Math.max(1, Math.round(num(v, 5))))); bind(g, cfg, "confidence", (v) => num(v, 0.45)); bind(g, cfg, "prioridade");
     $("#gcls", g).append(clsChecks(cfg.classes, (v) => { cfg.classes = v; markDirty(); }));
     return g;
   }

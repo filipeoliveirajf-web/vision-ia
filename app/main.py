@@ -17,11 +17,13 @@ import numpy as np
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from . import acesso, auditoria, auth, config, contratos, db, desempenho, empresas, events, hardware, licenca, recorder, seguranca, stats
 from .acesso import need, need_any
 from .analytics import AIService, merged_config
+from .ai.agenda import distribuidor
+from .ai.engine import IAIndisponivel
 from .ai.runtime import plan as ai_plan, providers
 from .camera import manager
 from .stream import AsyncConsumer
@@ -1146,18 +1148,40 @@ def ai_status() -> dict:
         "detect_fps": round(detected, 1),
         # Câmeras recebendo menos de 70% das análises pedidas (servidor no limite)
         "behind": behind,
+        # Distribuição da capacidade entre as câmeras (app/ai/agenda.py)
+        "agenda": distribuidor.status(),
     }
 
 
 class AISettingsIn(BaseModel):
     model: str | None = None
     motion_saver: bool | None = None
+    carga_max: int | None = Field(None, ge=50, le=95)
+    gpus: list[int] | None = None
+    sessoes_por_placa: int | None = Field(None, ge=1, le=4)
+
+
+def _ai_gpus() -> list[dict]:
+    """Placas NVIDIA do servidor (nome, memória e uso agora) para escolher onde a IA roda."""
+    from .face.hardware import gpu_usage, inventory
+
+    usage = {g["index"]: g for g in gpu_usage()}
+    out = []
+    for i, g in enumerate(inventory()["nvidia"]):
+        u = usage.get(i, {})
+        out.append({"index": i, "name": u.get("name") or g.get("name", f"Placa {i}"),
+                    "mem_total_mb": u.get("mem_total_mb") or g.get("memory_mb"), "mem_used_mb": u.get("mem_used_mb"),
+                    "util": u.get("util"), "temp_c": u.get("temp_c")})
+    return out
 
 
 @app.get("/api/ai/settings")
 def get_ai_settings(_=need("dashboard.view")):
+    env = __import__("os").environ
     return {**desempenho.get(), "models": list(desempenho.MODELS),
-            "env_model": bool(__import__("os").environ.get("VMS_DETECTOR_MODEL"))}
+            "env_model": bool(env.get("VMS_DETECTOR_MODEL")),
+            "env_gpus": bool(config.AI_GPUS), "env_workers": bool(config.AI_WORKERS),
+            "accelerator": ai_plan().accelerator, "available_gpus": _ai_gpus()}
 
 
 @app.put("/api/ai/settings")
@@ -1165,11 +1189,51 @@ def put_ai_settings(body: AISettingsIn, ctx=need("settings.manage")):
     auditoria.log_action(ctx, "configuracao", "desempenho da IA", body.model_dump())
     if body.model is not None and body.model not in desempenho.MODELS:
         raise HTTPException(400, "Modelo desconhecido")
-    out = desempenho.update(model=body.model, motion_saver=body.motion_saver)
-    if body.model is not None and AIService._detector is not None:
-        # Troca o detector já na próxima análise (sem reiniciar o servidor)
+    if body.gpus is not None:
+        known = {g["index"] for g in _ai_gpus()}
+        if any(g not in known for g in body.gpus):
+            raise HTTPException(400, "Placa de vídeo não encontrada neste servidor")
+    rev = desempenho.revisao()
+    out = desempenho.update(model=body.model, motion_saver=body.motion_saver, carga_max=body.carga_max,
+                            gpus=body.gpus, sessoes_por_placa=body.sessoes_por_placa)
+    if (body.model is not None or desempenho.revisao() != rev) and AIService._detector is not None:
+        # Troca o detector (modelo ou placas) já na próxima análise, sem reiniciar o servidor
         threading.Thread(target=AIService.detector, daemon=True).start()
     return out
+
+
+@app.get("/api/ai/capacidade")
+def get_ai_capacity(_=need("dashboard.view")):
+    """Capacidade medida da IA, capacidade ao vivo e quantas câmeras cabem em cada ritmo de análise."""
+    from .ai import capacidade
+
+    st = ai_status()
+    ag = st["agenda"]
+    razao = st["detect_fps"] / st["done_fps"] if st["done_fps"] else 1.0
+    d = AIService._detector
+    atual = capacidade.para(d.model_file, d.provider, d.plan.devices) if d is not None else None
+    ultima = capacidade.ultima()
+    base = ag["capacidade"] or (atual or {}).get("capacidade") or 0.0
+    return {"medicao": atual, "ultima": ultima, "em_andamento": capacidade.em_andamento(),
+            "ao_vivo": ag["capacidade"] if ag["origem"] == "ao_vivo" else 0.0,
+            "razao_detector": round(razao, 2), "carga_max": ag["carga_max"],
+            "dimensionamento": capacidade.dimensionar(base, ag["carga_max"], razao)}
+
+
+@app.post("/api/ai/capacidade/medir")
+def measure_ai_capacity(ctx=need("settings.manage")):
+    """Mede quantas imagens por segundo o detector aguenta, como está configurado agora (leva alguns segundos)."""
+    from .ai import capacidade
+
+    st = ai_status()
+    det = st["engines"].get("detector") or {}
+    auditoria.log_action(ctx, "configuracao", "medição de capacidade da IA", {"cameras": st["cameras"]})
+    try:
+        return capacidade.medir(cameras_ativas=st["cameras"], uso_antes=float(det.get("utilization") or 0.0))
+    except capacidade.MedicaoEmAndamento as e:
+        raise HTTPException(409, str(e))
+    except IAIndisponivel as e:
+        raise HTTPException(503, f"Processo de IA indisponível: {e}")
 
 
 # ====================================================================== busca de câmeras na rede

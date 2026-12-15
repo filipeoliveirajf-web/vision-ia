@@ -370,7 +370,22 @@ class Sampler:
 
 
 # ---------------------------------------------------------------------- execução
-def configure(server: Server, cam_ids: list[int], n: int, cenario: str, fps_ia: float):
+PRIORIDADES = ("alta", "normal", "baixa")
+
+
+def prioridade_de(i: int, n: int, mix: list[float] | None) -> str:
+    """Prioridade da i-ésima de n câmeras, conforme as porcentagens de --prioridades (alta, normal, baixa)."""
+    if not mix:
+        return "normal"
+    acc = 0.0
+    for nome, pct in zip(PRIORIDADES, mix):
+        acc += pct / 100.0 * n
+        if i < round(acc):
+            return nome
+    return "baixa"
+
+
+def configure(server: Server, cam_ids: list[int], n: int, cenario: str, fps_ia: float, mix=None):
     """Liga as n primeiras câmeras com a configuração do cenário e desliga as outras."""
     analytics = cenario in ("analiticos", "completo")
     by = {c["id"]: c for c in server.http.get("/api/cameras").json()}
@@ -382,7 +397,8 @@ def configure(server: Server, cam_ids: list[int], n: int, cenario: str, fps_ia: 
         if bool(cam.get("enabled")) != want or not cam.get("record"):
             server.http.put(f"/api/cameras/{cid}", json=body).raise_for_status()
         if want:
-            cfg = {"enabled": analytics, "fps": fps_ia, "zones": [], "lines": [], "classes": ["pessoa", "carro", "moto"]}
+            cfg = {"enabled": analytics, "fps": fps_ia, "zones": [], "lines": [], "classes": ["pessoa", "carro", "moto"],
+                   "prioridade": prioridade_de(i, n, mix)}
             server.http.put(f"/api/cameras/{cid}/analytics", json=cfg).raise_for_status()
 
 
@@ -394,7 +410,7 @@ def statuses(server: Server, ids: list[int]) -> list[dict]:
 
 def run_step(server: Server, cam_ids: list[int], n: int, cenario: str, args) -> dict:
     ids = cam_ids[:n]
-    configure(server, cam_ids, n, cenario, args.analiticos_fps)
+    configure(server, cam_ids, n, cenario, args.analiticos_fps, args.mix)
     viewers = None
     if cenario == "ao_vivo_jpeg":
         viewers = Viewers(server, ids, "jpeg", args.mosaico_fps)
@@ -418,12 +434,19 @@ def run_step(server: Server, cam_ids: list[int], n: int, cenario: str, args) -> 
     if analytics and not args.cameras_arquivo:
         seconds = max(seconds, 60)  # o vídeo simulado dá a volta em 60 s (cenas com e sem movimento)
     # Mede em trechos de 10 s: o status das câmeras só mostra as análises dos últimos 10 s
-    sampler, parts, ia = Sampler(server.proc.pid), [], []
+    sampler, parts, ia, det, motor = Sampler(server.proc.pid), [], [], [], []
     t0 = time.time()
     for _ in range(max(1, round(seconds / 10))):
         parts.append(sampler.measure(10))
         if analytics:
-            ia.append([(s.get("analytics_fps") or [0, 0])[0] for s in statuses(server, ids)])
+            sts = statuses(server, ids)
+            ia.append([(s.get("analytics_fps") or [0, 0])[0] for s in sts])
+            det.append([(s.get("analytics_fps") or [0, 0])[1] for s in sts])
+            try:
+                a = server.http.get("/api/system").json()["ai"]
+                motor.append({"det": a["engines"].get("detector") or {}, "agenda": a.get("agenda") or {}})
+            except Exception:  # noqa: BLE001
+                pass
     elapsed = time.time() - t0
     m = merge(parts)
     st = statuses(server, ids)
@@ -446,6 +469,30 @@ def run_step(server: Server, cam_ids: list[int], n: int, cenario: str, args) -> 
         res["analiticos"] = {"fps_pedido": args.analiticos_fps, "fps_medio": round(sum(got) / n, 2),
                              "fps_minimo": round(min(got), 2), "total_por_segundo": round(sum(got), 1),
                              "ms_medio": round(sum(s.get("analytics_ms") or 0 for s in st) / n, 1)}
+        if motor:
+            dets = [m["det"] for m in motor if m["det"]]
+            ags = [m["agenda"] for m in motor if m["agenda"]]
+            mean = lambda xs: round(sum(xs) / len(xs), 2) if xs else 0.0  # noqa: E731
+            res["analiticos"].update({
+                # Espera na fila do detector: quanto a análise sai atrasada em relação ao quadro
+                "espera_fila_ms": mean([d.get("wait_ms", 0.0) for d in dets]),
+                "espera_fila_ms_pior": max((d.get("wait_ms", 0.0) for d in dets), default=0.0),
+                "lote_ms": mean([d.get("avg_ms", 0.0) for d in dets]),
+                "uso_detector": mean([d.get("utilization", 0.0) for d in dets]),
+                "distribuicao": bool(ags and ags[-1].get("ativo")),
+                "capacidade": ags[-1].get("capacidade") if ags else 0.0,
+                "limitado": any(a.get("limitado") for a in ags),
+            })
+        dets = [sum(x[i] for x in det) / len(det) for i in range(n)] if det else [0.0] * n
+        res["analiticos"]["detector_por_segundo"] = round(sum(dets), 1)
+        if args.mix:
+            por: dict = {}
+            for i, cid in enumerate(ids):
+                por.setdefault(prioridade_de(i, n, args.mix), []).append((got[i], dets[i]))
+            res["analiticos"]["por_prioridade"] = {
+                k: {"cameras": len(v), "fps_medio": round(sum(a for a, _ in v) / len(v), 2),
+                    "fps_minimo": round(min(a for a, _ in v), 2),
+                    "detector_medio": round(sum(d for _, d in v) / len(v), 2)} for k, v in por.items()}
     res["dentro_do_limite"], res["motivo"] = judge(res, args)
     log(f"   processador {res['cpu_sistema_pct']}% (servidor {res['cpu_servidor_nucleos']} núcleos), "
         f"memória {res['ram_servidor_mb']} MB, online {online}/{n}"
@@ -517,6 +564,11 @@ def report_md(data: dict) -> str:
                                  else f"direto {av['kbps_medio']} kbps, {av['cameras_sem_video']} sem vídeo")
         ia = r.get("analiticos")
         ias = f"{ia['fps_medio']}/{ia['fps_pedido']} (mín. {ia['fps_minimo']})" if ia else ""
+        if ia and "espera_fila_ms" in ia:
+            ias += f" · fila {ia['espera_fila_ms']} ms"
+        if ia and ia.get("por_prioridade"):
+            ias += " · detector/s por câmera: " + ", ".join(f"{k} {v.get('detector_medio', '?')}"
+                                                         for k, v in ia["por_prioridade"].items())
         g = r.get("gpu")
         gs = f"{g['uso_pct']}% · dec {g['decodificador_pct']}% · {g['vram_mb']} MB" if g else ""
         lines.append(f"| {r['cameras']} | {r['cenario']} | {r['cpu_sistema_pct']}% (pico {r['cpu_sistema_pico_pct']}%) | "
@@ -548,6 +600,10 @@ def main():
                     help="não testa quantidades maiores de um cenário que já passou do limite (padrão)")
     ap.add_argument("--testar-tudo", dest="parar_no_limite", action="store_false", help="testa todas as etapas mesmo acima do limite")
     ap.add_argument("--saida", default=str(ROOT / "docs" / "desempenho"), help="pasta do relatório")
+    ap.add_argument("--prioridades", default="", help="porcentagem de câmeras alta,normal,baixa (ex.: 25,50,25)")
+    ap.add_argument("--sem-distribuicao", action="store_true",
+                    help="desliga a distribuição da IA por prioridade (comportamento anterior, para comparar)")
+    ap.add_argument("--rotulo", default="", help="sufixo no nome do relatório (ex.: com-distribuicao)")
     ap.add_argument("--hwaccel", default=None, help="força a aceleração de vídeo do servidor de teste (ex.: cuda, none)")
     ap.add_argument("--sem-teste-hardware", action="store_true", help="não testa a aceleração por placa de vídeo antes")
     args = ap.parse_args()
@@ -566,6 +622,11 @@ def main():
     sim = None
     env_extra = {}
     env_extra["VMS_HWACCEL"] = args.hwaccel or "auto"
+    args.mix = [float(x) for x in args.prioridades.split(",")] if args.prioridades else None
+    if args.mix and (len(args.mix) != 3 or abs(sum(args.mix) - 100) > 0.5):
+        raise SystemExit("--prioridades precisa de 3 porcentagens (alta, normal, baixa) somando 100")
+    if args.sem_distribuicao:
+        env_extra["VMS_IA_DISTRIBUIR"] = "0"
     try:
         if args.cameras_arquivo:
             pares = []
@@ -620,11 +681,12 @@ def main():
                 "origem": "câmeras reais" if args.cameras_arquivo else "simulada (mediamtx, 1080p + 360p H.264 15 q/s)",
                 "parametros": {"etapas": etapas, "cenarios": cenarios, "analiticos_fps": args.analiticos_fps,
                                "mosaico_fps": args.mosaico_fps, "limite_cpu": args.limite_cpu,
-                               "aquecimento": args.aquecimento, "medicao": args.medicao},
+                               "aquecimento": args.aquecimento, "medicao": args.medicao,
+                               "prioridades": args.mix, "distribuicao": not args.sem_distribuicao},
                 "resultados": resultados, "capacidade": capacidade}
         out = Path(args.saida)
         out.mkdir(parents=True, exist_ok=True)
-        stamp = datetime.now().strftime("%Y%m%d_%H%M")
+        stamp = datetime.now().strftime("%Y%m%d_%H%M") + (f"_{args.rotulo}" if args.rotulo else "")
         (out / f"teste_carga_{stamp}.json").write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
         (out / f"teste_carga_{stamp}.md").write_text(report_md(data), encoding="utf-8")
         server.stop()
