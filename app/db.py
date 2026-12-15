@@ -580,22 +580,29 @@ def conn() -> sqlite3.Connection:
     return c
 
 
+def migrate(c: sqlite3.Connection):
+    """Cria o que falta e aplica as migrações (colunas novas e migrações de dados) na conexão dada.
+
+    Usado na inicialização e no teste de restauração (numa cópia do banco restaurada em pasta temporária)."""
+    c.executescript(SCHEMA)
+    for table, column, ddl in MIGRATIONS:
+        cols = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
+        if column not in cols:
+            c.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+    c.commit()
+    done = {r[0] for r in c.execute("SELECT key FROM settings WHERE key LIKE 'migracao:%'")}
+    for name, statements in DATA_MIGRATIONS:
+        if f"migracao:{name}" in done:
+            continue
+        for sql in statements:
+            c.execute(sql)
+        c.execute("INSERT INTO settings (key, value) VALUES (?, ?)", (f"migracao:{name}", str(time.time())))
+    c.commit()
+
+
 def init():
     with _write_lock:
-        conn().executescript(SCHEMA)
-        for table, column, ddl in MIGRATIONS:
-            cols = {r[1] for r in conn().execute(f"PRAGMA table_info({table})")}
-            if column not in cols:
-                conn().execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
-        conn().commit()
-        done = {r[0] for r in conn().execute("SELECT key FROM settings WHERE key LIKE 'migracao:%'")}
-        for name, statements in DATA_MIGRATIONS:
-            if f"migracao:{name}" in done:
-                continue
-            for sql in statements:
-                conn().execute(sql)
-            conn().execute("INSERT INTO settings (key, value) VALUES (?, ?)", (f"migracao:{name}", str(time.time())))
-        conn().commit()
+        migrate(conn())
 
 
 def query(sql: str, args: tuple = ()) -> list[dict]:

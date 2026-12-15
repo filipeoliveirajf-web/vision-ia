@@ -672,3 +672,126 @@ def test_painel_e_rotas_novas_na_interface(app_client, mm):
     login(app_client, *ADMIN)
     html = app_client.get("/").text
     assert "manutencao.js" in html
+
+
+# ------------------------------------------------------------------ teste de restauração (Etapa 7)
+def _zip_alterado(src: Path, dst: Path, troca: dict):
+    with zipfile.ZipFile(src) as a, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as b:
+        for n in a.namelist():
+            b.writestr(n, troca[n](a.read(n)) if n in troca else a.read(n))
+
+
+def test_teste_de_restauracao_ponta_a_ponta(app_client, mm):
+    """Backup com senha e câmera com senha cifrada: restaura em pasta temporária e confere tudo, sem tocar nos dados."""
+    from app import api_operacao, config, db, manutencao
+
+    login(app_client, *ADMIN)
+    cam = app_client.post("/api/cameras", json={"name": "Cam restauração", "record": False,
+                                                 "main_url": "rtsp://admin:Segr3do@192.0.2.77:554/x"})
+    assert cam.status_code == 200, cam.text
+    assert app_client.put("/api/backup/config", json={"ativo": True, "hora": "03:30", "manter": 14, "destino": "",
+                                                       "senha": "SenhaBackup2026"}).status_code == 200
+    from app.face import cripto
+
+    cripto._load()                                  # garante as chaves do cadastro facial (face_keys.json)
+    try:
+        name = app_client.post("/api/backup/agora").json()["ultimo"]["name"]
+        with zipfile.ZipFile(api_operacao.BACKUP_DIR / name) as z:
+            meta = json.loads(z.read("backup.json"))
+            assert "secret.key.enc" in z.namelist() and meta["tabelas"]["cameras"] >= 1
+        antes = db.one("SELECT COUNT(*) AS n FROM cameras")["n"]
+        r = app_client.post(f"/api/backups/{name}/testar-restauracao")
+        assert r.status_code == 200, r.text
+        d = r.json()
+        assert d["ok"], d
+        nomes = {c["nome"]: c for c in d["verificacoes"]}
+        assert {"Integridade completa do banco", "Linhas de cada tabela", "Migrações desta versão", "Chave de cifragem",
+                "Contratos dos clientes", "Licença", "Fotos do cadastro facial"} <= set(nomes)
+        assert nomes["Chave de cifragem"]["ok"] and not nomes["Chave de cifragem"]["detalhe"].startswith("0 ")
+        assert nomes["Licença"]["ok"] and nomes["Linhas de cada tabela"]["ok"] and nomes["Chaves do cadastro facial"]["ok"]
+        # dados em uso intactos e nada sobrando na pasta de dados
+        assert db.one("SELECT COUNT(*) AS n FROM cameras")["n"] == antes
+        assert not list(config.DATA_DIR.glob(".restauracao-teste-*"))
+        st = app_client.get("/api/backup/config").json()
+        assert st["restauracao_teste"]["ok"] and st["restauracao_problema"] is None
+        # sem teste bem-sucedido há mais de 35 dias: aviso
+        manutencao._set(manutencao.DRILL_KEY, {**st["restauracao_teste"], "ultimo_ok_ts": time.time() - 40 * 86400})
+        assert "40 dias" in app_client.get("/api/backup/config").json()["restauracao_problema"]
+        # só o superadministrador; caminho fora da pasta de backups é recusado
+        assert app_client.post("/api/backups/nao-existe.zip/testar-restauracao").status_code == 404
+        login(app_client, "sup_manut", "Senha2026ok")
+        assert app_client.post(f"/api/backups/{name}/testar-restauracao").status_code == 403
+    finally:
+        login(app_client, *ADMIN)
+        app_client.put("/api/backup/config", json={"ativo": True, "hora": "03:30", "manter": 14, "destino": "", "senha": ""})
+        app_client.delete(f"/api/cameras/{cam.json()['id']}")
+
+
+def test_teste_de_restauracao_pega_chave_trocada_e_linhas_faltando(app_client, mm, tmp_path):
+    import os
+
+    from app import api_operacao, manutencao
+
+    login(app_client, *ADMIN)
+    cam = app_client.post("/api/cameras", json={"name": "Cam chave trocada", "record": False,
+                                                 "main_url": "rtsp://admin:Outr4@192.0.2.78:554/x"}).json()
+    try:
+        from app.face import cripto
+
+        cripto._load()
+        name = app_client.post("/api/backup/agora").json()["ultimo"]["name"]
+        src = api_operacao.BACKUP_DIR / name
+        antes = len(_events("restauracao_falhou"))
+        chave = tmp_path / "chave.zip"
+        _zip_alterado(src, chave, {"secret.key": lambda b: os.urandom(32)})
+        d = manutencao.restore_drill(chave)
+        falhas = {c["nome"] for c in d["verificacoes"] if c["ok"] is False}
+        assert not d["ok"] and "Chave de cifragem" in falhas
+        assert "Chaves do cadastro facial" in falhas
+        assert len(_events("restauracao_falhou")) == antes + 1
+        assert "falhou" in app_client.get("/api/backup/config").json()["restauracao_problema"]
+
+        def mais_um_usuario(b):
+            meta = json.loads(b)
+            meta["tabelas"]["users"] += 1
+            return json.dumps(meta).encode()
+
+        linhas = tmp_path / "linhas.zip"
+        _zip_alterado(src, linhas, {"backup.json": mais_um_usuario})
+        d = manutencao.restore_drill(linhas)
+        assert not d["ok"] and "users" in next(c for c in d["verificacoes"] if c["nome"] == "Linhas de cada tabela")["detalhe"]
+        assert not manutencao.restore_drill(tmp_path / "nao-existe.zip")["ok"]
+        assert manutencao.restore_drill(src)["ok"]                    # o original continua bom
+    finally:
+        app_client.delete(f"/api/cameras/{cam['id']}")
+
+
+def test_backup_automatico_testa_a_restauracao_uma_vez_por_semana(app_client, mm):
+    from app import manutencao
+
+    manutencao._set(manutencao.DRILL_KEY, {})
+    r = manutencao.run_scheduled_backup("automático")
+    assert r["ok"] and r["restauracao_teste"] is True
+    r = manutencao.run_scheduled_backup("automático")
+    assert r["ok"] and "restauracao_teste" not in r                  # já testado nesta semana
+    assert "restauracao_teste" not in manutencao.run_scheduled_backup("manual por admin")
+
+
+def test_restauracao_pelo_terminal_continua_igual(app_client, mm, tmp_path, monkeypatch):
+    """A restauração real (serviço parado) usa as mesmas funções do teste: grava banco, chave, licença e fotos."""
+    from app import api_operacao, config
+
+    login(app_client, *ADMIN)
+    name = app_client.post("/api/backup/agora").json()["ultimo"]["name"]
+    src = api_operacao.BACKUP_DIR / name
+    dados = tmp_path / "dados"
+    dados.mkdir()
+    (dados / "vms.db").write_bytes(b"banco antigo")
+    monkeypatch.setattr(config, "DATA_DIR", dados)
+    monkeypatch.setattr(config, "DB_PATH", dados / "vms.db")
+    monkeypatch.setattr(config, "FACES_DIR", dados / "faces")
+    msg = api_operacao.restore(str(src))
+    assert "restaurado" in msg
+    assert (dados / "secret.key").exists() and (dados / "licenca.vlic").exists()
+    assert (dados / "vms.db").read_bytes()[:15] == b"SQLite format 3"
+    assert [p.read_bytes() for p in dados.glob("vms.antes-da-restauracao_*.db")] == [b"banco antigo"]

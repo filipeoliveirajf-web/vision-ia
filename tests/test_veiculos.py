@@ -535,8 +535,14 @@ def test_retencao_apaga_registros_e_imagens(app_client, vm):
     db.execute("UPDATE vehicle_sightings SET ts_last = ?, ts_first = ? WHERE id = ?", (old, old, row["id"]))
     f = IMAGES_DIR / row["crop_path"]
     assert f.exists()
+    db.execute("INSERT OR REPLACE INTO vehicle_registry_cache (plate, data, source, fetched_ts) VALUES (?,?,?,?)",
+               ("RET0A00", "{}", "teste", time.time() - 400 * 86400))
+    db.execute("INSERT OR REPLACE INTO vehicle_registry_cache (plate, data, source, fetched_ts) VALUES (?,?,?,?)",
+               ("RET0A01", "{}", "teste", time.time()))
     cleanup()
     assert not f.exists() and not db.one("SELECT id FROM vehicle_sightings WHERE id = ?", (row["id"],))
+    # cache vencido da consulta ao cadastro sai; o recente fica
+    assert {r["plate"] for r in db.query("SELECT plate FROM vehicle_registry_cache WHERE plate LIKE 'RET0A0%'")} == {"RET0A01"}
 
 
 def test_precisao_so_com_conferencia_humana(app_client, vm):

@@ -35,6 +35,7 @@ EVENT_TYPES = {
     "servico_falhou": "Serviço interno do servidor com problema",
     "servico_recuperado": "Serviço interno do servidor recuperado",
     "backup_falhou": "Backup não concluído",
+    "restauracao_falhou": "Teste de restauração do backup falhou",
     "atualizacao_revertida": "Atualização revertida automaticamente",
 }
 
@@ -45,7 +46,7 @@ SEVERITY = {
     "lotacao": "media", "permanencia": "media", "rosto_desconhecido": "media", "placa_monitorada": "media",
     "servidor_sobrecarga": "media", "processamento_atraso": "media", "licenca_vencendo": "media",
     "veiculo_divergencia": "media", "servico_falhou": "alta", "backup_falhou": "alta", "atualizacao_revertida": "alta",
-    "servico_recuperado": "baixa",
+    "restauracao_falhou": "alta", "servico_recuperado": "baixa",
     "linha": "baixa", "placa": "baixa", "rosto_conhecido": "baixa", "camera_online": "baixa",
 }
 ALERT_TYPES = [k for k, v in SEVERITY.items() if v == "alta"]
@@ -58,7 +59,7 @@ CATEGORY = {
     "camera_offline": "dispositivo", "camera_online": "dispositivo", "gravacao_falha": "dispositivo",
     "disco_cheio": "sistema", "servidor_sobrecarga": "sistema", "processamento_atraso": "sistema",
     "licenca_vencendo": "sistema", "servico_falhou": "sistema", "servico_recuperado": "sistema",
-    "backup_falhou": "sistema", "atualizacao_revertida": "sistema",
+    "backup_falhou": "sistema", "atualizacao_revertida": "sistema", "restauracao_falhou": "sistema",
 }
 CATEGORIES = {"seguranca": "Segurança", "lpr": "Vision LPR", "face": "Vision Face", "fluxo": "Vision Flow",
               "dispositivo": "Dispositivos", "sistema": "Sistema"}

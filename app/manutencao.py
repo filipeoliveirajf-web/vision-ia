@@ -35,6 +35,10 @@ STARTED = time.time()
 
 BACKUP_KEY = "backup:config"
 BACKUP_LAST = "backup:ultimo"
+DRILL_KEY = "backup:restauracao_teste"
+_SEALED = re.compile(r"enc\.v1\.[A-Za-z0-9_-]+")
+DRILL_EVERY_DAYS = 7        # teste automático de restauração depois do backup agendado
+DRILL_ALERT_DAYS = 35       # sem teste bem-sucedido há mais que isso: aviso no painel
 
 
 # ------------------------------------------------------------------ configuração guardada (tabela settings)
@@ -219,9 +223,20 @@ def backup_status() -> dict:
             problem = f"O último backup tem {int(age)} horas."
     else:
         problem = "O backup automático está desligado."
+    drill = _get(DRILL_KEY, {}) or None
+    ok_ts = (drill or {}).get("ultimo_ok_ts")
+    drill_problem = None
+    if cfg["ativo"] and last.get("ok"):
+        if drill and not drill.get("ok"):
+            drill_problem = f"O último teste de restauração falhou: {drill.get('erro') or 'veja os detalhes'}"
+        elif not ok_ts:
+            drill_problem = "Nenhum teste de restauração feito ainda."
+        elif time.time() - ok_ts > DRILL_ALERT_DAYS * 86400:
+            drill_problem = f"O último teste de restauração bem-sucedido tem {int((time.time() - ok_ts) // 86400)} dias."
     cfg = {k: v for k, v in cfg.items() if k != "senha_cifrada"}
     cfg["com_senha"] = bool(_get(BACKUP_KEY, DEFAULT_BACKUP).get("senha_cifrada"))
-    return {"config": cfg, "ultimo": last or None, "idade_horas": round(age, 1) if age is not None else None, "problema": problem}
+    return {"config": cfg, "ultimo": last or None, "idade_horas": round(age, 1) if age is not None else None, "problema": problem,
+            "restauracao_teste": drill, "restauracao_problema": drill_problem}
 
 
 @router.get("/api/servidor/painel")
@@ -354,6 +369,134 @@ def backup_verify(name: str, ctx=need("settings.manage")):
     return r
 
 
+def restore_drill(path: Path, passphrase: str | None = None) -> dict:
+    """Teste de restauração: restaura o backup numa pasta temporária (nunca nos dados em uso) e confere se a
+    instalação voltaria inteira: integridade completa do banco, migrações desta versão, chave de cifragem abrindo
+    os dados cifrados, assinaturas dos contratos, licença, fotos do cadastro facial e linhas de cada tabela."""
+    from . import api_operacao, contratos, licenca, seguranca
+
+    t0 = time.time()
+    out = {"arquivo": path.name, "ts": t0, "ok": False, "verificacoes": []}
+
+    def check(nome: str, ok: bool | None, detalhe: str = ""):
+        out["verificacoes"].append({"nome": nome, "ok": ok, "detalhe": detalhe})
+
+    try:
+        with tempfile.TemporaryDirectory(prefix=".restauracao-teste-", dir=config.DATA_DIR) as tmp:
+            tmp = Path(tmp)
+            dbf, faces = tmp / "vms.db", tmp / "faces"
+            with zipfile.ZipFile(path) as z:
+                names = z.namelist()
+                if "vms.db" not in names:
+                    raise ValueError("falta o banco de dados (vms.db)")
+                bad = z.testzip()
+                if bad:
+                    raise ValueError(f"arquivo corrompido dentro do zip: {bad}")
+                meta = json.loads(z.read("backup.json")) if "backup.json" in names else {}
+                if "secret.key.enc" in names and passphrase is None:
+                    passphrase = backup_passphrase()
+                key = api_operacao.open_key(z, passphrase, ask=False)
+                api_operacao.restore_files(z, key, tmp, dbf, faces)
+                photos = sum(1 for n in names if n.startswith("faces/") and n.endswith(".jpg"))
+            out["versao_backup"] = meta.get("versao")
+            check("Arquivos restaurados", True, f"banco de {dbf.stat().st_size // 1024} KB em pasta temporária")
+            con = sqlite3.connect(dbf)
+            try:
+                res = [r[0] for r in con.execute("PRAGMA integrity_check").fetchall()]
+                check("Integridade completa do banco", res == ["ok"], "ok" if res == ["ok"] else "; ".join(res[:3]))
+                counts = api_operacao.table_counts(dbf)
+                manifest = meta.get("tabelas")
+                if manifest:
+                    diff = [f"{t}: {n} → {counts.get(t)}" for t, n in manifest.items() if counts.get(t) != n]
+                    check("Linhas de cada tabela", not diff,
+                          f"{len(manifest)} tabelas, {sum(manifest.values())} linhas" if not diff else "; ".join(diff[:5]))
+                else:
+                    check("Linhas de cada tabela", None, "backup de versão anterior, sem manifesto para comparar")
+                try:
+                    con.row_factory = sqlite3.Row
+                    db.migrate(con)
+                    check("Migrações desta versão", True, f"aplicadas na cópia (backup da versão {meta.get('versao') or '?'})")
+                except sqlite3.Error as e:
+                    check("Migrações desta versão", False, str(e))
+                if key is None:
+                    check("Chave de cifragem", False, "o backup não tem a chave: senhas de câmeras não poderiam ser lidas")
+                else:
+                    sealed = []
+                    for sql in ("SELECT main_url AS v FROM cameras", "SELECT sub_url AS v FROM cameras",
+                                "SELECT mfa_secret AS v FROM users", "SELECT password AS v FROM recorders",
+                                "SELECT value AS v FROM settings"):
+                        try:
+                            for r in con.execute(sql):
+                                sealed += _SEALED.findall(r["v"] or "")
+                        except sqlite3.Error:
+                            pass
+                    closed = sum(1 for t in sealed if not seguranca.opens_with(key, t))
+                    check("Chave de cifragem", closed == 0,
+                          f"{len(sealed)} dado(s) cifrado(s) conferido(s)" if not closed
+                          else f"{closed} de {len(sealed)} dado(s) cifrado(s) não abrem com a chave do backup")
+                    fk = tmp / "face_keys.json"
+                    if fk.exists():
+                        from .face import cripto
+
+                        try:
+                            opened, total = cripto.keys_open_with(key, fk)
+                            check("Chaves do cadastro facial", opened == total,
+                                  f"{opened} de {total} chave(s) abrem com a chave do backup")
+                        except (ValueError, KeyError) as e:
+                            check("Chaves do cadastro facial", False, f"arquivo ilegível: {e}")
+                    rows = [dict(r) for r in con.execute("SELECT * FROM companies WHERE contract_sig IS NOT NULL")]
+                    wrong = [r["name"] for r in rows if contratos._sig(r, key) != r["contract_sig"]]
+                    check("Contratos dos clientes", not wrong,
+                          f"{len(rows)} assinatura(s) conferida(s)" if not wrong else "não conferem: " + ", ".join(wrong[:5]))
+            finally:
+                con.close()
+            lic = tmp / "licenca.vlic"
+            if lic.exists():
+                try:
+                    licenca.verify(json.loads(lic.read_text(encoding="utf-8")))
+                    check("Licença", True, "assinatura válida para esta instalação")
+                except licenca.LicenseError as e:
+                    check("Licença", None if "instalação" in str(e) else False, str(e))
+                except ValueError:
+                    check("Licença", False, "arquivo de licença ilegível")
+            else:
+                check("Licença", None, "o backup não tem arquivo de licença (instalação em avaliação)")
+            restored = len(list(faces.glob("*.jpg")))
+            check("Fotos do cadastro facial", restored == photos, f"{restored} de {photos}")
+    except (zipfile.BadZipFile, OSError, sqlite3.Error, ValueError) as e:
+        out["erro"] = str(e)[:300]
+    out["duracao_s"] = round(time.time() - t0, 2)
+    out["ok"] = "erro" not in out and all(c["ok"] is not False for c in out["verificacoes"])
+    if not out["ok"] and "erro" not in out:
+        out["erro"] = "; ".join(f"{c['nome']}: {c['detalhe']}" for c in out["verificacoes"] if c["ok"] is False)[:300]
+    prev = _get(DRILL_KEY, {}) or {}
+    _set(DRILL_KEY, {**out, "ultimo_ok_ts": t0 if out["ok"] else prev.get("ultimo_ok_ts")})
+    if not out["ok"]:
+        try:
+            events.record(None, "restauracao_falhou", "Teste de restauração do backup falhou", {"erro": out["erro"]})
+        except Exception:  # noqa: BLE001
+            pass
+    return out
+
+
+@router.post("/api/backups/{name}/testar-restauracao")
+def backup_restore_drill(name: str, ctx=need("settings.manage")):
+    from . import api_operacao
+
+    _superadmin(ctx)
+    p = (api_operacao.BACKUP_DIR / name).resolve()
+    if p.parent != api_operacao.BACKUP_DIR.resolve() or not p.exists():
+        raise HTTPException(404, "Backup não encontrado")
+    r = restore_drill(p)
+    auditoria.log_action(ctx, "backup", name, {"acao": "teste_restauracao", "ok": r["ok"]}, ok=r["ok"])
+    return r
+
+
+def _drill_due() -> bool:
+    ok_ts = (_get(DRILL_KEY, {}) or {}).get("ultimo_ok_ts")
+    return not ok_ts or time.time() - ok_ts > DRILL_EVERY_DAYS * 86400
+
+
 def run_scheduled_backup(note: str = "automático") -> dict:
     """Backup + verificação + cópia para o destino + retenção. Registra o resultado e avisa se falhar."""
     from . import api_operacao
@@ -376,6 +519,8 @@ def run_scheduled_backup(note: str = "automático") -> dict:
         for old in sorted(api_operacao.BACKUP_DIR.glob("vision-ia-backup_*.zip"))[:-int(cfg["manter"])]:
             old.unlink(missing_ok=True)
         last = {"ts": time.time(), "ok": True, "name": r["name"], "tamanho": r["size"], "verificado": True, "copiado_para": copy_to}
+        if note == "automático" and _drill_due():     # uma vez por semana, o backup do dia é restaurado em teste
+            last["restauracao_teste"] = restore_drill(path)["ok"]
     except Exception as e:  # noqa: BLE001
         log.exception("backup")
         last = {"ts": time.time(), "ok": False, "erro": str(e)[:300]}

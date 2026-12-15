@@ -39,14 +39,14 @@ LABELS = {"name": "Nome", "document": "CNPJ", "plan": "Plano", "price": "Valor",
 
 
 # ------------------------------------------------------------------ assinatura de integridade
-def _sig(row: dict) -> str:
+def _sig(row: dict, secret: bytes | None = None) -> str:
     data = {k: row.get(k) for k in SIGNED}
     if isinstance(data["modules"], list):
         data["modules"] = json.dumps(sorted(data["modules"]))
     if row.get("max_cameras_ia") is not None:   # campo novo: só entra quando definido (assinaturas antigas continuam válidas)
         data["max_cameras_ia"] = row["max_cameras_ia"]
     raw = json.dumps(data, sort_keys=True, ensure_ascii=False, default=str).encode()
-    return hmac.new(auth.SECRET, b"contrato:" + str(row["id"]).encode() + raw, hashlib.sha256).hexdigest()
+    return hmac.new(secret or auth.SECRET, b"contrato:" + str(row["id"]).encode() + raw, hashlib.sha256).hexdigest()
 
 
 def sign(cid: int):

@@ -38,8 +38,8 @@ def _master() -> bytes:
     return _key_file.read_bytes()
 
 
-def _derive(purpose: bytes) -> bytes:
-    return HKDF(algorithm=SHA256(), length=32, salt=b"vision-ia", info=purpose).derive(_master())
+def _derive(purpose: bytes, master: bytes | None = None) -> bytes:
+    return HKDF(algorithm=SHA256(), length=32, salt=b"vision-ia", info=purpose).derive(master or _master())
 
 
 _aes = AESGCM(_derive(b"credenciais"))
@@ -310,3 +310,17 @@ def seal_stored():
             db.execute("UPDATE recorders SET password = ? WHERE id = ?", (encrypt(r["password"]), r["id"]))
             n += 1
     return n
+
+
+def opens_with(master: bytes, value: str) -> bool:
+    """O valor cifrado abre com esta chave mestra? (teste de restauração: a chave do backup serve para o banco dele)"""
+    if not value or not value.startswith(PREFIX):
+        return True
+    raw = value[len(PREFIX):]
+    raw += "=" * (-len(raw) % 4)
+    try:
+        data = base64.urlsafe_b64decode(raw)
+        AESGCM(_derive(b"credenciais", master)).decrypt(data[:12], data[12:], b"vms")
+        return True
+    except Exception:  # noqa: BLE001
+        return False

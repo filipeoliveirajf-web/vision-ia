@@ -56,6 +56,7 @@ function mtAlertsPanel(d) {
   const b = d.backup;
   return panel("Alertas técnicos (7 dias)", "bell", `
     ${b.problema ? `<p style="color:var(--warn);font-size:13px;margin:0 0 8px">⚠ Backup: ${esc(b.problema)}</p>` : '<p class="muted" style="font-size:12px;margin:0 0 8px">Backup em dia.</p>'}
+    ${b.restauracao_problema ? `<p style="color:var(--warn);font-size:13px;margin:0 0 8px">⚠ Restauração: ${esc(b.restauracao_problema)}</p>` : ""}
     ${table([["ts", "Quando", mtWhen], ["title", "Alerta"], ["priority", "Prioridade", (v) => prioBadge(v)]], d.alertas, "Nenhum alerta técnico nos últimos 7 dias.")}`);
 }
 
@@ -124,8 +125,11 @@ routes["manutencao"] = async () => {
     const [b, list] = await Promise.all([api("/api/backup/config"), api("/api/backups")]);
     const c = b.config, u = b.ultimo;
     const p = panel("Backup", "folder", `
-      <p class="muted" style="font-size:13px;margin-top:0">Cada backup é <b>conferido</b> logo depois de feito (arquivo íntegro e banco abrindo). Inclui banco, chave de cifragem, licença e as chaves e fotos (cifradas) do cadastro facial. Com <b>senha do backup</b>, a chave de cifragem vai protegida por ela: sem a senha, o arquivo não revela senhas de câmeras nem dados biométricos. Guarde a senha em local seguro: sem ela o backup não pode ser restaurado. Para restaurar, use o atalho <b>Restaurar backup do Vision IA</b> com o serviço parado.</p>
+      <p class="muted" style="font-size:13px;margin-top:0">Cada backup é <b>conferido</b> logo depois de feito (arquivo íntegro e banco abrindo). Inclui banco, chave de cifragem, licença e as chaves e fotos (cifradas) do cadastro facial. Com <b>senha do backup</b>, a chave de cifragem vai protegida por ela: sem a senha, o arquivo não revela senhas de câmeras nem dados biométricos. Guarde a senha em local seguro: sem ela o backup não pode ser restaurado. Para restaurar, use o atalho <b>Restaurar backup do Vision IA</b> com o serviço parado.
+        <b>Testar restauração</b> restaura o backup numa pasta temporária (os dados em uso não são tocados) e confere banco, migrações, chave de cifragem, contratos, licença, fotos e as linhas de cada tabela; o backup automático faz esse teste sozinho uma vez por semana.</p>
       ${b.problema ? `<p style="color:var(--warn);font-size:13px">⚠ ${esc(b.problema)}</p>` : ""}
+      ${b.restauracao_problema ? `<p style="color:var(--warn);font-size:13px">⚠ ${esc(b.restauracao_problema)}</p>` : ""}
+      ${b.restauracao_teste ? `<div class="mt-box">Último teste de restauração: ${mtWhen(b.restauracao_teste.ts)} · ${b.restauracao_teste.ok ? '<span class="badge ok">restaurou inteiro</span>' : '<span class="badge danger">falhou</span>'} <small class="muted">${esc(b.restauracao_teste.arquivo || "")}</small></div>` : ""}
       ${u ? `<div class="mt-box">Último: ${mtWhen(u.ts)} · ${u.ok ? `<span class="badge ok">verificado</span> ${fmtBytes(u.tamanho)}${u.copiado_para ? ` · copiado para <code>${esc(u.copiado_para)}</code>` : ""}` : `<span class="badge danger">falhou</span> ${esc(u.erro || "")}`}</div>` : ""}
       <form id="mt-bf" class="mt-form">
         <label class="inline"><input type="checkbox" name="ativo" ${c.ativo ? "checked" : ""}> Backup automático diário</label>
@@ -138,7 +142,7 @@ routes["manutencao"] = async () => {
       </form>
       <div class="row-actions" style="margin:10px 0"><button class="primary" id="mt-bnow">Fazer backup agora</button></div>
       ${table([["name", "Arquivo"], ["ts", "Data", (v) => mtWhen(v)], ["size", "Tamanho", fmtBytes],
-        ["name", "", (n) => `<button class="btn" data-ver="${esc(n)}">Verificar</button> <a href="/api/backups/${encodeURIComponent(n)}" download>Baixar</a>`]], list.slice(0, 8), "Nenhum backup ainda.")}
+        ["name", "", (n) => `<button class="btn" data-ver="${esc(n)}">Verificar</button> <button class="btn" data-drill="${esc(n)}">Testar restauração</button> <a href="/api/backups/${encodeURIComponent(n)}" download>Baixar</a>`]], list.slice(0, 8), "Nenhum backup ainda.")}
       <div id="mt-vr" class="muted" style="font-size:12px;margin-top:8px"></div>`);
     $("#mt-bk", el).replaceChildren(p);
     paintIcons(p);
@@ -157,6 +161,19 @@ routes["manutencao"] = async () => {
       await loadBackup();
     });
     p.addEventListener("click", async (e) => {
+      const d = e.target.closest("[data-drill]");
+      if (d) {
+        d.disabled = true; d.textContent = "Restaurando em teste…";
+        try {
+          const r = await api(`/api/backups/${encodeURIComponent(d.dataset.drill)}/testar-restauracao`, { method: "POST" });
+          const mark = (ok) => (ok === true ? '<span class="badge ok">ok</span>' : ok === false ? '<span class="badge danger">falhou</span>' : '<span class="badge">aviso</span>');
+          $("#mt-vr", p).innerHTML = `${r.ok ? '<span class="badge ok">Restaurou inteiro</span>' : '<span class="badge danger">Restauração com problema</span>'} ${esc(r.arquivo)} em ${r.duracao_s} s${r.erro ? `: ${esc(r.erro)}` : ""}
+            <ul style="margin:6px 0 0;padding-left:18px">${(r.verificacoes || []).map((c) => `<li>${mark(c.ok)} <b>${esc(c.nome)}</b> ${esc(c.detalhe || "")}</li>`).join("")}</ul>`;
+          toast(r.ok ? "Teste de restauração concluído" : "O teste de restauração encontrou problemas");
+        } catch (err) { showError(err); }
+        d.disabled = false; d.textContent = "Testar restauração";
+        return;
+      }
       const b = e.target.closest("[data-ver]");
       if (!b) return;
       try {

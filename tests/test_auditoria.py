@@ -54,7 +54,21 @@ def test_retention_by_company_and_default(app_client):
                    (ids[(age, comp)], now, "comentario", "x"))
         db.execute("INSERT INTO plate_passages (ts, company_id, plate) VALUES (?,?,?)",
                    (now - age * 86400, comp, "RET1A23"))
+    for age, comp, keep in ((400, None, 0), (400, None, 1), (40, cid, 0), (20, cid, 0)):
+        db.execute("INSERT INTO markers (id, camera_id, camera_name, company_id, ts, username, title, keep, created_at) "
+                   "VALUES (?,?,?,?,?,?,?,?,?)", (f"ret-{age}-{comp}-{keep}", 1, "Cam", comp, now - age * 86400,
+                                                  "op", "retenção teste", keep, now))
+    for age in (10, 800):
+        db.execute("INSERT INTO exports (ts, username, kind, camera_ids, camera_names, start_ts, end_ts) "
+                   "VALUES (?,?,?,?,?,?,?)", (now - age * 86400, "ret_export", "mp4", "[1]", '["Cam"]', 0, 1))
     saude.prune_operational(now)
+    # marcador com "manter" fica (evidência guardada de propósito); os outros seguem o prazo dos eventos
+    assert {r["id"] for r in db.query("SELECT id FROM markers WHERE title = 'retenção teste'")} == \
+        {"ret-400-None-1", f"ret-20-{cid}-0"}
+    # histórico de exportações segue o prazo da auditoria (730 dias)
+    assert db.one("SELECT COUNT(*) AS n FROM exports WHERE username = 'ret_export'")["n"] == 1
+    db.execute("DELETE FROM markers WHERE title = 'retenção teste'")
+    db.execute("DELETE FROM exports WHERE username = 'ret_export'")
     left = {r["id"] for r in db.query("SELECT id FROM events WHERE title = 'retenção teste'")}
     assert left == {ids[(10, None)], ids[(20, cid)]}
     # anotações saem junto com o evento (ON DELETE CASCADE)

@@ -791,6 +791,9 @@ def cleanup():
                 (IMAGES_DIR / p).unlink(missing_ok=True)
     n = db.execute("DELETE FROM vehicle_sightings WHERE ts_last < ?", (cutoff,))
     db.execute("DELETE FROM vehicle_failures WHERE ts < ?", (time.time() - 30 * 86400,))
+    # Cache da consulta ao cadastro de veículos: vencido não serve mais (é consultado de novo) e é dado pessoal
+    db.execute("DELETE FROM vehicle_registry_cache WHERE fetched_ts < ?",
+               (time.time() - int(cfg["registry_api"]["ttl_days"]) * 86400,))
     for d in IMAGES_DIR.glob("*") if IMAGES_DIR.exists() else []:
         if d.is_dir() and not any(d.iterdir()):
             d.rmdir()

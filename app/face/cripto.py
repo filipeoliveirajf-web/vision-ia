@@ -51,6 +51,23 @@ def _load():
             _new_key_locked()
 
 
+def keys_open_with(master: bytes, keys_file) -> tuple[int, int]:
+    """Quantas chaves faciais do arquivo abrem com esta chave mestra (teste de restauração do backup)."""
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM as _A
+
+    kek = _A(seguranca._derive(b"vision-face-kek", master))
+    data = json.loads(keys_file.read_text(encoding="utf-8"))
+    ok = 0
+    for ver, wrapped in data.get("keys", {}).items():
+        raw = base64.b64decode(wrapped)
+        try:
+            kek.decrypt(raw[:12], raw[12:], b"face-key-" + ver.encode())
+            ok += 1
+        except Exception:  # noqa: BLE001
+            pass
+    return ok, len(data.get("keys", {}))
+
+
 def _save_locked(raw_keys: dict[int, bytes] | None = None):
     data = json.loads(KEYS_FILE.read_text(encoding="utf-8")) if KEYS_FILE.exists() else {"keys": {}}
     if raw_keys:

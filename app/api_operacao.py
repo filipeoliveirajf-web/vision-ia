@@ -750,6 +750,19 @@ def unwrap_key(blob: bytes, passphrase: str) -> bytes:
         raise ValueError("senha do backup incorreta") from None
 
 
+def table_counts(db_file: Path) -> dict[str, int]:
+    """Linhas de cada tabela (manifesto do backup: o teste de restauração confere se voltou tudo)."""
+    import sqlite3
+
+    con = sqlite3.connect(db_file)
+    try:
+        names = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table' "
+                                           "AND name NOT LIKE 'sqlite_%' ORDER BY name")]
+        return {n: con.execute(f'SELECT COUNT(*) FROM "{n}"').fetchone()[0] for n in names}
+    finally:
+        con.close()
+
+
 def make_backup(note: str = "", keep: int = 14) -> dict:
     """Cópia consistente do banco + chave de cifragem + licença + chaves e fotos do cadastro facial.
 
@@ -770,6 +783,7 @@ def make_backup(note: str = "", keep: int = 14) -> dict:
         dst.close()
         src.close()
     path = BACKUP_DIR / name
+    manifest = table_counts(tmp_db)
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         z.write(tmp_db, "vms.db")
         key = config.DATA_DIR / "secret.key"
@@ -786,7 +800,8 @@ def make_backup(note: str = "", keep: int = 14) -> dict:
         for f in config.FACES_DIR.glob("*.jpg"):
             z.write(f, f"faces/{f.name}")
         z.writestr("backup.json", json.dumps({"versao": config.VERSION, "criado": time.time(), "nota": note,
-                                              "chave_protegida": bool(passphrase)}, ensure_ascii=False))
+                                              "chave_protegida": bool(passphrase), "tabelas": manifest},
+                                             ensure_ascii=False))
     tmp_db.unlink(missing_ok=True)
     # Mantém os 14 mais recentes
     olds = sorted(BACKUP_DIR.glob("vision-ia-backup_*.zip"))[:-max(1, keep)]
@@ -824,6 +839,43 @@ def backup_download(name: str, ctx=need("settings.manage")):
     return FileResponse(p, media_type="application/zip", filename=name)
 
 
+def open_key(z: zipfile.ZipFile, passphrase: str | None = None, ask: bool = True) -> bytes | None:
+    """Chave de cifragem guardada no backup (abre secret.key.enc com a senha do backup)."""
+    names = z.namelist()
+    if "secret.key.enc" in names:
+        if passphrase is None:
+            passphrase = os.environ.get("VISION_BACKUP_SENHA")
+        if passphrase is None and ask:
+            import getpass
+
+            passphrase = getpass.getpass("Senha do backup: ")
+        if passphrase is None:
+            raise ValueError("o backup é protegido por senha e nenhuma senha foi informada")
+        return unwrap_key(z.read("secret.key.enc"), passphrase)
+    if "secret.key" in names:
+        return z.read("secret.key")
+    return None
+
+
+def restore_files(z: zipfile.ZipFile, key: bytes | None, data_dir: Path, db_path: Path, faces_dir: Path):
+    """Grava o conteúdo do backup nas pastas dadas: as da instalação (restauração) ou temporárias (teste)."""
+    import shutil
+
+    names = z.namelist()
+    with z.open("vms.db") as src, open(db_path, "wb") as dst:
+        shutil.copyfileobj(src, dst, 1 << 20)
+    if key is not None:
+        (data_dir / "secret.key").write_bytes(key)
+    for extra in EXTRAS:
+        if extra in names:
+            (data_dir / extra).write_bytes(z.read(extra))
+    faces_dir.mkdir(parents=True, exist_ok=True)
+    for n in names:
+        name = Path(n).name  # só o nome: um zip adulterado não escreve fora da pasta
+        if n.startswith("faces/") and name.endswith(".jpg") and name not in ("", ".", ".."):
+            (faces_dir / name).write_bytes(z.read(n))
+
+
 def restore(zip_path: str, passphrase: str | None = None) -> str:
     """Restauração pelo terminal (serviço parado): vision_ia.py --restaurar arquivo.zip.
 
@@ -831,40 +883,19 @@ def restore(zip_path: str, passphrase: str | None = None) -> str:
     import shutil
 
     with zipfile.ZipFile(zip_path) as z:
-        names = z.namelist()
-        if "vms.db" not in names:
+        if "vms.db" not in z.namelist():
             raise SystemExit("Arquivo não é um backup do Vision IA (falta vms.db)")
-        key = None
-        if "secret.key.enc" in names:
-            if passphrase is None:
-                passphrase = os.environ.get("VISION_BACKUP_SENHA")
-            if passphrase is None:
-                import getpass
-
-                passphrase = getpass.getpass("Senha do backup: ")
-            try:
-                key = unwrap_key(z.read("secret.key.enc"), passphrase)
-            except ValueError as e:
-                raise SystemExit(f"Não foi possível abrir o backup: {e}") from None
-        elif "secret.key" in names:
-            key = z.read("secret.key")
+        try:
+            key = open_key(z, passphrase)
+        except ValueError as e:
+            raise SystemExit(f"Não foi possível abrir o backup: {e}") from None
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         if config.DB_PATH.exists():
             shutil.copy2(config.DB_PATH, config.DATA_DIR / f"vms.antes-da-restauracao_{stamp}.db")
         for suffix in ("-wal", "-shm"):
             p = config.DB_PATH.with_name(config.DB_PATH.name + suffix)
             p.unlink(missing_ok=True)
-        with z.open("vms.db") as src, open(config.DB_PATH, "wb") as dst:
-            shutil.copyfileobj(src, dst)
-        if key is not None:
-            (config.DATA_DIR / "secret.key").write_bytes(key)
-        for extra in EXTRAS:
-            if extra in names:
-                (config.DATA_DIR / extra).write_bytes(z.read(extra))
-        for n in names:
-            name = Path(n).name  # só o nome: um zip adulterado não escreve fora da pasta
-            if n.startswith("faces/") and name.endswith(".jpg") and name not in ("", ".", ".."):
-                (config.FACES_DIR / name).write_bytes(z.read(n))
+        restore_files(z, key, config.DATA_DIR, config.DB_PATH, config.FACES_DIR)
     return f"Backup restaurado. O banco anterior foi guardado como vms.antes-da-restauracao_{stamp}.db"
 
 

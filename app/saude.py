@@ -351,8 +351,9 @@ def _batched(sql_where: str, table: str, args: tuple):
 
 
 def prune_operational(now: float | None = None) -> dict:
-    """Retenção dos dados operacionais: eventos e evidências pelo prazo de cada empresa (ou o padrão do
-    servidor), passagens e correções de placas, contagens e auditoria."""
+    """Retenção dos dados operacionais: eventos (com notas e imagens) e marcadores sem "manter" pelo prazo de cada
+    empresa (ou o padrão do servidor), passagens e correções de placas, contagens, auditoria e histórico de
+    exportações."""
     now = now or time.time()
     out = {"eventos": 0}
     default = config.EVENT_RETENTION_DAYS
@@ -367,14 +368,21 @@ def prune_operational(now: float | None = None) -> dict:
         _batched("ts < ?" + (f" AND (company_id IS NULL OR company_id NOT IN ({','.join('?' * len(skip))}))" if skip else ""),
                  "plate_passages", (cut, *skip))
         _batched("ts < ?", "plate_corrections", (cut,))
+        # Marcadores sem "manter gravação": seguem o prazo dos eventos. Os marcados para manter são evidência
+        # guardada de propósito e só saem quando alguém os exclui (ver docs/LGPD_MAPA_DE_DADOS.md).
+        _batched("keep = 0 AND ts < ?" + (f" AND (company_id IS NULL OR company_id NOT IN ({','.join('?' * len(skip))}))"
+                                          if skip else ""), "markers", (cut, *skip))
     for cid, days in custom.items():
         cut = now - int(days) * 86400
         out["eventos"] += _delete_events("company_id = ? AND ts < ?", (cid, cut))
         _batched("company_id = ? AND ts < ?", "plate_passages", (cid, cut))
+        _batched("company_id = ? AND keep = 0 AND ts < ?", "markers", (cid, cut))
     if config.COUNT_RETENTION_DAYS > 0:
         _batched("bucket < ?", "counts", (int(now - config.COUNT_RETENTION_DAYS * 86400),))
     if config.AUDIT_RETENTION_DAYS > 0:
         _batched("ts < ?", "audit", (now - config.AUDIT_RETENTION_DAYS * 86400,))
+        # Histórico de exportações (quem exportou o quê, de qual IP): cadeia de custódia, mesmo prazo da auditoria
+        _batched("ts < ?", "exports", (now - config.AUDIT_RETENTION_DAYS * 86400,))
     return out
 
 
