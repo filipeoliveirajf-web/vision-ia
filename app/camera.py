@@ -49,6 +49,8 @@ class CameraWorker:
         self.decoding = False
         self.last_check = 0.0
         self.record_enabled = bool(cam["record"])
+        self.direct_viewers = 0  # ao vivo direto (vídeo sem recodificar) sendo assistido agora
+        self.codecs: dict[str, str] = {}  # endereço -> codec (h264/hevc), lido na verificação da câmera
         self.analytics = CameraAnalytics(self.id, self.name, json.loads(cam["analytics"] or "{}"))
         self.analytics.hd_source = self._hd_for_plates
 
@@ -69,16 +71,24 @@ class CameraWorker:
         self.ai_thread = threading.Thread(target=self._ai_loop, name=f"ai-{self.id}", daemon=True)
         # Fluxo principal: uma conexão só, para gravação, HD e leitura de placas
         self.main = MainStream(self.id, self.main_url, self.record_enabled)
+        # Fluxo extra: também uma conexão só, para os analíticos, os quadros pequenos e o ao vivo direto.
+        # Só conecta enquanto alguém usa (sem gravação, fecha sozinho depois de alguns segundos sem uso).
+        self.sub = MainStream(self.id, self.sub_url, False, label="extra") \
+            if self.sub_url and self.sub_url != self.main_url else None
 
     # ------------------------------------------------------------------ ciclo de vida
     def start(self):
         self.reader.start()
         self.ai_thread.start()
         self.main.start()
+        if self.sub:
+            self.sub.start()
 
     def stop(self):
         self.stop_event.set()
         threading.Thread(target=self.main.stop, daemon=True).start()
+        if self.sub:
+            threading.Thread(target=self.sub.stop, daemon=True).start()
         with self.cond:
             self.cond.notify_all()
 
@@ -105,7 +115,7 @@ class CameraWorker:
 
     def _standby_check(self):
         """Em espera: só confere de tempos em tempos se a câmera responde (sem decodificar vídeo)."""
-        if self.main.alive:  # a gravação está recebendo vídeo: a câmera está no ar
+        if self.main.alive or (self.sub and self.sub.alive):  # recebendo vídeo (gravação ou ao vivo direto)
             self.live_error = ""
             self.seen_ts = time.time()
             self._mark_online()
@@ -119,6 +129,8 @@ class CameraWorker:
         self.last_check = time.time()
         info, err = probe(self.view_url)
         if info:
+            if info.get("codec_name"):
+                self.codecs[self.view_url] = info["codec_name"]
             self.live_error = ""
             self.resolution = (int(info.get("width") or 0), int(info.get("height") or 0)) if not self.resolution[0] else self.resolution
             self.seen_ts = time.time()
@@ -130,7 +142,22 @@ class CameraWorker:
         if self.view_url == self.main_url:
             # Sem fluxo extra: a imagem vem da mesma conexão da gravação
             return StreamReader(self.main, max_width=1920, max_fps=fps)
+        if self.sub and self.view_url == self.sub.url:
+            # Fluxo extra: a mesma conexão serve os analíticos e o ao vivo direto no navegador
+            return StreamReader(self.sub, max_width=1280, max_fps=fps)
         return FFmpegReader(self.view_url, max_width=1280, max_fps=fps)
+
+    # ------------------------------------------------------------------ ao vivo direto (sem recodificar)
+    def ts_source(self, hd: bool = False) -> MainStream:
+        """Fluxo repassado ao navegador: o extra (leve) ou o principal (HD, ou quando o extra falhou)."""
+        if hd or not self.sub or self.view_url == self.main_url:
+            return self.main
+        return self.sub
+
+    def codec(self, hd: bool = False) -> str:
+        """Codec do vídeo direto (h264/hevc; "" enquanto não se sabe)."""
+        src = self.ts_source(hd)
+        return src.codec or self.codecs.get(src.url, "")
 
     def _read_loop(self):
         backoff = 1
@@ -381,6 +408,10 @@ class CameraWorker:
             "hd_active": self.hd_ready() and self.view_url != self.main_url,
             "decoding": self.decoding,
             "hd_error": self.hd_error,
+            # Ao vivo direto no navegador: codec de cada fluxo (o navegador confere se consegue tocar)
+            "codec_sd": self.codec(False),
+            "codec_hd": self.codec(True),
+            "direct_viewers": self.direct_viewers,
             "analytics_ms": round(self.analytics.stats["last_ms"], 1),
             # Análises por segundo de fato (pedido x conseguido) e quantas passaram pelo detector
             "analytics_fps": self.analytics.rates() if self.analytics.cfg.get("enabled") else None,

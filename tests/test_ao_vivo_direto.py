@@ -1,0 +1,214 @@
+"""Ao vivo direto: vídeo da câmera repassado ao navegador sem decodificar nem gerar JPEG (Etapa 4)."""
+import json
+import subprocess
+import time
+
+import pytest
+from starlette.websockets import WebSocketDisconnect
+
+from conftest import login, new_user
+
+
+def _video(path, codec="libx264", size="640x360", seconds=6):
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                    f"testsrc2=size={size}:rate=15", "-t", str(seconds), "-c:v", codec, "-preset", "ultrafast",
+                    "-g", "15", *(["-x265-params", "log-level=error"] if codec == "libx265" else []), str(path)],
+                   check=True)
+    return path
+
+
+def _ts(codec: str) -> bytes:
+    return subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=5", "-t", "1",
+                           "-c:v", codec, *(["-x265-params", "log-level=error"] if codec == "libx265" else []),
+                           "-f", "mpegts", "-"], capture_output=True, check=True).stdout
+
+
+@pytest.mark.parametrize("codec,expected", [("libx264", "h264"), ("libx265", "hevc")])
+def test_pmt_codec(codec, expected):
+    from app.stream import PMT_PID, TS, pmt_codec
+
+    data = _ts(codec)
+    packets = [data[i:i + TS] for i in range(0, len(data), TS)]
+    pmt = next(p for p in packets if ((p[1] & 0x1F) << 8 | p[2]) == PMT_PID)
+    assert pmt_codec(pmt) == expected
+    assert pmt_codec(packets[-1]) == ""  # pacote de vídeo não é PMT
+
+
+def test_async_consumer_drops_when_slow_and_resumes():
+    """Quem assiste lento demais não acumula: a fila é esvaziada e retoma (sem travar a câmera)."""
+    import asyncio
+    import queue
+
+    from app.stream import AsyncConsumer, _clear
+
+    async def run():
+        c = AsyncConsumer(maxsize=3)
+        for i in range(3):
+            c.q.put_nowait(b"%d" % i)
+        with pytest.raises(queue.Full):
+            c.q.put_nowait(b"x")
+        _clear(c.q)                 # o que o MainStream faz ao encher
+        c.q.put_nowait(b"novo")
+        c.q.put_nowait(None)        # fim (unsubscribe) sempre entra
+        await asyncio.sleep(0)
+        got = [await c.q.get()]
+        got += c.q.get_ready()
+        return got
+
+    assert asyncio.run(run()) == [b"novo", None]
+
+
+def _forget_camera(client, cid):
+    """Remove a câmera e o que os analíticos dela registraram (não interfere nos testes do painel)."""
+    from app import atividade, db
+
+    client.delete(f"/api/cameras/{cid}")
+    time.sleep(0.5)  # o laço de análise termina a última análise
+    with atividade._lock:
+        for k in [k for k in atividade._pending if k[0] == cid]:
+            del atividade._pending[k]
+    db.execute("DELETE FROM atividade_ia WHERE camera_id = ?", (cid,))
+
+
+@pytest.fixture
+def file_camera(admin, full_license, tmp_path):
+    main = _video(tmp_path / "principal.mp4", size="1280x720")
+    sub = _video(tmp_path / "extra.mp4")
+    r = admin.post("/api/cameras", json={"name": "Direta", "main_url": str(main), "sub_url": str(sub), "record": False})
+    assert r.status_code == 200, r.text
+    cid = r.json()["id"]
+    yield cid
+    _forget_camera(admin, cid)
+
+
+def _receive_ts(ws, minimum=188 * 50, timeout=25):
+    data, t0 = b"", time.time()
+    while len(data) < minimum and time.time() - t0 < timeout:
+        data += ws.receive_bytes()
+    return data
+
+
+@pytest.mark.parametrize("hd", [False, True])
+def test_live_ts_streams_mpegts_without_decoding(admin, file_camera, hd):
+    from app.camera import manager
+
+    w = manager.get(file_camera)
+    with admin.websocket_connect(f"/api/cameras/{file_camera}/live/ts{'?hd=1' if hd else ''}") as ws:
+        data = _receive_ts(ws)
+        assert len(data) >= 188 * 50
+        assert data[0] == 0x47 and len(data) % 188 == 0  # pacotes MPEG-TS inteiros
+        assert w.direct_viewers == 1
+        src = w.ts_source(hd)
+        assert src is (w.main if hd else w.sub)
+        assert src.codec == "h264"
+        # Ninguém pediu JPEG nem analíticos: o servidor não decodifica nada para quem assiste
+        assert not w.decoding
+        cams = {c["id"]: c for c in admin.get("/api/cameras").json()}
+        st = cams[file_camera]["status"]
+        assert st["codec_hd" if hd else "codec_sd"] == "h264"
+        assert st["direct_viewers"] == 1
+    for _ in range(50):
+        if w.direct_viewers == 0:
+            break
+        time.sleep(0.1)
+    assert w.direct_viewers == 0
+
+
+def test_two_viewers_share_one_connection(admin, file_camera):
+    from app.camera import manager
+
+    w = manager.get(file_camera)
+    with admin.websocket_connect(f"/api/cameras/{file_camera}/live/ts") as a, \
+            admin.websocket_connect(f"/api/cameras/{file_camera}/live/ts") as b:
+        assert _receive_ts(a) and _receive_ts(b)
+        assert w.direct_viewers == 2
+        assert len(w.sub.consumers) == 2
+        proc = w.sub.proc
+        assert proc is not None and proc.poll() is None  # uma conexão (um FFmpeg) para os dois
+
+
+def test_live_ts_requires_login_and_camera_access(app_client, admin, file_camera, full_license):
+    app_client.cookies.clear()
+    with pytest.raises(WebSocketDisconnect) as e:
+        with app_client.websocket_connect(f"/api/cameras/{file_camera}/live/ts") as ws:
+            ws.receive_bytes()
+    assert e.value.code == 4401
+    login(app_client, "admin", "Teste2026adm")
+    with pytest.raises(WebSocketDisconnect) as e:
+        with app_client.websocket_connect("/api/cameras/999999/live/ts") as ws:
+            ws.receive_bytes()
+    assert e.value.code == 4404
+    # Operador com acesso só a outra câmera não recebe o vídeo desta
+    other = app_client.post("/api/cameras", json={"name": "Outra", "main_url": "rtsp://192.0.2.98/x", "record": False,
+                                                  "enabled": False}).json()["id"]
+    new_user(app_client, "op_direto", "operador", scope={"cameras": [other]})
+    login(app_client, "op_direto", "Senha2026ok")
+    with pytest.raises(WebSocketDisconnect) as e:
+        with app_client.websocket_connect(f"/api/cameras/{file_camera}/live/ts") as ws:
+            ws.receive_bytes()
+    assert e.value.code in (4401, 4404)
+
+
+def test_overlay_meta_over_live_ws(admin, file_camera):
+    """Desenho dos analíticos em texto (o navegador desenha sobre o vídeo direto)."""
+    from app.camera import manager
+
+    zone = {"id": "z1", "name": "Portão", "points": [[0.1, 0.1], [0.5, 0.1], [0.5, 0.5]], "type": "intrusao"}
+    line = {"id": "l1", "name": "Entrada", "a": [0.2, 0.8], "b": [0.8, 0.8]}
+    r = admin.put(f"/api/cameras/{file_camera}/analytics",
+                  json={"enabled": True, "fps": 2, "classes": ["pessoa"], "zones": [zone], "lines": [line]})
+    assert r.status_code == 200, r.text
+    w = manager.get(file_camera)
+    w.analytics.overlay = [{"box": [10, 20, 110, 220], "color": (0, 255, 0), "text": "#1 pessoa"}]
+    with admin.websocket_connect("/api/live/ws") as ws:
+        ws.send_json({"subs": [{"cam": file_camera, "meta": True}]})
+        msg = None
+        for _ in range(20):
+            m = ws.receive()
+            if m.get("text"):
+                msg = json.loads(m["text"])
+                break
+        assert msg and msg["t"] == "ov" and msg["cam"] == file_camera and msg["on"] is True
+        assert msg["z"][0]["n"] == "Portão" and msg["z"][0]["p"] == zone["points"]
+        assert msg["l"][0]["n"] == "Entrada"
+        assert any(b[4] == "#00ff00" and b[5] == "#1 pessoa" for b in msg["b"])
+
+
+def test_broken_substream_falls_back_to_main(admin, full_license, tmp_path):
+    """Fluxo extra quebrado (agora pela conexão compartilhada): os analíticos passam a usar o principal."""
+    from app import camera as camera_mod
+    from app.camera import manager
+
+    main = _video(tmp_path / "principal.mp4")
+    r = admin.post("/api/cameras", json={"name": "Extra quebrado", "main_url": str(main),
+                                         "sub_url": str(tmp_path / "nao_existe.mp4"), "record": False})
+    assert r.status_code == 200, r.text
+    cid = r.json()["id"]
+    try:
+        assert admin.put(f"/api/cameras/{cid}/analytics", json={"enabled": True, "fps": 2}).status_code == 200
+        w = manager.get(cid)
+        t0 = time.time()
+        while time.time() - t0 < 90 and not (w.view_url == w.main_url and w.frame is not None):
+            time.sleep(0.5)
+        assert w.view_url == w.main_url, (w.live_error, w.sub.last_error if w.sub else None)
+        assert "fluxo extra indisponível" in w.live_note
+        assert w.frame is not None and time.time() - w.frame_ts < 5
+        assert time.time() - t0 < camera_mod.SUB_RETRY
+    finally:
+        _forget_camera(admin, cid)
+
+
+def test_copy_filter_drops_untimed_packets():
+    """A cópia MPEG-TS descarta pacotes sem marca de tempo (senão o FFmpeg para de entregar vídeo)."""
+    import subprocess as sp
+
+    from app import config
+    from app.stream import _copy_filter
+
+    f = _copy_filter("rtsp://192.0.2.1/x")
+    assert f.startswith("noise=drop=") and f.endswith("dump_extra=freq=keyframe")
+    # O FFmpeg instalado aceita o filtro (expressão e escape corretos)
+    r = sp.run([config.FFMPEG, "-v", "error", "-f", "lavfi", "-i", "testsrc=size=160x120:rate=5", "-t", "1",
+                "-c:v", "libx264", "-bsf:v", f, "-f", "mpegts", "-"], capture_output=True)
+    assert r.returncode == 0, r.stderr.decode(errors="ignore")
+    assert len(r.stdout) > 188 * 5

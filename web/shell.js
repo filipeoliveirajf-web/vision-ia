@@ -56,6 +56,7 @@ function saveLocal(key, value) { try { localStorage.setItem(key, JSON.stringify(
 const liveHub = {
   ws: null,
   targets: new Map(), // "cam:overlay" -> Set de {img, fps, onFrame}
+  metas: new Map(),   // câmera -> Set de funções que recebem o desenho dos analíticos (ao vivo direto)
   pending: false,
   // chave: câmera, analíticos desenhados (1 bit) e alta qualidade/fluxo principal (2º bit)
   key: (cam, ov, hd) => `${cam}:${(ov ? 1 : 0) | (hd ? 2 : 0)}`,
@@ -69,6 +70,17 @@ const liveHub = {
       const set = this.targets.get(k);
       if (set) { set.delete(t); if (!set.size) this.targets.delete(k); }
       if (img.dataset.url) { URL.revokeObjectURL(img.dataset.url); delete img.dataset.url; }
+      this.sync();
+    };
+  },
+  // Ao vivo direto: só as caixas, cercas e linhas dos analíticos (o vídeo vem por outra conexão)
+  subscribeMeta(cam, cb) {
+    if (!this.metas.has(cam)) this.metas.set(cam, new Set());
+    this.metas.get(cam).add(cb);
+    this.sync();
+    return () => {
+      const set = this.metas.get(cam);
+      if (set) { set.delete(cb); if (!set.size) this.metas.delete(cam); }
       this.sync();
     };
   },
@@ -88,7 +100,7 @@ const liveHub = {
     this.pending = true;
     queueMicrotask(() => {
       this.pending = false;
-      if (!this.targets.size) { if (this.ws) { this.ws.onclose = null; this.ws.close(); this.ws = null; } return; }
+      if (!this.targets.size && !this.metas.size) { if (this.ws) { this.ws.onclose = null; this.ws.close(); this.ws = null; } return; }
       if (!this.ws) { this.connect(); return; }
       if (this.ws.readyState === WebSocket.OPEN) this.send();
     });
@@ -98,6 +110,7 @@ const liveHub = {
       const [cam, flags] = k.split(":").map(Number);
       return { cam, overlay: !!(flags & 1), hd: !!(flags & 2), fps: Math.max(...[...set].map((t) => t.fps)) };
     });
+    for (const cam of this.metas.keys()) subs.push({ cam, meta: true });
     this.ws.send(JSON.stringify({ subs }));
   },
   connect() {
@@ -106,6 +119,11 @@ const liveHub = {
     this.ws = ws;
     ws.onopen = () => this.send();
     ws.onmessage = (e) => {
+      if (typeof e.data === "string") { // desenho dos analíticos (ao vivo direto)
+        let m; try { m = JSON.parse(e.data); } catch { return; }
+        for (const cb of this.metas.get(m.cam) || []) cb(m);
+        return;
+      }
       const dv = new DataView(e.data);
       const flags = dv.getUint8(4);
       const set = this.targets.get(this.key(dv.getUint32(0), flags & 1, flags & 2));
@@ -125,10 +143,142 @@ const liveHub = {
     ws.onclose = (e) => {
       this.ws = null;
       if (e.code === 4401) { api("/api/me").catch(() => {}); return; } // sessão encerrada: a tela de login aparece
-      if (this.targets.size) setTimeout(() => { if (!this.ws && this.targets.size) this.connect(); }, 2000);
+      const want = () => this.targets.size || this.metas.size;
+      if (want()) setTimeout(() => { if (!this.ws && want()) this.connect(); }, 2000);
     };
   },
 };
+
+// ------------------------------------------------------------------ ao vivo direto (vídeo sem recodificar)
+// O servidor repassa o vídeo H.264/H.265 da câmera como chega (MPEG-TS por WebSocket) e o navegador
+// decodifica (mpegts.js + Media Source). O servidor não decodifica nem gera JPEG para quem assiste,
+// o que libera processador para os analíticos. Se o navegador não tocar o codec (ex.: H.265 sem
+// suporte no computador), o quadro volta sozinho para as imagens JPEG.
+const liveDirect = {
+  failed: new Map(), // "cam:hd" -> quando o navegador não conseguiu tocar (usa JPEG por 10 min)
+  enabled: () => loadLocal("vision.liveMode") !== "jpeg",
+  supported: () => !!(window.mpegts && window.MediaSource && mpegts.getFeatureList?.().mseLivePlayback),
+  can(cam, hd) {
+    if (!this.enabled() || !this.supported()) return false;
+    const f = this.failed.get(`${cam.id}:${hd ? 1 : 0}`);
+    if (f && Date.now() - f < 600000) return false;
+    const codec = hd ? cam.status?.codec_hd : cam.status?.codec_sd;
+    if (codec === "hevc") return MediaSource.isTypeSupported('video/mp4; codecs="hvc1.1.6.L120.90"');
+    return !codec || codec === "h264";
+  },
+  markFailed(camId, hd) { this.failed.set(`${camId}:${hd ? 1 : 0}`, Date.now()); },
+  // Mostra o vídeo no lugar de `img`; devolve a função que para. onFail: o navegador não toca este vídeo.
+  start(img, camId, hd, overlay, onFrame, onFail) {
+    const box = img.parentElement;
+    const video = document.createElement("video");
+    video.className = "vlive";
+    video.muted = true; video.playsInline = true; video.disablePictureInPicture = true; video.autoplay = true;
+    const canvas = overlay ? h(`<canvas class="vov"></canvas>`) : null;
+    img.after(...(canvas ? [video, canvas] : [video]));
+    img.style.display = "none";
+    const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/cameras/${camId}/live/ts${hd ? "?hd=1" : ""}`;
+    let player = null, stopped = false, playing = false, retries = 0, wait = null, lastT = -1, lastMove = Date.now(), meta = null;
+    const close = () => {
+      if (!player) return;
+      try { player.pause(); player.unload(); player.detachMediaElement(); player.destroy(); } catch { /* já encerrado */ }
+      player = null;
+    };
+    const retry = () => { // sem dados (câmera fora do ar, servidor reiniciando): tenta de novo com calma
+      if (stopped || wait) return;
+      close();
+      retries++;
+      wait = setTimeout(() => { wait = null; if (!stopped) open(); }, Math.min(10000, 1500 * retries));
+    };
+    const fail = () => { if (stopped) return; stop(); onFail?.(); };
+    const open = () => {
+      lastMove = Date.now();
+      player = mpegts.createPlayer({ type: "mpegts", isLive: true, url }, {
+        enableWorker: true, enableStashBuffer: false, lazyLoad: false,
+        autoCleanupSourceBuffer: true, autoCleanupMaxBackwardDuration: 8, autoCleanupMinBackwardDuration: 4,
+        liveBufferLatencyChasing: true, liveBufferLatencyMaxLatency: 1.5, liveBufferLatencyMinRemain: 0.3,
+      });
+      player.on(mpegts.Events.ERROR, (type, detail) => {
+        // Erro de mídia (codec que o navegador não decodifica): volta para JPEG. Rede: tenta de novo.
+        if (type === mpegts.ErrorTypes.MEDIA_ERROR && !playing) fail(); else retry();
+      });
+      player.attachMediaElement(video);
+      player.load();
+      video.play()?.catch(() => {});
+    };
+    // (o erro que aparece ao desligar o player para reconectar não conta: player já é null)
+    video.addEventListener("error", () => { if (!player) return; if (!playing) fail(); else retry(); });
+    const timer = setInterval(() => {
+      if (video.currentTime !== lastT && video.readyState >= 2) {
+        lastT = video.currentTime; lastMove = Date.now();
+        if (!playing) { playing = true; retries = 0; }
+        box?.classList.remove("live-stalled");
+        onFrame?.();
+      } else if (Date.now() - lastMove > 8000) {
+        if (playing) box?.classList.add("live-stalled");
+        retry();
+      }
+      // Ficou para trás do vivo (aba em segundo plano, rede lenta): pula para o fim
+      const b = video.buffered;
+      if (b.length && b.end(b.length - 1) - video.currentTime > 3) video.currentTime = b.end(b.length - 1) - 0.3;
+      if (video.paused && playing) video.play()?.catch(() => {});
+    }, 1000);
+    const draw = () => { if (canvas && meta) drawOverlay(canvas, video, meta); };
+    const unmeta = overlay ? liveHub.subscribeMeta(camId, (m) => { meta = m; requestAnimationFrame(draw); }) : null;
+    const ro = canvas && window.ResizeObserver ? new ResizeObserver(() => requestAnimationFrame(draw)) : null;
+    ro?.observe(box);
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      clearInterval(timer); clearTimeout(wait);
+      close(); unmeta?.(); ro?.disconnect();
+      video.remove(); canvas?.remove();
+      img.style.display = "";
+      box?.classList.remove("live-stalled");
+    };
+    open();
+    return stop;
+  },
+};
+
+// Desenha caixas, cercas e linhas dos analíticos sobre o vídeo (o mesmo que o servidor desenha no JPEG)
+function drawOverlay(canvas, video, m) {
+  const dpr = window.devicePixelRatio || 1;
+  const cw = canvas.clientWidth, ch = canvas.clientHeight;
+  if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) {
+    canvas.width = Math.round(cw * dpr); canvas.height = Math.round(ch * dpr);
+  }
+  const g = canvas.getContext("2d");
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, canvas.width, canvas.height);
+  if (!m.on || !video.videoWidth) return;
+  // Área em que a imagem aparece (object-fit: contain)
+  const sc = Math.min(cw / video.videoWidth, ch / video.videoHeight);
+  const W = video.videoWidth * sc, H = video.videoHeight * sc, ox = (cw - W) / 2, oy = (ch - H) / 2;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.font = "12px system-ui, sans-serif";
+  g.lineWidth = 2;
+  const X = (fx) => ox + fx * W, Y = (fy) => oy + fy * H;
+  const label = (text, x, y, color) => { g.fillStyle = color; g.fillText(text, x, Math.max(12, y)); };
+  for (const z of m.z || []) {
+    g.beginPath();
+    z.p.forEach(([px, py], i) => (i ? g.lineTo(X(px), Y(py)) : g.moveTo(X(px), Y(py))));
+    g.closePath();
+    g.fillStyle = "rgba(255,0,0,0.15)"; g.fill();
+    g.strokeStyle = "#ff0000"; g.stroke();
+    label(`${z.n} (${z.c})`, X(z.p[0][0]), Y(z.p[0][1]), "#ffffff");
+  }
+  for (const l of m.l || []) {
+    g.beginPath(); g.moveTo(X(l.a[0]), Y(l.a[1])); g.lineTo(X(l.b[0]), Y(l.b[1]));
+    g.strokeStyle = "#ff00ff"; g.stroke();
+    label(l.n, X(l.a[0]), Y(l.a[1]), "#ff00ff");
+  }
+  if (!m.w || !m.h) return;
+  for (const [x1, y1, x2, y2, color, text] of m.b || []) {
+    const a = X(x1 / m.w), b = Y(y1 / m.h);
+    g.strokeStyle = color; g.strokeRect(a, b, X(x2 / m.w) - a, Y(y2 / m.h) - b);
+    if (text) label(text, a, b - 5, color);
+  }
+}
 
 // ------------------------------------------------------------------ multitelas
 // Janelas extras abrem com ?janela=N e mostram só o mosaico; cada uma guarda o próprio mosaico.
@@ -705,7 +855,17 @@ routes["visualizacao"] = async (params) => {
         let unsub = null;
         tile._startLive = () => {
           if (unsub || !cam.enabled) return;
-          unsub = liveHub.subscribe(img, cam.id, v.overlay, hd ? Math.max(fps, 15) : fps, () => $(".voff", tile)?.remove(), hd);
+          const ready = () => $(".voff", tile)?.remove();
+          if (liveDirect.can(cam, hd)) {
+            // Vídeo direto da câmera (sem JPEG); se o navegador não tocar, volta para as imagens
+            unsub = liveDirect.start(img, cam.id, hd, v.overlay, ready, () => {
+              unsub = null;
+              liveDirect.markFailed(cam.id, hd);
+              tile._startLive();
+            });
+          } else {
+            unsub = liveHub.subscribe(img, cam.id, v.overlay, hd ? Math.max(fps, 15) : fps, ready, hd);
+          }
         };
         tile._stopLive = () => { unsub?.(); unsub = null; };
         unsubs.push(() => tile._stopLive());
@@ -803,6 +963,11 @@ routes["visualizacao"] = async (params) => {
     const ov = h(`<label class="inline"><input type="checkbox" ${v.overlay ? "checked" : ""}> Mostrar analíticos</label>`);
     $("input", ov).addEventListener("change", (e) => { v.overlay = e.target.checked; save(); renderGrid(); });
     bar.append(ov);
+    if (liveDirect.supported()) {
+      const dm = h(`<label class="inline" title="O vídeo da câmera vai direto para esta tela, sem o servidor converter em imagens: menos carga no servidor e imagem mais fluida. Desmarque se este computador tiver dificuldade para mostrar muitas câmeras."><input type="checkbox" ${liveDirect.enabled() ? "checked" : ""}> Vídeo direto</label>`);
+      $("input", dm).addEventListener("change", (e) => { saveLocal("vision.liveMode", e.target.checked ? "auto" : "jpeg"); liveDirect.failed.clear(); renderGrid(); });
+      bar.append(dm);
+    }
     const saved = Object.keys(savedWindows()).filter((n) => !extraWindows[n] || extraWindows[n].closed);
     const right = h(`<div class="right">
       ${EXTRA_WINDOW ? "" : `<button id="new-win" title="Abre outra janela com mosaico próprio para arrastar a outro monitor">Nova janela</button>`}

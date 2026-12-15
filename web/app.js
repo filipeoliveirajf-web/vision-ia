@@ -446,11 +446,11 @@ routes["sistema"] = async () => {
     $("#ai-cams", el).innerHTML = cams.map((c) => {
       const r = c.analytics_fps;
       const slow = r && c.online && r[0] < c.analytics_target * 0.7;
-      return `<tr><td>${esc(camName(c.id))}</td><td>${c.decoding ? "processando" : "em espera"}</td><td>${c.fps}</td>
+      return `<tr><td>${esc(camName(c.id))}</td><td>${c.decoding ? "processando" : c.direct_viewers ? "vídeo direto (sem decodificar)" : "em espera"}</td><td>${c.fps}</td>
         <td>${r ? `<span class="${slow ? "st-off" : ""}">${r[0]} / ${c.analytics_target}</span>` : '<span class="muted">desligados</span>'}</td>
         <td>${r ? r[1] : ""}</td><td>${r ? c.analytics_ms : ""}</td></tr>`;
     }).join("");
-    $("#ai-foot", el).textContent = `${cams.filter((c) => c.decoding).length} de ${cams.length} câmeras processando vídeo agora. As demais ficam em espera (só gravam) até alguém assistir ou ligar os analíticos.`;
+    $("#ai-foot", el).textContent = `${cams.filter((c) => c.decoding).length} de ${cams.length} câmeras processando vídeo agora. As demais só gravam e repassam o vídeo direto a quem assiste; o servidor decodifica quando há analíticos ligados ou alguém assiste em imagens (JPEG).`;
   };
   loadAI(s);
   const aiSet = await api("/api/ai/settings");

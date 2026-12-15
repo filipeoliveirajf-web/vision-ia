@@ -272,6 +272,9 @@ button:disabled { opacity: .5; cursor: default; }
 .vtile.alert { outline: 3px solid var(--danger); }
 .vtile img { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
 .vtile img:not([src]) { visibility: hidden; }
+/* Ao vivo direto (vídeo da câmera tocado no navegador) e desenho dos analíticos por cima */
+.vtile video.vlive { position: absolute; inset: 0; width: 100%; height: 100%; max-height: none; object-fit: contain; background: #000; border-radius: 0; }
+.vtile canvas.vov { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .vtile .vlabel { position: absolute; left: 6px; top: 5px; background: rgba(0,0,0,.6); color: #fff; padding: 1px 7px; border-radius: 5px; font-size: 12px; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vtile .vtools { position: absolute; right: 4px; top: 4px; display: none; gap: 3px; }
 .vtile:hover .vtools { display: flex; }

@@ -9,6 +9,7 @@ genéricas ONVIF…), mesmo câmeras simples sem inteligência embarcada.
 | Recurso | Como funciona |
 |---|---|
 | Visualização | Mosaicos de 1, 4, 6, 8, 9, 10, 13, 16, 25 e 36 câmeras (com quadros grandes e pequenos), lista de câmeras por grupo, arrastar e soltar, favoritos e tour automático; todas as câmeras por uma única conexão |
+| Vídeo direto | O mosaico recebe o vídeo H.264 da câmera como ele chega, sem o servidor decodificar nem gerar imagens (menos processador no servidor, imagem mais fluida); caixas, cercas e linhas dos analíticos desenhadas na tela; volta sozinho para imagens JPEG quando o computador não toca o codec (ex.: H.265). Teste de carga com 8 a 128 câmeras em `scripts/teste_carga.py` ([docs/desempenho](docs/desempenho/README.md)) |
 | Multitelas | Botão "Nova janela" abre mosaicos extras para arrastar a outros monitores (cada janela com mosaico próprio; reabre nas mesmas posições) |
 | DVR/NVR | Adiciona todas as câmeras do gravador de uma vez com os nomes cadastrados nele (Intelbras/Dahua, Hikvision; outras marcas via ONVIF) e assiste/exporta as gravações do próprio aparelho (Intelbras/Dahua e Hikvision) |
 | PTZ | Setas, zoom, foco, íris, velocidade e presets: comando nativo Intelbras/Dahua (também pelo canal do NVR), ISAPI Hikvision ou ONVIF, escolhido automaticamente |

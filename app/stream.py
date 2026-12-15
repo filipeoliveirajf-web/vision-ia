@@ -1,15 +1,19 @@
-"""Uma única conexão com o fluxo principal de cada câmera.
+"""Uma única conexão com cada fluxo de vídeo da câmera (principal e extra).
 
 Muitas câmeras e DVRs aceitam poucas conexões ao mesmo tempo (2 a 4) e derrubam as outras quando
 passam do limite. Por isso o fluxo principal é aberto UMA vez: o mesmo FFmpeg grava os arquivos e
 repassa o vídeo (sem recodificar, em MPEG-TS) para os decodificadores locais da imagem em HD e da
 leitura de placas, que abrem e fecham à vontade sem tocar na câmera.
 
+O fluxo extra (substream) usa a mesma classe, sem gravação: os analíticos e o ao vivo direto no
+navegador (vídeo H.264/H.265 repassado sem recodificar, ver `AsyncConsumer`) dividem uma conexão só.
+
 O último trecho desde o quadro-chave fica guardado: quem começa a assistir recebe imagem na hora,
 sem esperar o próximo quadro-chave da câmera.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import queue
 import subprocess
@@ -31,7 +35,16 @@ VIDEO_PID = 0x100   # PIDs padrão do FFmpeg ao gerar MPEG-TS
 PMT_PID = 0x1000
 GOP_LIMIT = 24 << 20  # guarda no máximo 24 MB do trecho atual
 IDLE_STOP = 15        # sem gravação e sem ninguém usando: fecha a conexão após esse tempo
+# Tipo do vídeo no MPEG-TS (tabela PMT) -> nome usado pelo FFmpeg e pelo navegador
+STREAM_TYPES = {0x1B: "h264", 0x24: "hevc"}
 
+
+
+# Descarta pacotes sem marca de tempo. Ao entrar no meio do fluxo RTSP, os primeiros pacotes podem chegar
+# sem tempo; o MPEG-TS recusa o primeiro ("first pts and dts value must be set") e a cópia para os
+# decodificadores e o ao vivo parava de vez, até a conexão ser derrubada após 25 s (com buraco na gravação).
+# Medido: 13 de 288 conexões simultâneas travavam assim; com o filtro, nenhuma. A gravação não usa este filtro.
+_DROP_UNTIMED = r"noise=drop=eq(pts\,nopts)+eq(dts\,nopts)"
 
 
 def _copy_filter(url: str) -> str:
@@ -41,7 +54,7 @@ def _copy_filter(url: str) -> str:
     em outro formato e o dump_extra falha nele ("Error muxing a packet"): converte antes.
     """
     if url.startswith(("rtsp", "http", "rtmp")):
-        return "dump_extra=freq=keyframe"
+        return f"{_DROP_UNTIMED},dump_extra=freq=keyframe"
     try:
         codec = subprocess.run([config.FFPROBE, "-v", "error", "-select_streams", "v:0", "-show_entries",
                                 "stream=codec_name", "-of", "csv=p=0", url],
@@ -58,11 +71,82 @@ class _Consumer:
         self.resync = False  # ficou para trás: descarta até o próximo quadro-chave
 
 
+class _AsyncQueue:
+    """Fila entre a thread que lê o FFmpeg e o laço assíncrono do servidor (WebSocket).
+
+    Tem a mesma interface usada pelo MainStream (put_nowait, get_nowait e Full/Empty). Quem assiste
+    lento demais não segura a câmera: a fila enche, é esvaziada e o envio retoma no próximo
+    quadro-chave (o mesmo tratamento dos decodificadores locais).
+    """
+
+    def __init__(self, loop: asyncio.AbstractEventLoop, maxsize: int):
+        self.loop = loop
+        self.maxsize = maxsize
+        self.aq: asyncio.Queue = asyncio.Queue()
+        self.pending = 0
+        self.gen = 0  # trocada ao esvaziar: o que já estava a caminho é descartado
+        self.lock = threading.Lock()
+
+    def put_nowait(self, piece):
+        with self.lock:
+            if piece is not None and self.pending >= self.maxsize:
+                raise queue.Full
+            self.pending += 1
+            gen = self.gen
+        try:
+            self.loop.call_soon_threadsafe(self.aq.put_nowait, (gen, piece))
+        except RuntimeError:  # laço já encerrado (conexão fechada)
+            pass
+
+    def get_nowait(self):
+        with self.lock:
+            if not self.pending:
+                raise queue.Empty
+            self.gen += 1
+            self.pending = 0
+        raise queue.Empty  # descarta tudo de uma vez (os itens da geração antiga são ignorados)
+
+    async def get(self):
+        while True:
+            gen, piece = await self.aq.get()
+            with self.lock:
+                if gen != self.gen:
+                    continue
+                self.pending = max(0, self.pending - 1)
+            return piece
+
+    def get_ready(self) -> list:
+        """O que já chegou, sem esperar (junta vários pedaços num envio só)."""
+        out = []
+        while True:
+            try:
+                gen, piece = self.aq.get_nowait()
+            except asyncio.QueueEmpty:
+                return out
+            with self.lock:
+                if gen != self.gen:
+                    continue
+                self.pending = max(0, self.pending - 1)
+            out.append(piece)
+            if piece is None:
+                return out
+
+
+class AsyncConsumer(_Consumer):
+    """Consumidor do fluxo para o laço assíncrono (ao vivo direto por WebSocket, sem decodificar)."""
+
+    def __init__(self, loop: asyncio.AbstractEventLoop | None = None, maxsize: int = 400):
+        self.q = _AsyncQueue(loop or asyncio.get_running_loop(), maxsize)
+        self.resync = False
+
+
 class MainStream:
-    def __init__(self, camera_id: int, url: str, record: bool):
+    def __init__(self, camera_id: int, url: str, record: bool, label: str = "principal"):
         self.camera_id = camera_id
         self.url = url
         self.record = record
+        self.label = label          # "principal" ou "extra" (nos registros)
+        self.codec = ""             # h264 / hevc, lido da descrição do fluxo (PMT)
         self.folder = config.RECORDINGS_DIR / str(camera_id)
         self.proc: subprocess.Popen | None = None
         self.last_error = ""
@@ -76,7 +160,8 @@ class MainStream:
         self._gop: list[bytes] = []  # do último quadro-chave até agora
         self._gop_size = 0
         self._stderr: deque[str] = deque(maxlen=30)
-        self.thread = threading.Thread(target=self._run, name=f"main-{camera_id}", daemon=True)
+        self.thread = threading.Thread(target=self._run, name=f"{'main' if label == 'principal' else 'sub'}-{camera_id}",
+                                       daemon=True)
 
     # ------------------------------------------------------------------ estado
     def start(self):
@@ -161,7 +246,7 @@ class MainStream:
                 continue  # fechou por falta de uso
             err = [ln for ln in self._stderr if ln]
             self.last_error = friendly_error(err[-1]) if err else f"FFmpeg encerrou (código {self.proc.returncode})"
-            log.warning("câmera %s: fluxo principal caiu: %s", self.camera_id, self.last_error)
+            log.warning("câmera %s: fluxo %s caiu: %s", self.camera_id, self.label, self.last_error)
             backoff = 2 if time.time() - self.started > 60 else min(backoff * 2, 8)
             self.stop_event.wait(backoff)
 
@@ -254,6 +339,7 @@ class MainStream:
                 pmt = [i for i in psi if pid[i] == PMT_PID][:1]
                 if pat and pmt:
                     self._psi = data[pat[0] * TS:(pat[0] + 1) * TS] + data[pmt[0] * TS:(pmt[0] + 1) * TS]
+                    self.codec = pmt_codec(data[pmt[0] * TS:(pmt[0] + 1) * TS]) or self.codec
             if k >= 0:
                 self._gop, self._gop_size = [data[k:]], len(data) - k
             elif self._gop:
@@ -275,8 +361,8 @@ class MainStream:
                     c.resync = True  # decodificador lento: retoma no próximo quadro-chave
                     _clear(c.q)
 
-    def subscribe(self) -> _Consumer:
-        c = _Consumer()
+    def subscribe(self, consumer: _Consumer | None = None) -> _Consumer:
+        c = consumer or _Consumer()
         with self.lock:
             if self._psi and self._gop and len(self._gop) < c.q.maxsize - 20:
                 for piece in [self._psi, *self._gop]:
@@ -295,6 +381,29 @@ class MainStream:
         except queue.Full:
             _clear(c.q)
             c.q.put_nowait(None)
+
+
+def pmt_codec(packet: bytes) -> str:
+    """Codec do vídeo descrito num pacote PMT do MPEG-TS ("" se não der para saber)."""
+    try:
+        if len(packet) < TS or packet[0] != 0x47 or not packet[1] & 0x40:
+            return ""
+        i = 4
+        if (packet[3] >> 4) & 2:  # campo de adaptação
+            i += 1 + packet[4]
+        i += 1 + packet[i]       # ponteiro da seção
+        if packet[i] != 0x02:    # não é PMT
+            return ""
+        end = min(TS, i + 3 + (((packet[i + 1] & 0x0F) << 8) | packet[i + 2]) - 4)  # sem o CRC
+        j = i + 12 + (((packet[i + 10] & 0x0F) << 8) | packet[i + 11])
+        while j + 5 <= end:
+            stype, pid = packet[j], ((packet[j + 1] & 0x1F) << 8) | packet[j + 2]
+            if pid == VIDEO_PID or stype in STREAM_TYPES:
+                return STREAM_TYPES.get(stype, "")
+            j += 5 + (((packet[j + 3] & 0x0F) << 8) | packet[j + 4])
+    except IndexError:
+        pass
+    return ""
 
 
 def _clear(q: queue.Queue):
@@ -329,13 +438,20 @@ class StreamReader(FFmpegReader):
         return True
 
     def _feed(self, proc, consumer: _Consumer):
+        idle = 0
         while True:
             try:
                 piece = consumer.q.get(timeout=1)
             except queue.Empty:
                 if proc.poll() is not None:
                     break
+                idle += 1
+                # A conexão com a câmera caiu e está esperando para tentar de novo: encerra este
+                # decodificador para o erro aparecer logo (antes só depois de 20 s sem imagem)
+                if idle >= 6 and not self.stream.running and self.stream.last_error:
+                    break
                 continue
+            idle = 0
             if piece is None:
                 break
             try:

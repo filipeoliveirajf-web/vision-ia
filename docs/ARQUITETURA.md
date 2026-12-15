@@ -3,10 +3,11 @@
 ## Como o Vision IA é montado
 
 ```
- Câmeras / DVR / NVR  ──RTSP/HTTP──►  FFmpeg (1 conexão por câmera, sem recodificar)
-                                         │            │
-                                gravação MP4     cópia para os decodificadores
-                                (trechos 5 min)       │
+ Câmeras / DVR / NVR  ──RTSP/HTTP──►  FFmpeg (1 conexão por fluxo: principal e extra, sem recodificar)
+                                         │            │                     │
+                                gravação MP4     cópia para os         cópia MPEG-TS direto para o
+                                (trechos 5 min)  decodificadores       navegador (ao vivo direto, sem JPEG)
+                                                       │
                                                        ▼
                          Motor de IA (ONNX Runtime, filas com lote, várias sessões/GPUs)
                          pessoas/veículos · placas (LPR) · rostos · cercas · linhas · mapa de calor
@@ -31,7 +32,7 @@ Módulos principais (`app/`):
 | `saude.py` | Métricas do servidor e das câmeras, latência, disponibilidade, alertas de infraestrutura, retenção LGPD |
 | `lpr_regras.py` | Listas, regras, sentido, entradas/saídas, correções |
 | `relatorios.py` | Exportação PDF, Excel e CSV |
-| `camera.py`, `stream.py`, `recorder.py` | Captura, gravação e reconexão |
+| `camera.py`, `stream.py`, `recorder.py` | Captura, gravação, reconexão e ao vivo direto (uma conexão por fluxo, dividida entre gravação, analíticos e navegador) |
 | `analytics.py`, `ai/` | Analíticos e motor de IA |
 
 API documentada em `/api/docs` (Swagger), `/api/redoc` e `/api/openapi.json` (gerada a partir do código).
@@ -48,7 +49,7 @@ O documento pede uma pilha específica. A 0.12 estendeu o sistema que já existi
 | Redis | Filas e cache em memória no próprio processo | Um servidor por instalação; Redis só faz sentido com vários processos/servidores |
 | MinIO (armazenamento de objetos) | Arquivos MP4 em disco local ou de rede | Gravação contínua precisa de disco rápido local; MinIO pode ser usado como destino de arquivamento depois |
 | NVIDIA DeepStream | ONNX Runtime (CUDA/TensorRT na NVIDIA, DirectML no Windows, OpenVINO na Intel, CPU) | DeepStream só roda em Linux com GPU NVIDIA; o Vision IA precisa rodar em Windows e em máquinas sem GPU. O ONNX Runtime usa a GPU NVIDIA pelo CUDA/TensorRT quando ela existe |
-| go2rtc / WebRTC | FFmpeg + WebSocket (JPEG/MPEG-TS) | Já funcionava com uma conexão por câmera; WebRTC reduziria a latência no navegador e é uma melhoria futura |
+| go2rtc / WebRTC | FFmpeg + WebSocket: vídeo direto (MPEG-TS sem recodificar, tocado pelo mpegts.js) e JPEG como reserva | Desde a 1.3 o mosaico recebe o vídeo da câmera como ele chega (o servidor não decodifica nem gera JPEG para quem assiste); o JPEG continua para H.265 sem suporte no computador e para as telas de alerta. WebRTC reduziria mais a latência e é uma melhoria futura |
 | Microsserviços | Um serviço (com supervisor) | Mais simples de instalar e manter num servidor Windows; os módulos estão separados por arquivo e por permissão |
 | Docker/compose | Incluído (`Dockerfile`, `docker-compose.yml` com Prometheus e Grafana) | — |
 | Prometheus | `/metrics` com token, regras de alerta e painel Grafana prontos | — |

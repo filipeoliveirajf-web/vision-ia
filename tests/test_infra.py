@@ -43,7 +43,8 @@ def test_local_file_copy_filter(tmp_path):
     src = tmp_path / "v.mp4"
     subprocess.run([config.FFMPEG, "-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=10", "-t", "2",
                     "-c:v", "libx264", "-pix_fmt", "yuv420p", str(src)], check=True)
-    assert stream._copy_filter("rtsp://x/1") == "dump_extra=freq=keyframe"
+    # Câmera: descarta pacotes sem marca de tempo e repete as configurações do vídeo a cada quadro-chave
+    assert stream._copy_filter("rtsp://x/1") == r"noise=drop=eq(pts\,nopts)+eq(dts\,nopts),dump_extra=freq=keyframe"
     bsf = stream._copy_filter(str(src))
     assert bsf.startswith("h264_mp4toannexb")
     r = subprocess.run([config.FFMPEG, "-v", "error", "-i", str(src), "-map", "0:v:0", "-c:v", "copy", "-bsf:v", bsf,

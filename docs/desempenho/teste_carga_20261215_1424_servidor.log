@@ -1,0 +1,4 @@
+2026-12-15 14:08:36,083 WARNING vms.auth: Usuário administrador criado: admin (senha definida na instalação)
+2026-12-15 14:08:36,090 INFO vms.server: respondendo à busca dos clientes na porta UDP 0
+2026-12-15 14:08:36,279 WARNING vms.licenca: licença instalada: LIC-CARGA-A05E46
+2026-12-15 14:11:21,851 INFO vms.analytics: detector yolox_s.onnx: CPUExecutionProvider, 1 sessão(ões), lote até 1 (modelo sem lote)

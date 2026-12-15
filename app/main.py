@@ -24,6 +24,7 @@ from .acesso import need, need_any
 from .analytics import AIService, merged_config
 from .ai.runtime import plan as ai_plan, providers
 from .camera import manager
+from .stream import AsyncConsumer
 from . import onvif
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -454,6 +455,10 @@ async def live_ws(ws: WebSocket):
     O navegador limita a 6 as conexões simultâneas com o mesmo servidor; com um MJPEG por quadro,
     mosaicos grandes travariam. Aqui o navegador envia {"subs": [{"cam": 1, "overlay": true, "fps": 8}, ...]}
     e recebe mensagens binárias: 4 bytes com o id da câmera, 1 byte (analíticos sim/não) e a imagem JPEG.
+
+    Com o ao vivo direto (vídeo sem recodificar, /api/cameras/{id}/live/ts), o desenho dos analíticos é
+    feito no navegador: {"cam": 1, "meta": true} faz chegar, em mensagens de texto, as caixas, cercas e
+    linhas da câmera (sem imagem nenhuma).
     """
     user = auth.read_token(ws.cookies.get(auth.COOKIE))
     ctx = acesso.build(None, user, ws.headers.get("x-empresa")) if user else None
@@ -464,13 +469,19 @@ async def live_ws(ws: WebSocket):
     watch = auth.SessionWatch(ws.cookies.get(auth.COOKIE))
     await ws.accept()
     subs: dict[tuple[int, bool], dict] = {}
+    metas: dict[int, dict] = {}  # câmeras com desenho dos analíticos feito no navegador
 
     async def reader():
         while True:
             msg = await ws.receive_json()
-            new = {}
-            for s in msg.get("subs", [])[:64]:
+            new, new_meta = {}, {}
+            for s in msg.get("subs", [])[:128]:
                 if allowed is not None and int(s["cam"]) not in allowed:
+                    continue
+                if s.get("meta"):
+                    new_meta[int(s["cam"])] = metas.get(int(s["cam"]), {"ref": None, "t": 0.0})
+                    continue
+                if len(new) >= 64:
                     continue
                 key = (int(s["cam"]), bool(s.get("overlay")), bool(s.get("hd")))
                 st = subs.get(key, {"seq": -1, "t": 0.0})
@@ -478,6 +489,8 @@ async def live_ws(ws: WebSocket):
                 new[key] = st
             subs.clear()
             subs.update(new)
+            metas.clear()
+            metas.update(new_meta)
 
     task = asyncio.create_task(reader())
     try:
@@ -511,11 +524,101 @@ async def live_ws(ws: WebSocket):
                 st["seq"], st["t"] = seq, now
                 await ws.send_bytes(struct.pack(">IB", cam, (1 if overlay else 0) | (2 if hd else 0)) + data)
                 sent = True
+            for cam, st in list(metas.items()):
+                w = manager.get(cam)
+                if not w:
+                    continue
+                ov = w.analytics.overlay
+                # Manda quando a análise produz um resultado novo (no máximo 10 vezes por segundo)
+                # e, mesmo sem mudança, a cada 2 s (quem acabou de abrir recebe as cercas e linhas)
+                if (ov is st["ref"] and now - st["t"] < 2) or now - st["t"] < 0.1:
+                    continue
+                st["ref"], st["t"] = ov, now
+                await ws.send_text(json.dumps(_overlay_meta(w), separators=(",", ":")))
+                sent = True
             await asyncio.sleep(0.01 if sent else 0.03)
     except (WebSocketDisconnect, RuntimeError):
         pass
     finally:
         task.cancel()
+
+
+def _overlay_meta(w) -> dict:
+    """Desenho dos analíticos de uma câmera para o navegador (o mesmo do JPEG, em coordenadas)."""
+    cfg = w.analytics.cfg
+    if not cfg.get("enabled"):
+        return {"t": "ov", "cam": w.id, "on": False}
+    aw, ah = w.resolution if w.resolution[0] else (0, 0)
+    counts = w.analytics.zone_counts
+    return {
+        "t": "ov", "cam": w.id, "on": True, "w": aw, "h": ah,
+        # caixas na resolução analisada: [x1, y1, x2, y2, cor, texto]
+        "b": [[*(round(float(v), 1) for v in o["box"][:4]),
+               "#%02x%02x%02x" % tuple(int(c) for c in reversed(o["color"][:3])), o.get("text", "")]
+              for o in list(w.analytics.overlay)],
+        "z": [{"n": z.get("name", ""), "p": z["points"], "c": counts.get(z["id"], 0)}
+              for z in cfg.get("zones", []) if len(z.get("points", [])) >= 3],
+        "l": [{"n": ln.get("name", ""), "a": ln["a"], "b": ln["b"]} for ln in cfg.get("lines", [])],
+    }
+
+
+@app.websocket("/api/cameras/{cid}/live/ts")
+async def live_ts(ws: WebSocket, cid: int, hd: bool = False):
+    """Ao vivo direto: o vídeo da câmera (H.264/H.265) repassado ao navegador sem decodificar nem recodificar.
+
+    O servidor só copia os pacotes MPEG-TS que já recebe da câmera (a mesma conexão da gravação ou dos
+    analíticos); quem decodifica é o navegador (mpegts.js + Media Source). Nenhuma imagem JPEG é gerada,
+    e uma câmera assistida em vários computadores continua com uma conexão só.
+    """
+    user = auth.read_token(ws.cookies.get(auth.COOKIE))
+    ctx = acesso.build(None, user, ws.headers.get("x-empresa")) if user else None
+    if not user or user["must_change"] or not ctx.can("live.view"):
+        await ws.close(code=4401)
+        return
+    allowed = ctx.camera_ids()
+    w = manager.get(cid)
+    if (allowed is not None and cid not in allowed) or not w:
+        await ws.close(code=4404)
+        return
+    watch = auth.SessionWatch(ws.cookies.get(auth.COOKIE))
+    await ws.accept()
+    stream = w.ts_source(hd)
+    consumer = stream.subscribe(AsyncConsumer())
+    w.direct_viewers += 1
+
+    async def closed():  # o navegador não manda nada: só espera a conexão fechar
+        try:
+            while True:
+                if (await ws.receive())["type"] == "websocket.disconnect":
+                    return
+        except (WebSocketDisconnect, RuntimeError):
+            return
+
+    gone = asyncio.create_task(closed())
+    try:
+        while not gone.done():
+            try:
+                piece = await asyncio.wait_for(consumer.q.get(), timeout=2)
+            except asyncio.TimeoutError:
+                if not watch.alive() or w.stop_event.is_set():
+                    break
+                continue
+            pieces = [piece, *consumer.q.get_ready()]
+            data = b"".join(p for p in pieces if p)
+            if data:
+                await ws.send_bytes(data)
+            if None in pieces or w.stop_event.is_set():
+                break  # câmera reiniciada ou removida: o navegador reconecta
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    finally:
+        gone.cancel()
+        stream.unsubscribe(consumer)
+        w.direct_viewers = max(0, w.direct_viewers - 1)
+        try:
+            await ws.close()
+        except RuntimeError:
+            pass
 
 
 # ====================================================================== eventos
