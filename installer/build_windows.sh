@@ -95,8 +95,15 @@ if command -v mcs >/dev/null; then
        "$CL/WebView2Loader.dll" "$CL/vision-ia.ico" "$STAGE/programa/"
     [ -s "$CL/MicrosoftEdgeWebview2Setup.exe" ] && cp "$CL/MicrosoftEdgeWebview2Setup.exe" "$STAGE/programa/"
     cp "$CACHE/wv2/LICENSE.txt" "$STAGE/licencas/Microsoft.Web.WebView2-LICENSE.txt"
+    # Serviço do Windows (no lugar da tarefa agendada): parada controlada, recuperação e vigia de respostas
+    REF="$CACHE/netfx48-ref/build/.NETFramework/v4.8"
+    mkdir -p "$STAGE/servico"
+    sed "s/0\.9\.0\.0/$VERSION.0/g" servico/ServicoVisionIA.cs > "$BUILD/ServicoVisionIA.cs"
+    mcs -target:exe -platform:x64 -codepage:utf8 -optimize+ -nologo -nostdlib -noconfig \
+        -r:"$REF/mscorlib.dll" -r:"$REF/System.dll" -r:"$REF/System.ServiceProcess.dll" \
+        -win32icon:"$STAGE/vision-ia.ico" -out:"$STAGE/servico/VisionIA-Servico.exe" "$BUILD/ServicoVisionIA.cs"
 else
-    echo "AVISO: mcs (mono-mcs) não encontrado; sem o programa (abre no Edge/Chrome) e sem o instalador do Cliente."
+    echo "AVISO: mcs (mono-mcs) não encontrado; sem o programa (abre no Edge/Chrome), sem o instalador do Cliente e sem o Serviço do Windows (usa a tarefa agendada)."
 fi
 
 # 7) Instalador

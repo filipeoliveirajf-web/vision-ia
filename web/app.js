@@ -441,6 +441,11 @@ routes["sistema"] = async () => {
       ["Economia por movimento", a.settings.motion_saver ? `${saved}% das análises sem precisar do detector` : "desligada"],
       ["Leitura de placas", pl ? `${accelName(pl.provider)} · ${pl.workers} leitor(es) · ${Math.round(pl.utilization * 100)}% de uso` : "—"],
       ["Processador", `${sys.cpu_count} núcleos · carga ${sys.load.map((x) => x.toFixed(1)).join(" / ")}`],
+      ...(a.engines.processo ? [["Processo de IA", (() => {
+        const pr = a.engines.processo;
+        const st = { ok: "em ordem", iniciando: "iniciando", carregando: "carregando modelos", reiniciando: "reiniciando", falhou: "com falha", parado: "parado" }[pr.state] || pr.state;
+        return `${st}${pr.rss_mb ? ` · ${pr.rss_mb} MB` : ""} · ${pr.restarts} reinício(s)${pr.force_cpu ? " · só processador (a placa de vídeo derrubou a IA)" : ""}`;
+      })()]] : []),
     ].map(([k, v]) => `<div><span class="muted">${k}</span><b>${esc(String(v))}</b></div>`).join("");
     const cams = Object.values(sys.cameras);
     $("#ai-cams", el).innerHTML = cams.map((c) => {

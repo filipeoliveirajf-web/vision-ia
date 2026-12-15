@@ -420,7 +420,40 @@ class _Model:
             return [self.sess.run(None, {self.input_name: x[None]})[0].reshape(-1) for x in xs]
 
 
-_loaded: dict[str, tuple[str, _Model]] = {}
+class _RemoteModel:
+    """O mesmo _Model, rodando no processo de IA (app/ai/processo.py)."""
+
+    def __init__(self, folder: Path, manifest: dict):
+        from .processo import LOAD_TIMEOUT, call
+
+        self._call = call
+        self.folder, self.manifest = str(folder), manifest
+        self.provider = call("veiculos.rodar", self.folder, [], timeout=LOAD_TIMEOUT)[1]
+
+    def run(self, crops: list[np.ndarray]) -> list[np.ndarray]:
+        out, self.provider = self._call("veiculos.rodar", self.folder, [np.ascontiguousarray(c) for c in crops])
+        return out
+
+
+_worker_models: dict[str, _Model] = {}
+
+
+def remoto_rodar(folder: str, crops: list[np.ndarray]) -> tuple[list[np.ndarray], str]:
+    """No processo de IA: carrega o modelo da pasta (uma vez) e roda os recortes."""
+    with _lock:
+        model = _worker_models.get(folder)
+        if model is None:
+            path = Path(folder)
+            if path.resolve().parent.parent.parent != MODELS_DIR.resolve():
+                raise PermissionError("pasta de modelo fora da área de modelos de veículos")
+            model = _Model(path, json.loads((path / "manifest.json").read_text(encoding="utf-8")))
+            if len(_worker_models) >= 4:
+                _worker_models.pop(next(iter(_worker_models)))
+            _worker_models[folder] = model
+    return (model.run(crops) if crops else []), model.provider
+
+
+_loaded: dict[str, tuple[str, object]] = {}
 
 
 def active_model(task: str) -> _Model | None:
@@ -436,7 +469,8 @@ def active_model(task: str) -> _Model | None:
         folder = MODELS_DIR / task / mid / ver
         try:
             manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
-            model = _Model(folder, manifest)
+            # Por padrão a sessão fica no processo de IA separado (uma falha do modelo não derruba o servidor)
+            model = _RemoteModel(folder, manifest) if config.AI_PROCESS else _Model(folder, manifest)
         except Exception:  # noqa: BLE001
             log.exception("não foi possível carregar o modelo %s", key)
             return None

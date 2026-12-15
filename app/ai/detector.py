@@ -7,7 +7,6 @@ import cv2
 import numpy as np
 
 from .. import config
-from .runtime import session
 
 # Classes do COCO que interessam para segurança
 CLASSES = {
@@ -32,7 +31,7 @@ class Detector:
     """Detector compartilhado por todas as câmeras; as inferências passam pelo motor de lotes."""
 
     def __init__(self, model_file: str | None = None):
-        from .engine import BatchEngine
+        from .engine import SessionSpec, motor
         from .runtime import batch_variant, plan
 
         self.model_file = model_file or config.DETECTOR_MODEL
@@ -40,17 +39,12 @@ class Detector:
         self.batched = lote is not None
         self.plan = plan()
         p = self.plan
-        devices = p.devices or [None]
-
-        def make(i: int):
-            return session(lote or self.model_file, device=devices[i % len(devices)], threads=p.threads)
-
-        def run(sess, blob):
-            # A fila guarda as imagens em 8 bits (4x menos memória); converte só na hora de rodar
-            return list(sess.run(None, {self.input_name: blob.astype(np.float32)})[0])
-
-        self.engine = BatchEngine("detector", make, run, workers=p.workers, max_batch=p.max_batch,
-                                  batched=self.batched)
+        # A fila guarda as imagens em 8 bits (4x menos memória); converte para float só na hora de rodar.
+        # Por padrão as sessões ficam no processo de IA separado (app/ai/processo.py).
+        spec = SessionSpec("runtime.session", {"model_file": lote or self.model_file, "threads": p.threads},
+                           devices=p.devices or [None])
+        self.engine = motor("detector", spec, "first", float32=True, workers=p.workers, max_batch=p.max_batch,
+                            batched=self.batched)
         inp = self.engine.sessions[0].get_inputs()[0]
         self.input_name = inp.name
         self.size = int(inp.shape[2])

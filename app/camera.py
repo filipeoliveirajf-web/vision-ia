@@ -11,6 +11,7 @@ import cv2
 import numpy as np
 
 from . import config, db, events
+from .ai.engine import IAIndisponivel
 from .analytics import CameraAnalytics
 from .stream import MainStream, StreamReader
 from .video import FFmpegReader, is_network_error, probe
@@ -281,6 +282,10 @@ class CameraWorker:
                 continue
             try:
                 self.analytics.process(frame)
+            except IAIndisponivel:
+                # Processo de IA reiniciando: pula as análises por um instante; o vídeo e a gravação seguem
+                self.analytics.overlay = []
+                self.stop_event.wait(1)
             except Exception:
                 log.exception("câmera %s: erro nos analíticos", self.id)
                 self.stop_event.wait(2)

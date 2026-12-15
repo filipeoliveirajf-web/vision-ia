@@ -24,6 +24,7 @@ os.environ["VISIONIA_LIMITE_LOGIN"] = "100000"
 os.environ["VISIONIA_LIMITE_REQUISICOES"] = "100000"
 os.environ["VISIONIA_METRICS_TOKEN"] = "token-de-teste"
 os.environ["VMS_DISCOVERY_PORT"] = "0"
+os.environ["VMS_IA_DIAGNOSTICO"] = "1"  # o processo de IA aceita simular queda e travamento (só nos testes)
 
 ADMIN = ("admin", "Teste2026adm")
 

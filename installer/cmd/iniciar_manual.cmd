@@ -7,7 +7,9 @@ if errorlevel 1 (
 )
 title Vision IA - modo manual
 cd /d "%~dp0.."
-schtasks /End /TN "Vision IA" >nul 2>&1
+set "SVC="
+sc query "Vision IA" >nul 2>&1 && set "SVC=1"
+if defined SVC (net stop "Vision IA" >nul 2>&1) else (schtasks /End /TN "Vision IA" >nul 2>&1)
 echo ===================================================================
 echo  Vision IA rodando nesta janela (modo manual).
 echo  Abra o navegador em http://localhost:PORTA  (padrão 8080)

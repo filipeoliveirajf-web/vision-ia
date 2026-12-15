@@ -24,6 +24,7 @@ os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")  # ONNX Runtime sem telemetr
 import onnxruntime as ort
 
 from .. import config
+from ..ai.engine import IAIndisponivel, SessionSpec
 from . import ajustes, hardware, modelos
 from .deteccao import ADAPTERS, Face
 from .galeria import Gallery
@@ -31,6 +32,21 @@ from .qualidade import Quality, align, assess
 from .reconhecimento import Embedder
 
 log = logging.getLogger("vms.face")
+
+
+def criar_sessao(model: str, choice: hardware.Choice, threads: int, device: int | None = None,
+                 cpu_only: bool = False):
+    """Sessão do ONNX Runtime de um modelo do Vision Face no backend escolhido (roda no processo de IA)."""
+    opts = ort.SessionOptions()
+    opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    opts.intra_op_num_threads = threads
+    opts.inter_op_num_threads = 1
+    opts.log_severity_level = 3   # o SFace exportado gera centenas de avisos inofensivos de inicializador
+    if choice.provider == hardware.DML and not cpu_only:
+        opts.enable_mem_pattern = False
+        opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    provs = ["CPUExecutionProvider"] if cpu_only else hardware.providers_for(choice, device)
+    return ort.InferenceSession(str(config.MODELS_DIR / model), sess_options=opts, providers=provs)
 
 
 class FaceUnavailable(Exception):
@@ -66,21 +82,9 @@ class FaceService:
         return (s["backend"], bool(s["cpu_fallback"]), tuple(s["gpu_devices"]), s["detector"], s["recognizer"])
 
     def _session_factory(self, model: str, choice: hardware.Choice, threads: int):
-        path = str(config.MODELS_DIR / model)
-
-        def make(i: int):
-            opts = ort.SessionOptions()
-            opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-            opts.intra_op_num_threads = threads
-            opts.inter_op_num_threads = 1
-            opts.log_severity_level = 3   # o SFace exportado gera centenas de avisos inofensivos de inicializador
-            if choice.provider == hardware.DML:
-                opts.enable_mem_pattern = False
-                opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-            dev = choice.devices[i % len(choice.devices)] if choice.devices else None
-            return ort.InferenceSession(path, sess_options=opts, providers=hardware.providers_for(choice, dev))
-
-        return make
+        """Descrição das sessões (criadas no processo de IA, ou aqui com VMS_IA_PROCESSO=0)."""
+        return SessionSpec("face.sessao", {"model": model, "choice": choice, "threads": threads},
+                           devices=list(choice.devices) or [None])
 
     def _load_locked(self, s: dict):
         det_spec = modelos.validate(s["detector"])
@@ -100,6 +104,8 @@ class FaceService:
                 embedder = Embedder(s["recognizer"], rec_spec,
                                     self._session_factory(s["recognizer"], choice, threads), workers)
                 break
+            except IAIndisponivel:
+                raise  # processo de IA reiniciando: não é falha da placa de vídeo (tenta de novo no próximo uso)
             except Exception as e:  # noqa: BLE001 - placa sem memória, driver ausente, etc.
                 if choice.backend == "cpu":
                     raise
@@ -133,6 +139,8 @@ class FaceService:
             except (modelos.ModelError, hardware.BackendUnavailable) as e:
                 self.error = str(e)
                 raise FaceUnavailable(str(e))
+            except IAIndisponivel as e:
+                raise FaceUnavailable(f"processo de IA reiniciando ({e})") from None
             except Exception as e:  # noqa: BLE001
                 self.error = f"falha ao carregar o reconhecimento facial: {e}"
                 log.exception("Vision Face: falha ao carregar")

@@ -3,22 +3,29 @@
 ## Como o Vision IA é montado
 
 ```
- Câmeras / DVR / NVR  ──RTSP/HTTP──►  FFmpeg (1 conexão por fluxo: principal e extra, sem recodificar)
-                                         │            │                     │
-                                gravação MP4     cópia para os         cópia MPEG-TS direto para o
-                                (trechos 5 min)  decodificadores       navegador (ao vivo direto, sem JPEG)
-                                                       │
-                                                       ▼
-                         Motor de IA (ONNX Runtime, filas com lote, várias sessões/GPUs)
-                         pessoas/veículos · placas (LPR) · rostos · cercas · linhas · mapa de calor
-                                                       │
-                                                       ▼
+ Serviço do Windows "Vision IA" (C#: parada controlada, recuperação, vigia de respostas)
+   └── supervisor (vision_ia.py: reinicia o servidor, reversão automática de atualização)
+         └── servidor (processo Python) ─────────────────────────────┐
+                                                                     │ canal local autenticado +
+ Câmeras / DVR / NVR ──RTSP/HTTP──► FFmpeg (1 conexão por fluxo)     │ memória compartilhada
+                                      │            │           │     ▼
+                             gravação MP4   cópia para os   cópia MPEG-TS     Processo de IA (separado)
+                             (trechos 5 min) decodificadores direto para o    ONNX Runtime, filas com lote,
+                                                 │          navegador         várias sessões/GPUs: detector,
+                                                 ▼                            rostos, placas, veículos
+                         rastreamento · cercas · linhas · regras · eventos ◄── resultados
+                                                 │
+                                                 ▼
    FastAPI (API REST + WebSocket de vídeo + SSE de eventos) ── SQLite (WAL) ── pasta de dados
         │                                                                     (banco, gravações,
         ├── Interface web (HTML/CSS/JS, sem framework)                         chaves, licença)
         ├── Vision IA Cliente (Windows, janela própria WebView2)
         └── /metrics (Prometheus) · /api/docs (OpenAPI)
 ```
+
+Se o processo de IA cair ou travar, só ele é reiniciado (os modelos são recarregados sozinhos); o ao vivo, a
+gravação e os eventos continuam. Se o servidor travar, o Serviço do Windows percebe (sem resposta por 2 min)
+e reinicia de forma controlada; se o próprio serviço cair, o Windows o reinicia.
 
 Módulos principais (`app/`):
 
@@ -34,6 +41,9 @@ Módulos principais (`app/`):
 | `relatorios.py` | Exportação PDF, Excel e CSV |
 | `camera.py`, `stream.py`, `recorder.py` | Captura, gravação, reconexão e ao vivo direto (uma conexão por fluxo, dividida entre gravação, analíticos e navegador) |
 | `analytics.py`, `ai/` | Analíticos e motor de IA |
+| `ai/processo.py`, `ai/trabalhador.py` | Processo de IA separado: canal autenticado, memória compartilhada, vigia (queda, travamento, memória), reinício e recarga dos modelos |
+| `servicos.py` | Laços de fundo vigiados e religados; verificações mostradas no painel do servidor |
+| `servico/ServicoVisionIA.cs` | Serviço do Windows que hospeda o supervisor (job do Windows, parada controlada, vigia de respostas, estado em `servico-estado.json`) |
 
 API documentada em `/api/docs` (Swagger), `/api/redoc` e `/api/openapi.json` (gerada a partir do código).
 
@@ -50,7 +60,7 @@ O documento pede uma pilha específica. A 0.12 estendeu o sistema que já existi
 | MinIO (armazenamento de objetos) | Arquivos MP4 em disco local ou de rede | Gravação contínua precisa de disco rápido local; MinIO pode ser usado como destino de arquivamento depois |
 | NVIDIA DeepStream | ONNX Runtime (CUDA/TensorRT na NVIDIA, DirectML no Windows, OpenVINO na Intel, CPU) | DeepStream só roda em Linux com GPU NVIDIA; o Vision IA precisa rodar em Windows e em máquinas sem GPU. O ONNX Runtime usa a GPU NVIDIA pelo CUDA/TensorRT quando ela existe |
 | go2rtc / WebRTC | FFmpeg + WebSocket: vídeo direto (MPEG-TS sem recodificar, tocado pelo mpegts.js) e JPEG como reserva | Desde a 1.3 o mosaico recebe o vídeo da câmera como ele chega (o servidor não decodifica nem gera JPEG para quem assiste); o JPEG continua para H.265 sem suporte no computador e para as telas de alerta. WebRTC reduziria mais a latência e é uma melhoria futura |
-| Microsserviços | Um serviço (com supervisor) | Mais simples de instalar e manter num servidor Windows; os módulos estão separados por arquivo e por permissão |
+| Microsserviços | Serviço do Windows + supervisor + servidor + processo de IA separado | Separado onde traz benefício medido: a IA (código nativo e drivers de placa de vídeo) não derruba mais o ao vivo e a gravação. O resto continua num processo, mais simples de instalar e manter num servidor Windows |
 | Docker/compose | Incluído (`Dockerfile`, `docker-compose.yml` com Prometheus e Grafana) | — |
 | Prometheus | `/metrics` com token, regras de alerta e painel Grafana prontos | — |
 

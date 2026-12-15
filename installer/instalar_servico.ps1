@@ -1,6 +1,10 @@
 # Registra o Vision IA para iniciar junto com o Windows (conta SYSTEM, sem janela) e o inicia.
 # Chamado pelo instalador. Registra tudo em <DataDir>\logs\instalacao.log.
 #
+# Forma principal: Serviço do Windows "Vision IA" (servico\VisionIA-Servico.exe): parada controlada, reinício
+# automático pelo Windows e vigia de respostas. Se não for possível registrar o serviço, usa a tarefa agendada
+# das versões anteriores (conta SYSTEM, ao ligar o computador).
+#
 # Códigos de saída:
 #   0 = serviço registrado e respondendo
 #   2 = serviço registrado, mas ainda não respondeu no tempo de espera
@@ -66,7 +70,27 @@ try {
     }
 } catch { Log "Aviso: não foi possível verificar a porta: $($_.Exception.Message)" }
 
-# 3) Tarefa agendada (definição em XML: funciona igual pelo PowerShell ou pelo schtasks.exe)
+# 3) Serviço do Windows
+$mode = ''
+$svcExe = Join-Path $InstallDir 'servico\VisionIA-Servico.exe'
+if (Test-Path $svcExe) {
+    try {
+        $bin = "`"$svcExe`" --dados `"$DataDir`""
+        New-Service -Name $TaskName -BinaryPathName $bin -DisplayName $TaskName -StartupType Automatic `
+            -Description 'Servidor do Vision IA (monitoramento de câmeras, gravação e analíticos)' -ErrorAction Stop | Out-Null
+        # Recuperação: se o serviço cair, o Windows o reinicia (5 s, 15 s, 1 min; zera em 1 dia)
+        Run 'sc.exe' @('failure', $TaskName, 'reset=', '86400', 'actions=', 'restart/5000/restart/15000/restart/60000') | Out-Null
+        Run 'sc.exe' @('failureflag', $TaskName, '1') | Out-Null
+        $mode = 'servico'
+        Log "Serviço do Windows registrado ($svcExe)."
+    } catch {
+        Log "Aviso: não foi possível registrar o Serviço do Windows ($($_.Exception.Message)). Usando a tarefa agendada."
+    }
+} else {
+    Log "Aviso: $svcExe não encontrado. Usando a tarefa agendada."
+}
+
+# 3b) Alternativa: tarefa agendada (definição em XML: funciona igual pelo PowerShell ou pelo schtasks.exe)
 function X([string]$s) { [System.Security.SecurityElement]::Escape($s) }
 $arguments = "`"$launcher`" --config `"$config`""
 $xml = @"
@@ -117,14 +141,14 @@ $xml = @"
 </Task>
 "@
 
-$registered = $false
-try {
+$registered = $mode -eq 'servico'
+if (-not $registered) { try {
     Register-ScheduledTask -TaskName $TaskName -Xml $xml -Force | Out-Null
     $registered = $true
     Log "Tarefa registrada (Register-ScheduledTask)."
 } catch {
     Log "Register-ScheduledTask falhou: $($_.Exception.Message). Tentando schtasks.exe..."
-}
+} }
 if (-not $registered) {
     $xmlFile = Join-Path $env:TEMP 'vision-ia-tarefa.xml'
     $xml | Out-File -FilePath $xmlFile -Encoding Unicode
@@ -136,6 +160,7 @@ if (-not $registered) {
     Log "ERRO: não foi possível registrar a tarefa do serviço."
     exit 1
 }
+if (-not $mode) { $mode = 'tarefa' }
 
 # 4) Firewall: libera a porta na rede local (falha aqui não impede o funcionamento)
 try {
@@ -161,10 +186,14 @@ try {
 }
 
 # 5) Inicia e espera responder
-try {
-    Start-ScheduledTask -TaskName $TaskName
-} catch {
-    Run 'schtasks.exe' @('/Run', '/TN', $TaskName) | Out-Null
+if ($mode -eq 'servico') {
+    try { Start-Service -Name $TaskName -ErrorAction Stop } catch { Log "Aviso ao iniciar o serviço: $($_.Exception.Message)" }
+} else {
+    try {
+        Start-ScheduledTask -TaskName $TaskName
+    } catch {
+        Run 'schtasks.exe' @('/Run', '/TN', $TaskName) | Out-Null
+    }
 }
 Log "Serviço iniciado; aguardando o Vision IA responder..."
 $deadline = (Get-Date).AddSeconds(120)
@@ -175,7 +204,7 @@ while ((Get-Date) -lt $deadline) {
     } catch { Start-Sleep -Seconds 2 }
 }
 Log "AVISO: o serviço foi registrado, mas não respondeu em 2 minutos. Últimas linhas do log:"
-foreach ($name in 'erro-inicializacao.log', 'supervisor.log', 'servidor-console.log', 'vision-ia.log') {
+foreach ($name in 'erro-inicializacao.log', 'servico.log', 'supervisor.log', 'servidor-console.log', 'vision-ia.log') {
     $f = Join-Path $logDir $name
     if (Test-Path $f) { Get-Content $f -Tail 15 | ForEach-Object { Log "  [$name] $_" } }
 }

@@ -19,10 +19,12 @@ if not exist "%ARQ%" (
   exit /b 1
 )
 echo Parando o Vision IA...
-schtasks /End /TN "Vision IA" >nul 2>&1
+set "SVC="
+sc query "Vision IA" >nul 2>&1 && set "SVC=1"
+if defined SVC (net stop "Vision IA" >nul 2>&1) else (schtasks /End /TN "Vision IA" >nul 2>&1)
 timeout /t 5 /nobreak >nul
 "%~dp0..\python\python.exe" "%~dp0..\vision_ia.py" --config "%ProgramData%\Vision IA\vision-ia.env" --restaurar "%ARQ%"
 echo.
 echo Iniciando o Vision IA...
-schtasks /Run /TN "Vision IA"
+if defined SVC (net start "Vision IA" >nul 2>&1) else (schtasks /Run /TN "Vision IA" >nul 2>&1)
 pause

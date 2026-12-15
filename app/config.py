@@ -95,6 +95,13 @@ LPR_WORKERS = int(os.environ.get("VMS_LPR_WORKERS", "0"))
 AI_GPUS = [int(x) for x in os.environ.get("VMS_AI_GPUS", "").replace(";", ",").split(",") if x.strip().isdigit()]
 # Leitura de placas na placa de vídeo: "auto" (testa e volta ao processador se falhar) ou "0" (só processador)
 LPR_GPU = os.environ.get("VMS_LPR_GPU", "auto")
+# Inferência num processo separado ("1", padrão): se a IA travar ou cair, só ela é reiniciada; o ao vivo e a
+# gravação não param. "0" roda no próprio servidor (como nas versões anteriores).
+AI_PROCESS = os.environ.get("VMS_IA_PROCESSO", "1") != "0"
+# Lote rodando há mais que isto (segundos) = IA travada: o processo de IA é reiniciado
+AI_HANG_SECONDS = float(os.environ.get("VMS_IA_TRAVADA_S", "120"))
+# Memória máxima do processo de IA (MB) antes de um reinício controlado (0 = sem limite)
+AI_MAX_MEMORY_MB = int(os.environ.get("VMS_IA_MEMORIA_MAX_MB", "0"))
 # Decodificação de vídeo pela placa de vídeo quando houver ("auto"); "none" desliga
 HWACCEL = os.environ.get("VMS_HWACCEL", "auto" if os.name == "nt" else "none")
 # Núcleos por processo de decodificação (limita CPU e memória de cada FFmpeg)

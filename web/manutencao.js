@@ -16,10 +16,19 @@ function mtDur(s) {
 const mtBps = (v) => (v == null ? "—" : `${fmtBytes(v)}/s`);
 
 // ------------------------------------------------------------------ blocos do Painel do servidor
+function mtSupervisor(srv) {
+  const w = srv.servico_windows;
+  if (w) {
+    const extra = w.reinicios ? ` · ${w.reinicios} reinício(s) controlado(s)${w.ultimo_motivo ? ` (último: ${esc(w.ultimo_motivo)})` : ""}` : "";
+    return `rodando como <b>Serviço do Windows</b> (parada controlada, volta sozinho se cair ou travar)${extra}`;
+  }
+  return srv.supervisionado ? "sob o supervisor do Windows (volta sozinho se cair)"
+    : "<span style='color:var(--warn)'>sem supervisor (não volta sozinho se cair)</span>";
+}
 function mtServicesPanel(d) {
   return panel("Serviços do servidor", "server", `
     <p class="muted" style="font-size:12px;margin:0 0 8px">Cada serviço é vigiado: se parar por erro, é religado sozinho (com espera crescente) e o painel avisa.
-      Servidor ligado há <b>${mtDur(d.uptime)}</b> · versão <b>${esc(d.versao)}</b> · ${d.servidor.supervisionado ? "sob o supervisor do Windows (volta sozinho se cair)" : "<span style='color:var(--warn)'>sem supervisor (não volta sozinho se cair)</span>"}.</p>
+      Servidor ligado há <b>${mtDur(d.uptime)}</b> · versão <b>${esc(d.versao)}</b> · ${mtSupervisor(d.servidor)}.</p>
     ${table([["label", "Serviço", (v, r) => `<b>${esc(v)}</b>${r.description ? `<div class="muted" style="font-size:11px">${esc(r.description)}</div>` : ""}`],
       ["state", "Estado", (v) => mtBadge(v)], ["detail", "Detalhe", (v, r) => `<span class="muted" style="font-size:12px">${esc(v || (r.last_error && r.restarts ? r.last_error : ""))}</span>`],
       ["restarts", "Religações", (v) => (v ? `<b>${v}</b>` : "0")], ["uptime", "Ligado há", (v, r) => (r.kind === "laço" ? mtDur(v) : "—")]], d.servicos)}`);

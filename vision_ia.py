@@ -47,8 +47,11 @@ def run_worker():
     ssl = tls.uvicorn_options()
     logging.getLogger("vms").info("Vision IA %s iniciando em %s://%s:%s", config.VERSION,
                                   "https" if ssl else "http", config.HOST, config.PORT)
+    server = uvicorn.Server(uvicorn.Config(app, host=config.HOST, port=config.PORT, log_config=None,
+                                           access_log=False, **ssl))
+    _watch_stop_file(server)
     try:
-        uvicorn.run(app, host=config.HOST, port=config.PORT, log_config=None, access_log=False, **ssl)
+        server.run()
     except KeyboardInterrupt:  # desligamento pedido (o uvicorn repete o sinal depois de encerrar)
         pass
     from app import atualizacao
@@ -57,6 +60,31 @@ def run_worker():
         logging.getLogger("vms").info("reiniciando a pedido do painel")
         logging.shutdown()
         sys.exit(atualizacao.RESTART_CODE)
+
+
+STOP_FILE_ENV = "VISIONIA_ARQUIVO_PARAR"   # definido pelo Serviço do Windows (servico/ServicoVisionIA.cs)
+
+
+def _stop_requested() -> bool:
+    path = os.environ.get(STOP_FILE_ENV)
+    return bool(path) and os.path.exists(path)
+
+
+def _watch_stop_file(server):
+    """Parada pedida pelo Serviço do Windows: fecha como num Ctrl+C (gravações, banco e IA encerrados em ordem)."""
+    if not os.environ.get(STOP_FILE_ENV):
+        return
+    import threading
+
+    def watch():
+        while not server.should_exit:
+            if _stop_requested():
+                logging.getLogger("vms").info("parada pedida pelo serviço do Windows; encerrando em ordem")
+                server.should_exit = True
+                return
+            time.sleep(0.5)
+
+    threading.Thread(target=watch, name="parada-servico", daemon=True).start()
 
 
 def _kill_leftovers(log):
@@ -154,11 +182,25 @@ def run_supervisor(config_path: str | None):
         proc = subprocess.Popen(cmd, cwd=str(ROOT), creationflags=flags, stdout=console, stderr=subprocess.STDOUT)
         console.close()
         assign(proc)
+        stop_at = None
         try:
-            code = proc.wait()
+            while True:
+                try:
+                    code = proc.wait(1)
+                    break
+                except subprocess.TimeoutExpired:
+                    # Parada pedida pelo serviço: o servidor fecha sozinho; força só se demorar demais
+                    if _stop_requested():
+                        stop_at = stop_at or time.time()
+                        if time.time() - stop_at > 40:
+                            log.warning("o servidor não fechou em 40 s após o pedido de parada; encerrando")
+                            proc.kill()
         except KeyboardInterrupt:
             proc.terminate()
             proc.wait(15)
+            return
+        if _stop_requested():
+            log.info("parada pedida pelo serviço do Windows (servidor encerrou com código %s)", code)
             return
         if code == 0:
             log.info("servidor encerrado normalmente")

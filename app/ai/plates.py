@@ -261,3 +261,25 @@ class PlateService:
 
     def metrics(self) -> dict:
         return self.pool.metrics() | {"provider": self.provider}
+
+
+# ------------------------------------------------------------------ no processo de IA (app/ai/processo.py)
+_remote: PlateService | None = None
+_remote_lock = __import__("threading").Lock()
+
+
+def remoto_iniciar() -> str:
+    global _remote
+    with _remote_lock:
+        if _remote is None:
+            _remote = PlateService()
+        return _remote.provider
+
+
+def remoto_ler(image: np.ndarray, scan: bool = False) -> list[PlateRead]:
+    remoto_iniciar()
+    return _remote.read(image, scan)
+
+
+def remoto_metricas() -> dict:
+    return _remote.metrics() if _remote is not None else {}

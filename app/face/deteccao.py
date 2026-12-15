@@ -9,12 +9,10 @@ Adaptadores: YuNet (padrão, licença comercial) e SCRFD (só com modelo própri
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable
-
 import cv2
 import numpy as np
 
-from ..ai.engine import BatchEngine
+from ..ai.engine import motor
 
 
 @dataclass
@@ -41,17 +39,15 @@ def _letterbox(image: np.ndarray, size: int) -> tuple[np.ndarray, float]:
 class Detector:
     family = ""
 
-    def __init__(self, model_file: str, make_session: Callable[[int], object], workers: int):
+    def __init__(self, model_file: str, make_session, workers: int):
+        """make_session: SessionSpec (pode rodar no processo de IA) ou função make_session(i) (só local)."""
         self.model_file = model_file
-        self.engine = BatchEngine(f"rostos-{self.family}", make_session, self._run, workers=workers, batched=False)
+        self.engine = motor(f"rostos-{self.family}", make_session, "all", workers=workers, batched=False)
         sess = self.engine.sessions[0]
         inp = sess.get_inputs()[0]
         self.input_name = inp.name
         self.size = int(inp.shape[2]) if isinstance(inp.shape[2], int) else 640
         self.out_names = [o.name for o in sess.get_outputs()]
-
-    def _run(self, sess, blob):
-        return [dict(zip(self.out_names, sess.run(None, {self.input_name: blob})))]
 
     def close(self):
         self.engine.close()
@@ -97,7 +93,7 @@ class SCRFDDetector(Detector):
 
     family = "scrfd"
 
-    def __init__(self, model_file: str, make_session: Callable[[int], object], workers: int):
+    def __init__(self, model_file: str, make_session, workers: int):
         super().__init__(model_file, make_session, workers)
         sess = self.engine.sessions[0]
         shapes = {o.name: o.shape for o in sess.get_outputs()}

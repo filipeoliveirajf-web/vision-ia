@@ -66,6 +66,8 @@ async def lifespan(app: FastAPI):
     face_pipeline.stop()
     _stop.set()
     manager.stop_all()
+    from .ai import processo
+    processo.shutdown()  # encerra o processo de IA separado (se estiver rodando)
     try:
         stats.flush()
     except Exception:  # noqa: BLE001

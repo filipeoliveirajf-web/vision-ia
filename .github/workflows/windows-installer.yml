@@ -116,7 +116,13 @@ jobs:
         run: |
           $setup = Get-ChildItem dist\VisionIA-Servidor-Setup-*.exe | Select-Object -First 1
           Start-Process -Wait -FilePath $setup.FullName -ArgumentList '/S', '/PASSWORD=TesteCI12345'
-          Get-ScheduledTask -TaskName 'Vision IA' | Format-List TaskName, State
+          Get-Content 'C:\ProgramData\Vision IA\logs\instalacao.log' | Out-Host
+          # Registrado como Serviço do Windows (não mais como tarefa agendada)
+          $svc = Get-Service -Name 'Vision IA'
+          $svc | Format-List Name, Status, StartType | Out-Host
+          if ($svc.StartType -ne 'Automatic') { throw 'Serviço sem início automático' }
+          sc.exe qfailure 'Vision IA' | Out-Host
+          if (Get-ScheduledTask -TaskName 'Vision IA' -ErrorAction SilentlyContinue) { throw 'Sobrou a tarefa agendada' }
       - name: Testar o serviço
         shell: pwsh
         run: |
@@ -175,6 +181,60 @@ jobs:
             Write-Host "Detecção RTSP sem câmera: $detail"
             if ($detail -notmatch 'porta 554') { throw "Detecção RTSP com erro inesperado: $_" }
           }
+      - name: Testar o processo de IA e a parada controlada do serviço
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = 'http://localhost:8080'
+          $logs = 'C:\ProgramData\Vision IA\logs'
+          $s = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+          Invoke-RestMethod "$base/api/login" -Method Post -WebSession $s -ContentType 'application/json' `
+            -Body '{"username":"admin","password":"TesteCI12345"}' | Out-Null
+          $sys = Invoke-RestMethod "$base/api/system" -WebSession $s
+          $pr = $sys.ai.engines.processo
+          $pr | ConvertTo-Json -Depth 3 | Out-Host
+          if ($pr.state -ne 'ok') { throw 'Processo de IA não está em ordem' }
+          $cid = ($sys.cameras.PSObject.Properties | Select-Object -First 1).Name
+          # Derruba o processo de IA: o ao vivo e a gravação continuam e as análises voltam sozinhas
+          $ia = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*app.ai.trabalhador*' }
+          if (-not $ia) { throw 'Processo de IA não encontrado' }
+          Stop-Process -Id $ia.ProcessId -Force
+          $vivo = $false
+          foreach ($i in 1..10) {
+            Start-Sleep 1
+            $st = (Invoke-RestMethod "$base/api/system" -WebSession $s).cameras."$cid"
+            if ($st.online -and $st.recording) { $vivo = $true; break }
+          }
+          if (-not $vivo) { $st | ConvertTo-Json | Out-Host; throw 'Câmera parou junto com a IA' }
+          $ok = $false
+          foreach ($i in 1..30) {
+            Start-Sleep 2
+            $sys = Invoke-RestMethod "$base/api/system" -WebSession $s
+            if ($sys.ai.engines.processo.state -eq 'ok' -and $sys.ai.engines.processo.restarts -ge 1 -and $sys.cameras."$cid".analytics_fps[0] -gt 0) { $ok = $true; break }
+          }
+          $sys.ai.engines.processo | ConvertTo-Json -Depth 3 | Out-Host
+          if (-not $ok) { Get-Content "$logs\vision-ia.log" -Tail 40; throw 'A IA não voltou depois da queda' }
+          $novo = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*app.ai.trabalhador*' }
+          if (-not $novo -or $novo.ProcessId -eq $ia.ProcessId) { throw 'Processo de IA não foi reiniciado' }
+          Write-Host "OK: IA caiu (pid $($ia.ProcessId)) e voltou (pid $($novo.ProcessId)) sem parar a câmera"
+          # O painel do servidor sabe que roda como Serviço do Windows
+          $painel = Invoke-RestMethod "$base/api/servidor/painel" -WebSession $s
+          $painel.servidor.servico_windows | ConvertTo-Json | Out-Host
+          if (-not $painel.servidor.servico_windows) { throw 'Painel não identificou o Serviço do Windows' }
+          # Parada controlada: o servidor fecha em ordem e nada fica sobrando
+          Stop-Service -Name 'Vision IA'
+          (Get-Service -Name 'Vision IA').WaitForStatus('Stopped', [TimeSpan]::FromSeconds(90))
+          Get-Content "$logs\servico.log" -Tail 15 | Out-Host
+          Get-Content "$logs\supervisor.log" -Tail 5 | Out-Host
+          if (-not (Select-String -Path "$logs\servico.log" -Pattern 'servidor fechou normalmente' -Quiet)) { throw 'O servidor não fechou em ordem' }
+          if (-not (Select-String -Path "$logs\supervisor.log" -Pattern 'parada pedida pelo serviço' -Quiet)) { throw 'Supervisor não recebeu o pedido de parada' }
+          $sobra = Get-Process python, ffmpeg -ErrorAction SilentlyContinue | Where-Object { $_.Path -like 'C:\Program Files\Vision IA\*' }
+          if ($sobra) { $sobra | Format-Table Id, Path | Out-Host; throw 'Sobraram processos depois da parada' }
+          Start-Service -Name 'Vision IA'
+          $ok = $false
+          foreach ($i in 1..90) { try { Invoke-RestMethod "$base/api/info" | Out-Null; $ok = $true; break } catch { Start-Sleep 2 } }
+          if (-not $ok) { throw 'O serviço não voltou depois de reiniciar' }
+          Write-Host 'OK: serviço parou em ordem e voltou'
       - name: Testar o Vision IA Cliente
         shell: pwsh
         run: |

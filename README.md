@@ -73,7 +73,9 @@ anterior do Vision IA, ela é atualizada mantendo câmeras, usuários e gravaç�
 
 - traz tudo embutido (Python, bibliotecas, FFmpeg e modelos de IA): não precisa instalar mais nada;
 - pede a porta de acesso (padrão 8080) e a senha do usuário `admin`;
-- registra o Vision IA como serviço: inicia junto com o Windows, sem janela, e reinicia sozinho em caso de falha;
+- registra o Vision IA como **Serviço do Windows** ("Vision IA", em `services.msc`): inicia junto com o Windows,
+  sem janela; parar o serviço fecha as gravações e o banco em ordem; reinicia sozinho se cair ou se o servidor
+  parar de responder por 2 minutos (se o serviço não puder ser registrado, usa uma tarefa agendada, como antes);
 - libera a porta (TCP) e a busca pelos clientes (UDP 37020) no firewall, só para redes privadas e de domínio;
 - cria atalhos no menu Iniciar e na área de trabalho.
 
@@ -92,8 +94,9 @@ Atalhos no menu Iniciar → Vision IA:
 - **Iniciar Vision IA manualmente**: roda numa janela, mostrando erros na tela (útil se o serviço não subir).
 - **Diagnóstico do Vision IA**: junta as informações e os logs num arquivo na Área de Trabalho para enviar ao suporte.
 
-Logs em `C:\ProgramData\Vision IA\logs`: `instalacao.log` (registro do serviço), `supervisor.log`,
-`servidor-console.log` e `vision-ia.log` (funcionamento).
+Logs em `C:\ProgramData\Vision IA\logs`: `instalacao.log` (registro do serviço), `servico.log` (Serviço do
+Windows: partidas, paradas e reinícios controlados), `supervisor.log`, `servidor-console.log`, `vision-ia.log`
+(funcionamento) e `vision-ia-ia.log` / `vision-ia-ia-console.log` (processo de IA).
 
 Instalação silenciosa: `VisionIA-Servidor-Setup-<versão>.exe /S /PASSWORD=SenhaForte123 /PORT=8080`.
 Sem `/PASSWORD`, uma senha é gerada e registrada em `C:\ProgramData\Vision IA\logs\vision-ia.log`.
@@ -143,6 +146,9 @@ menor, e a gravação usa o principal. Isso economiza muito processamento.
 | `VMS_AI_THREADS` | 0 (metade dos núcleos) | Núcleos do processador reservados para a IA |
 | `VMS_LPR_WORKERS` | 0 (automático) | Leitores de placas em paralelo |
 | `VMS_LPR_GPU` | auto | `0` força a leitura de placas no processador |
+| `VMS_IA_PROCESSO` | 1 | IA num processo separado (se cair ou travar, só ela reinicia). `0` roda a IA dentro do servidor, como nas versões anteriores |
+| `VMS_IA_TRAVADA_S` | 120 | Segundos com uma análise parada para considerar a IA travada e reiniciá-la |
+| `VMS_IA_MEMORIA_MAX_MB` | 0 (sem limite) | Memória do processo de IA que provoca um reinício controlado |
 | `VMS_PLATE_COUNTRY` | BR | Correções de placa brasileira |
 | `VMS_PORT` | 8080 | Porta do servidor web |
 

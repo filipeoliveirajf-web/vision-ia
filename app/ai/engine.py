@@ -26,16 +26,24 @@ import numpy as np
 log = logging.getLogger("vms.ai")
 
 
-class _Job:
-    __slots__ = ("blob", "done", "result", "error", "t_in", "cancelled")
+class IAIndisponivel(TimeoutError):
+    """O processo de IA está reiniciando (ou caiu): a análise deste quadro é pulada, o vídeo segue.
 
-    def __init__(self, blob: np.ndarray):
+    É um TimeoutError para quem já trata "a IA não respondeu" (o Vision Face não conta como falha da placa).
+    """
+
+
+class _Job:
+    __slots__ = ("blob", "done", "result", "error", "t_in", "cancelled", "on_done")
+
+    def __init__(self, blob: np.ndarray, on_done: Callable[["_Job"], None] | None = None):
         self.blob = blob
         self.done = threading.Event()
         self.result = None
         self.error: BaseException | None = None
         self.t_in = time.monotonic()
         self.cancelled = False
+        self.on_done = on_done
 
 
 class BatchEngine:
@@ -79,6 +87,17 @@ class BatchEngine:
         if job.error is not None:
             raise job.error
         return job.result
+
+    def submit(self, blob: np.ndarray, on_done: Callable[[_Job], None]) -> _Job:
+        """Como infer, sem bloquear: on_done(job) é chamado pelo trabalhador ao terminar (processo de IA)."""
+        job = _Job(blob, on_done)
+        self.q.put(job)
+        return job
+
+    def busy_for(self) -> float:
+        """Há quanto tempo o lote mais antigo em andamento está rodando (0 = nenhum). Detecta travamento."""
+        now = time.monotonic()
+        return max((now - t for t in list(self._busy_since.values())), default=0.0)
 
     def close(self):
         self._stop = True
@@ -127,6 +146,11 @@ class BatchEngine:
                 self._done.append((t1, len(jobs), t1 - t0, wait))
             for j in jobs:
                 j.done.set()
+                if j.on_done is not None:
+                    try:
+                        j.on_done(j)
+                    except Exception:  # noqa: BLE001 - quem pediu já foi embora (processo reiniciando)
+                        log.exception("IA (%s): falha ao devolver o resultado", self.name)
 
     # ------------------------------------------------------------------ medições
     def metrics(self, window: float = 10.0) -> dict:
@@ -189,3 +213,115 @@ class Pool:
             "avg_ms": round(busy / len(recent) * 1000, 1) if recent else 0.0,
             "utilization": round(min(1.0, busy / (window * len(self.items))), 3),
         }
+
+
+# ------------------------------------------------------------------ motores descritos (local ou processo de IA)
+# Sessões criadas a partir de uma descrição (e não de uma função): assim o mesmo motor roda no próprio servidor
+# ou no processo de IA separado (app/ai/processo.py), onde funções locais não podem ser enviadas.
+# Só as fábricas desta lista podem ser pedidas ao processo de IA.
+FACTORIES = {
+    "runtime.session": ("app.ai.runtime", "session"),
+    "face.sessao": ("app.face.servico", "criar_sessao"),
+}
+
+
+class SessionSpec:
+    """Como criar as sessões de um motor: fábrica registrada + parâmetros; o trabalhador i usa devices[i % n]."""
+
+    def __init__(self, factory: str, kwargs: dict, devices: list | None = None):
+        if factory not in FACTORIES:
+            raise ValueError(f"fábrica de sessão desconhecida: {factory}")
+        self.factory, self.kwargs, self.devices = factory, dict(kwargs), list(devices or [])
+
+    def for_worker(self, i: int) -> dict:
+        kw = dict(self.kwargs)
+        if self.devices:
+            kw["device"] = self.devices[i % len(self.devices)]
+        return kw
+
+    def make(self, i: int, **extra):
+        import importlib
+
+        mod, fn = FACTORIES[self.factory]
+        return getattr(importlib.import_module(mod), fn)(**self.for_worker(i), **extra)
+
+    def __getstate__(self):
+        return {"factory": self.factory, "kwargs": self.kwargs, "devices": self.devices}
+
+    def __setstate__(self, st):
+        self.__init__(st["factory"], st["kwargs"], st["devices"])
+
+
+def make_runner(outputs: str = "first", float32: bool = False) -> Callable:
+    """run_batch genérico: "first" = lista com a 1ª saída de cada item; "all" = dicionário com todas as saídas."""
+    def run(sess, blob):
+        x = blob.astype(np.float32) if float32 and blob.dtype != np.float32 else blob
+        res = sess.run(None, {sess.get_inputs()[0].name: x})
+        if outputs == "all":
+            names = [o.name for o in sess.get_outputs()]
+            if len(blob) == 1:
+                return [dict(zip(names, res))]
+            return [{n: o[i:i + 1] for n, o in zip(names, res)} for i in range(len(blob))]
+        return list(res[0])
+    return run
+
+
+class _Arg:
+    def __init__(self, name, shape):
+        self.name, self.shape = name, list(shape)
+
+
+class SessionInfo:
+    """Entradas, saídas e acelerador de uma sessão (o que o código consulta), sem a sessão em si."""
+
+    def __init__(self, inputs, outputs, providers):
+        self._inputs, self._outputs, self._providers = inputs, outputs, providers
+
+    @classmethod
+    def of(cls, sess) -> "SessionInfo":
+        return cls([(a.name, list(a.shape)) for a in sess.get_inputs()],
+                   [(a.name, list(a.shape)) for a in sess.get_outputs()], list(sess.get_providers()))
+
+    def get_inputs(self):
+        return [_Arg(n, s) for n, s in self._inputs]
+
+    def get_outputs(self):
+        return [_Arg(n, s) for n, s in self._outputs]
+
+    def get_providers(self):
+        return list(self._providers)
+
+    def __getstate__(self):
+        return (self._inputs, self._outputs, self._providers)
+
+    def __setstate__(self, st):
+        self._inputs, self._outputs, self._providers = st
+
+
+def build_local(name: str, spec, outputs: str = "first", float32: bool = False, workers: int = 1,
+                max_batch: int = 1, batched: bool | str = True, **extra) -> BatchEngine:
+    """Motor no próprio processo. spec = SessionSpec ou função make_session(i) (uso antigo, só local)."""
+    make = spec.make if isinstance(spec, SessionSpec) else spec
+    if extra:
+        base = make
+        make = lambda i: base(i, **extra)  # noqa: E731
+    eng = BatchEngine(name, make, make_runner(outputs, float32), workers=workers, max_batch=max_batch,
+                      batched=batched is not False)
+    if batched == "auto" and isinstance(eng.sessions[0].get_inputs()[0].shape[0], int):
+        eng.max_batch = 1  # modelo com lote fixo em 1
+    return eng
+
+
+def motor(name: str, spec, outputs: str = "first", float32: bool = False, workers: int = 1,
+          max_batch: int = 1, batched: bool | str = True):
+    """Cria o motor de inferência: no processo de IA separado (padrão) ou no próprio servidor.
+
+    Os dois têm a mesma interface: infer(blob), metrics(), close(), sessions[0] (entradas/saídas), max_batch.
+    """
+    from .. import config
+
+    if config.AI_PROCESS and isinstance(spec, SessionSpec):
+        from .processo import RemoteEngine
+
+        return RemoteEngine(name, spec, outputs, float32, workers, max_batch, batched)
+    return build_local(name, spec, outputs, float32, workers, max_batch, batched)

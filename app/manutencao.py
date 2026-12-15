@@ -96,6 +96,37 @@ def _probe_ai():
     return True, f"{d.provider}, {d.plan.workers} sessão(ões)"
 
 
+def _probe_ai_process():
+    """Processo de IA separado: em ordem, reiniciando ou com queda recente (o ao vivo não depende dele)."""
+    from . import config
+    from .ai import processo
+
+    if not config.AI_PROCESS:
+        return True, "desligado (IA no próprio servidor)"
+    p = processo._process
+    if p is None or p.state == "parado":
+        return True, "inicia no primeiro uso"
+    st = p.status()
+    extra = f", {st['rss_mb']} MB" if st.get("rss_mb") else ""
+    extra += ", só processador (a placa de vídeo derrubou a IA)" if st["force_cpu"] else ""
+    if st["state"] != "ok":
+        return False, f"{st['state']}: {st['detail']}"
+    if st["last_crash"] and time.time() - st["last_crash"] < 60:
+        return False, f"reiniciado há pouco ({st['history'][0]['erro'] if st['history'] else ''})"
+    return True, f"pid {st['pid']}, {st['restarts']} reinício(s){extra}"
+
+
+def _windows_service() -> dict | None:
+    """Situação gravada pelo Serviço do Windows (servico/ServicoVisionIA.cs); None fora do serviço."""
+    if os.environ.get("VISIONIA_SERVICO") != "1":
+        return None
+    try:
+        st = json.loads((config.DATA_DIR / "servico-estado.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"situacao": "desconhecida"}
+    return {k: st.get(k) for k in ("situacao", "reinicios", "ultimo_motivo", "iniciado_em", "ultima_resposta")}
+
+
 def _probe_vehicles():
     from . import veiculos
 
@@ -123,6 +154,8 @@ def start(stop: threading.Event):
     servicos.register_probe("armazenamento", "Espaço das gravações", _probe_storage, critical=True)
     servicos.register_probe("cameras", "Leitores de câmera", _probe_cameras)
     servicos.register_probe("ia", "Motor de IA", _probe_ai)
+    servicos.register_probe("processo_ia", "Processo de IA", _probe_ai_process,
+                            description="Inferência fora do servidor: se cair ou travar, é reiniciada sozinha")
     servicos.register_probe("veiculos", "Identificação de veículos", _probe_vehicles)
     servicos.start_watchdog(stop)
     atualizacao.worker_started()
@@ -200,7 +233,8 @@ def panel(ctx=need("servers.view")):
     return {
         "versao": config.VERSION, "iniciado_em": STARTED, "uptime": int(time.time() - STARTED),
         "servidor": {**server.public_info(), "so": platform.platform(), "python": platform.python_version(),
-                     "supervisionado": os.environ.get("VISIONIA_SUPERVISED") == "1"},
+                     "supervisionado": os.environ.get("VISIONIA_SUPERVISED") == "1",
+                     "servico_windows": _windows_service()},
         "servicos": servicos.status(), "resumo_servicos": servicos.summary(),
         "estacoes": server.stations(None if ctx.superadmin else (ctx.company_id or -1)), "rede": _network(), "alertas": _alerts(ctx),
         "backup": backup_status(),
