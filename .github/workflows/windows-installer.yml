@@ -351,6 +351,24 @@ jobs:
             throw 'Lista de placas da IA diferente da lista do DXGI'
           }
           Write-Host "OK: $($ad.Count) adaptador(es) no DXGI, $($hw.Count) placa(s) para a IA"
+          # Contadores de uso (GPU Engine / GPU Adapter Memory): a chamada nativa não pode falhar; a máquina da CI
+          # pode não ter instâncias (sem placa de verdade), então só se confere o formato
+          Push-Location $i
+          $cont = & "$i\python\python.exe" -c @'
+          import json
+          from app import dxgi
+          p = dxgi._pdh
+          assert p._open(), 'consulta PDH não abriu'
+          assert p.pdh.PdhCollectQueryData(p.query) == 0, 'coleta PDH falhou'
+          brutos = {k: len(p._array(c)) for k, c in p.counters.items()}
+          print(json.dumps({'contadores': sorted(p.counters), 'instancias': brutos, 'por_placa': dxgi.usage()}))
+          '@
+          Pop-Location
+          if ($LASTEXITCODE -ne 0) { throw 'Leitura dos contadores de placa de vídeo falhou' }
+          $cont | Out-Host
+          $c = $cont | ConvertFrom-Json
+          if (@($c.contadores).Count -lt 1) { throw 'Nenhum contador de placa de vídeo pôde ser adicionado' }
+          foreach ($a in $ad) { if (-not ($a.PSObject.Properties.Name -contains 'util')) { throw 'app.dxgi sem o uso da placa' } }
       - name: Testar o processo de IA e a parada controlada do serviço
         shell: pwsh
         run: |

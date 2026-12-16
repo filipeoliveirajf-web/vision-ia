@@ -10,6 +10,9 @@ from __future__ import annotations
 import ctypes
 import logging
 import os
+import re
+import threading
+import time
 
 log = logging.getLogger("vision-ia")
 
@@ -54,11 +57,18 @@ def _release(obj: ctypes.c_void_p):
         _method(obj, _RELEASE)(obj)
 
 
-def describe(index: int, desc_name: str, vendor_id: int, device_id: int, vram: int, flags: int) -> dict:
+def luid_key(high: int, low: int) -> str:
+    """LUID do adaptador como aparece nos contadores de desempenho do Windows (luid_0xALTO_0xBAIXO)."""
+    return f"luid_0x{high & 0xFFFFFFFF:08x}_0x{low & 0xFFFFFFFF:08x}"
+
+
+def describe(index: int, desc_name: str, vendor_id: int, device_id: int, vram: int, flags: int,
+             luid: tuple[int, int] = (0, 0)) -> dict:
     # Adaptadores da Microsoft (Basic Render, Basic Display, vídeo do Hyper-V) não são placas de vídeo de verdade
     software = bool(flags & _FLAG_SOFTWARE) or vendor_id == 0x1414
     return {"index": index, "name": desc_name.strip(), "vendor": VENDORS.get(vendor_id, "outro"),
-            "vendor_id": f"{vendor_id:04X}", "vram_mb": round(vram / 1048576), "software": software}
+            "vendor_id": f"{vendor_id:04X}", "vram_mb": round(vram / 1048576), "software": software,
+            "luid": luid_key(*luid)}
 
 
 def adapters(include_software: bool = False) -> list[dict]:
@@ -80,7 +90,8 @@ def adapters(include_software: bool = False) -> list[dict]:
             try:
                 d = _DESC1()
                 if _method(adapter, _GET_DESC1, ctypes.POINTER(_DESC1))(adapter, ctypes.byref(d)) == 0:
-                    out.append(describe(i, d.Description, d.VendorId, d.DeviceId, d.DedicatedVideoMemory, d.Flags))
+                    out.append(describe(i, d.Description, d.VendorId, d.DeviceId, d.DedicatedVideoMemory, d.Flags,
+                                           (d.AdapterLuid.HighPart, d.AdapterLuid.LowPart)))
             finally:
                 _release(adapter)
     except Exception as e:  # noqa: BLE001 — sem a lista, quem chama usa o comportamento anterior
@@ -105,7 +116,159 @@ def index_of(vendor: str, adapters_list: list[dict] | None = None) -> int | None
     return preferred(hw) if hw else None
 
 
+# ------------------------------------------------------------------ uso em tempo real (qualquer fabricante)
+# Os mesmos contadores do Gerenciador de Tarefas: "GPU Engine" (uso de cada motor da placa, por processo) e
+# "GPU Adapter Memory" (memória em uso). Valem para NVIDIA, AMD e Intel; o nvidia-smi continua para a temperatura.
+_PDH_FMT = 0x00000200 | 0x00008000   # PDH_FMT_DOUBLE | PDH_FMT_NOCAP100
+_PDH_MORE_DATA = 0x800007D2
+_LUID_RE = re.compile(r"(luid_0x[0-9a-f]{8}_0x[0-9a-f]{8})", re.I)
+_ENG_RE = re.compile(r"(luid_0x[0-9a-f]{8}_0x[0-9a-f]{8}_phys_\d+_eng_\d+)", re.I)
+
+
+class _PdhValue(ctypes.Structure):  # PDH_FMT_COUNTERVALUE (CStatus + união de 8 bytes)
+    _fields_ = [("CStatus", ctypes.c_uint32), ("doubleValue", ctypes.c_double)]
+
+
+class _PdhItem(ctypes.Structure):  # PDH_FMT_COUNTERVALUE_ITEM_W
+    _fields_ = [("szName", ctypes.c_wchar_p), ("FmtValue", _PdhValue)]
+
+
+def aggregate(engines: dict[str, float], dedicated: dict[str, float], shared: dict[str, float]) -> dict[str, dict]:
+    """Junta os contadores por placa (LUID). O uso da placa é o do motor mais ocupado (soma dos processos em cada
+    motor), como no Gerenciador de Tarefas."""
+    por_motor: dict[str, float] = {}
+    for inst, v in engines.items():
+        m = _ENG_RE.search(inst)
+        if m:
+            k = m.group(1).lower()
+            por_motor[k] = por_motor.get(k, 0.0) + max(0.0, v)
+    out: dict[str, dict] = {}
+    for eng, v in por_motor.items():
+        luid = _LUID_RE.search(eng).group(1).lower()  # type: ignore[union-attr]
+        d = out.setdefault(luid, {"util": 0.0, "mem_used_mb": None, "shared_used_mb": None})
+        d["util"] = max(d["util"], min(100.0, v))
+    for src, key in ((dedicated, "mem_used_mb"), (shared, "shared_used_mb")):
+        for inst, v in src.items():
+            m = _LUID_RE.search(inst)
+            if m:
+                d = out.setdefault(m.group(1).lower(), {"util": None, "mem_used_mb": None, "shared_used_mb": None})
+                d[key] = round((d[key] or 0.0) + v / 1048576, 1)
+    for d in out.values():
+        if d["util"] is not None:
+            d["util"] = round(d["util"], 1)
+    return out
+
+
+class _Pdh:
+    """Consulta PDH aberta (os contadores de uso precisam de duas leituras; a consulta é refeita a cada 5 minutos
+    para pegar processos novos)."""
+    PATHS = {"eng": r"\GPU Engine(*)\Utilization Percentage", "ded": r"\GPU Adapter Memory(*)\Dedicated Usage",
+             "sha": r"\GPU Adapter Memory(*)\Shared Usage"}
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.query = None
+        self.counters: dict = {}
+        self.opened = 0.0
+        self.cache = (0.0, {})
+        self.pdh = None
+
+    def _close(self):
+        if self.query and self.pdh:
+            self.pdh.PdhCloseQuery(self.query)
+        self.query, self.counters = None, {}
+
+    def _open(self) -> bool:
+        self._close()
+        if self.pdh is None:
+            self.pdh = ctypes.WinDLL("pdh")  # type: ignore[attr-defined]
+            self.pdh.PdhOpenQueryW.argtypes = [ctypes.c_wchar_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_void_p)]
+            self.pdh.PdhAddEnglishCounterW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_size_t,
+                                                       ctypes.POINTER(ctypes.c_void_p)]
+            self.pdh.PdhCollectQueryData.argtypes = [ctypes.c_void_p]
+            self.pdh.PdhCloseQuery.argtypes = [ctypes.c_void_p]
+            self.pdh.PdhGetFormattedCounterArrayW.argtypes = [ctypes.c_void_p, ctypes.c_uint32,
+                                                              ctypes.POINTER(ctypes.c_uint32),
+                                                              ctypes.POINTER(ctypes.c_uint32), ctypes.c_void_p]
+            for f in ("PdhOpenQueryW", "PdhAddEnglishCounterW", "PdhCollectQueryData", "PdhCloseQuery",
+                      "PdhGetFormattedCounterArrayW"):
+                getattr(self.pdh, f).restype = ctypes.c_uint32
+        q = ctypes.c_void_p()
+        if self.pdh.PdhOpenQueryW(None, 0, ctypes.byref(q)) != 0:
+            return False
+        self.query = q
+        for k, path in self.PATHS.items():
+            c = ctypes.c_void_p()
+            if self.pdh.PdhAddEnglishCounterW(q, path, 0, ctypes.byref(c)) == 0:
+                self.counters[k] = c
+        if not self.counters:
+            self._close()
+            return False
+        self.pdh.PdhCollectQueryData(q)
+        time.sleep(0.25)  # segunda leitura: o uso é a diferença entre as duas
+        self.opened = time.time()
+        return True
+
+    def _array(self, counter) -> dict[str, float]:
+        size, count = ctypes.c_uint32(0), ctypes.c_uint32(0)
+        rc = self.pdh.PdhGetFormattedCounterArrayW(counter, _PDH_FMT, ctypes.byref(size), ctypes.byref(count), None)
+        if rc != _PDH_MORE_DATA or not size.value:
+            return {}
+        buf = (ctypes.c_byte * size.value)()
+        if self.pdh.PdhGetFormattedCounterArrayW(counter, _PDH_FMT, ctypes.byref(size), ctypes.byref(count), buf):
+            return {}
+        items = ctypes.cast(buf, ctypes.POINTER(_PdhItem))
+        return {items[i].szName: items[i].FmtValue.doubleValue for i in range(count.value)
+                if items[i].szName and items[i].FmtValue.CStatus in (0, 1)}
+
+    def read(self) -> dict[str, dict]:
+        with self.lock:
+            if time.time() - self.cache[0] < 2:
+                return self.cache[1]
+            out: dict = {}
+            try:
+                if self.query is None or time.time() - self.opened > 300:
+                    self._open()
+                if self.query is not None and self.pdh.PdhCollectQueryData(self.query) == 0:
+                    get = lambda k: self._array(self.counters[k]) if k in self.counters else {}  # noqa: E731
+                    out = aggregate(get("eng"), get("ded"), get("sha"))
+            except Exception as e:  # noqa: BLE001 — sem contadores, o painel mostra "indisponível"
+                log.debug("contadores de placa de vídeo indisponíveis: %s", e)
+                self._close()
+            self.cache = (time.time(), out)
+            return out
+
+
+_pdh = _Pdh()
+
+
+def usage() -> dict[str, dict]:
+    """Uso (%) e memória em uso (MB) de cada placa, pelo LUID (vazio fora do Windows ou sem os contadores)."""
+    if os.name != "nt":
+        return {}
+    return _pdh.read()
+
+
+def nvidia_match(adapter: dict, found: list[dict], smi: list[dict]) -> dict:
+    """Linha do nvidia-smi da mesma placa (temperatura), casada pelo nome quando ele é único nas duas listas."""
+    if adapter.get("vendor") != "nvidia":
+        return {}
+    name = adapter["name"]
+    if sum(1 for a in found if a["name"] == name) != 1:
+        return {}
+    same = [g for g in smi if g.get("name") == name]
+    return same[0] if len(same) == 1 else {}
+
+
+def adapters_with_usage(adapters_list: list[dict] | None = None) -> list[dict]:
+    """Placas na ordem do DirectML com util, mem_used_mb e shared_used_mb (None quando o Windows não informa)."""
+    lst = adapters() if adapters_list is None else adapters_list
+    u = usage() if lst else {}
+    return [{**a, **u.get(a.get("luid", ""), {"util": None, "mem_used_mb": None, "shared_used_mb": None})}
+            for a in lst]
+
+
 if __name__ == "__main__":  # diagnóstico: python -m app.dxgi
     import json
 
-    print(json.dumps(adapters(include_software=True), ensure_ascii=False, indent=1))
+    print(json.dumps(adapters_with_usage(adapters(include_software=True)), ensure_ascii=False, indent=1))

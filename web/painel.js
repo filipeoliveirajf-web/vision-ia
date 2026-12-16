@@ -200,7 +200,7 @@ routes["painel"] = async () => {
       const g = hl.gpus?.[0], sv = hl.services;
       const ok = (v) => (v ? "ok" : "bad");
       b.innerHTML = `<div class="pn-gauges">${pnGauge("CPU", hl.cpu)}${pnGauge("Memória", hl.ram, `${gb(hl.ram_used)} de ${gb(hl.ram_total)}`)}${pnGauge("Disco", hl.disk, `${gb(hl.disk_free)} livres`)}
-        ${g ? pnGauge("GPU", g.util, g.vram_total_mb ? `${Math.round(g.vram_used_mb)} / ${Math.round(g.vram_total_mb)} MB` : g.name) : ""}</div>
+        ${g ? pnGauge("GPU", g.util, g.vram_total_mb ? `${g.vram_used_mb != null ? Math.round(g.vram_used_mb) : "—"} / ${Math.round(g.vram_total_mb)} MB` : g.name) : ""}</div>
         <div class="pn-facts">
           <span>Temperatura <b>${hl.temp != null ? Math.round(hl.temp) + " °C" : "indisponível"}</b></span>
           <span>Processamento <b>${hl.fps != null ? Number(hl.fps).toFixed(1) + " fps" : "—"}</b></span>

@@ -145,7 +145,7 @@ Tela inicial do ambiente Cliente. Atualiza sozinha (intervalo definido pelo admi
 - **Saúde do sistema:** operadores veem só o estado (operacional / atenção / crítico), os motivos e a latência até o servidor. Quem tem a permissão *Ver saúde dos servidores* vê CPU, memória, disco, GPU, temperatura, processamento, fila da IA, FFmpeg e IA.
 - **Personalizar** (permissão *Configurações do servidor*): indicadores, ordem, painéis, intervalo de atualização, período padrão e câmeras favoritas. A configuração fica no servidor e vale para todas as estações; é registrada na auditoria.
 - A latência é medida pela própria estação (3 chamadas ao servidor) e o aviso de relógio aparece se a diferença passar de 2 s.
-- Temperatura e GPU só aparecem quando o sistema operacional/placa informam (NVIDIA via `nvidia-smi`); caso contrário mostram "indisponível".
+- Uso e memória da placa de vídeo aparecem para NVIDIA, AMD e Intel (contadores do Windows, os mesmos do Gerenciador de Tarefas; no Linux/Docker, NVIDIA via `nvidia-smi`). A temperatura da placa só aparece na NVIDIA. Com mais de uma placa, o painel destaca a de mais memória e indica quantas há.
 - **Desempenho da IA → Placas de vídeo da IA** lista as placas de qualquer fabricante (NVIDIA, AMD, Intel) com o número
   que o acelerador usa. Sem escolha salva, a IA usa a placa com mais memória de vídeo. Para conferir a lista no
   servidor: na pasta do programa, `python\python.exe -m app.dxgi`.

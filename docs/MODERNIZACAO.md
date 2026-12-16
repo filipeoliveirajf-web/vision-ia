@@ -580,5 +580,13 @@ lista Intel e AMD com os números do DirectML; sem escolha a IA usa a Radeon; o 
 rosto usa a Radeon e, se ela falhar, o integrado; AMD sem DirectML cai para o processador). Na CI do Windows, um passo
 lista os adaptadores pelo DXGI no Python instalado e confere que a lista da IA é a mesma.
 
-**Pendente:** uso e temperatura em tempo real só existem para NVIDIA (`nvidia-smi`); para AMD e Intel o *Desempenho da IA*
-mostra a memória da placa, e o uso fica no Gerenciador de Tarefas do Windows.
+**Uso em tempo real de qualquer placa:** o uso (%) e a memória de vídeo em uso vêm dos mesmos contadores do
+Gerenciador de Tarefas do Windows (*GPU Engine* e *GPU Adapter Memory*, lidos pela API PDH, sem abrir programas),
+casados com a placa pelo LUID do DXGI. Valem para NVIDIA, AMD e Intel no painel do servidor, no *Desempenho da IA* e na
+medição de capacidade (memória por sessão com o número do DirectML). O uso da placa é o do motor mais ocupado (3D,
+cópia, decodificação de vídeo...), como no Gerenciador de Tarefas. O painel mostra primeiro a placa de mais memória.
+Testes: `tests/test_placas.py` (contadores simulados de uma Radeon e de um vídeo integrado Intel); na CI do Windows, a
+consulta nativa é aberta e lida no Python instalado.
+
+**Pendente:** temperatura só para NVIDIA (`nvidia-smi`); o Windows não publica a temperatura de AMD e Intel num
+contador.

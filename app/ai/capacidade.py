@@ -40,6 +40,16 @@ class MedicaoEmAndamento(RuntimeError):
 
 # ------------------------------------------------------------------ medição (roda onde as sessões ficam)
 def _vram() -> dict[int, float]:
+    """Memória de vídeo em uso por placa, com o número que o acelerador usa."""
+    from .runtime import providers
+
+    if providers()[0] == "DmlExecutionProvider":
+        from .. import dxgi
+
+        dxgi._pdh.cache = (0.0, {})  # leitura nova
+        found = dxgi.adapters_with_usage()
+        if any(a["mem_used_mb"] is not None for a in found):
+            return {a["index"]: a["mem_used_mb"] or 0.0 for a in found}
     from ..face.hardware import gpu_usage
     from ..face import hardware
 

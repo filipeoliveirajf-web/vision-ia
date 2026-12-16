@@ -1180,18 +1180,16 @@ def _ai_gpus() -> list[dict]:
 
     usage = {g["index"]: g for g in gpu_usage()}
     if ai_plan().accelerator == "DmlExecutionProvider":
-        found = dxgi.adapters()
+        found = dxgi.adapters_with_usage()
         if found:
-            # uso e temperatura só existem para NVIDIA (nvidia-smi): casa pelo nome quando ele é único nas duas listas
-            names = [a["name"] for a in found]
-            smi = {u.get("name"): u for u in usage.values()}
+            # uso e memória pelos contadores do Windows (qualquer fabricante); temperatura só pelo nvidia-smi
             out = []
             for a in found:
-                u = smi.get(a["name"], {}) if a["vendor"] == "nvidia" and names.count(a["name"]) == 1 and \
-                    sum(1 for x in usage.values() if x.get("name") == a["name"]) == 1 else {}
+                u = dxgi.nvidia_match(a, found, list(usage.values()))
                 out.append({"index": a["index"], "name": a["name"], "vendor": a["vendor"],
-                            "mem_total_mb": a["vram_mb"] or u.get("mem_total_mb"), "mem_used_mb": u.get("mem_used_mb"),
-                            "util": u.get("util"), "temp_c": u.get("temp_c")})
+                            "mem_total_mb": a["vram_mb"] or u.get("mem_total_mb"),
+                            "mem_used_mb": a["mem_used_mb"] if a["mem_used_mb"] is not None else u.get("mem_used_mb"),
+                            "util": a["util"] if a["util"] is not None else u.get("util"), "temp_c": u.get("temp_c")})
             return out
     out = []
     for i, g in enumerate(inventory()["nvidia"]):

@@ -102,9 +102,31 @@ def api_summary() -> dict:
 
 # ------------------------------------------------------------------ amostras do servidor
 _gpu_cmd = shutil.which("nvidia-smi")
+_WINDOWS = os.name == "nt"
 
 
 def _gpus() -> list[dict]:
+    """Placas de vídeo com uso e memória. No Windows, todas (NVIDIA, AMD, Intel) pelos contadores do próprio
+    Windows, a de mais memória primeiro; o nvidia-smi completa a temperatura. Fora do Windows, só o nvidia-smi."""
+    smi = _smi_gpus()
+    if _WINDOWS:
+        from . import dxgi
+
+        found = dxgi.adapters_with_usage()
+        if found:
+            out = []
+            for a in found:
+                s = dxgi.nvidia_match(a, found, smi)
+                out.append({"name": a["name"], "vendor": a["vendor"],
+                            "util": a["util"] if a["util"] is not None else s.get("util"),
+                            "vram_used_mb": a["mem_used_mb"] if a["mem_used_mb"] is not None else s.get("vram_used_mb"),
+                            "vram_total_mb": a["vram_mb"] or s.get("vram_total_mb"), "temp": s.get("temp")})
+            out.sort(key=lambda g: -(g["vram_total_mb"] or 0))
+            return out
+    return smi
+
+
+def _smi_gpus() -> list[dict]:
     if not _gpu_cmd:
         return []
     try:
