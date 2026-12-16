@@ -25,14 +25,14 @@ veículos por API, se o administrador configurar uma.
 | Marcadores de gravação | `markers` | localizar e preservar trechos | sem "manter": prazo dos eventos; com "manter": até alguém excluir | limpeza diária / exclusão manual | permissão `markers.manage` |
 | Histórico de exportações (quem, quando, IP) | `exports` | cadeia de custódia | `VMS_AUDIT_RETENTION_DAYS` (730 dias) | limpeza diária | permissão `exports.history` |
 | Passagens de placa | `plate_passages`, `plate_corrections` | controle de acesso de veículos | prazo dos eventos (ou do cliente) | limpeza diária | permissão `lpr.view` |
-| Lista de placas com proprietário | `plates` (`owner`) | liberar ou bloquear acesso | enquanto o cadastro existir | exclusão manual | permissão `lpr.manage` |
+| Lista de placas com proprietário | `plates` (`owner`, `unit`) | liberar ou bloquear acesso | sem validade: enquanto o cadastro existir; com validade: até 90 dias depois de vencer (`VMS_PLATE_EXPIRED_RETENTION_DAYS`) | limpeza diária (`saude.prune_personal`) ou exclusão manual; a auditoria registra só a quantidade | permissão `lpr.manage` |
 | Registros de veículos e fotos | `vehicle_sightings` + imagens | identificação de veículos | 30 dias (configurável) | `veiculos.cleanup` apaga registro e imagens | imagens cifradas (AES-256-GCM, chave da instalação) |
 | Cache da consulta de cadastro de veículos | `vehicle_registry_cache` | evitar consultas repetidas à API | validade do cache (30 dias) | `veiculos.cleanup` (Etapa 7) | só existe se a API estiver configurada |
 | Cadastro facial (nome, observações, coleções) | `persons`, `face_collections*` | reconhecimento facial | até o vencimento do cadastro (`expires_at`) ou exclusão | `face.lgpd.retention` / `delete_person` (exclusão segura) | **dado sensível** (art. 11); exige finalidade e base legal registradas antes de ligar |
 | Assinaturas faciais e fotos do cadastro | `face_embeddings`, `data/faces/` | comparação | junto com o cadastro | exclusão segura do cadastro | cifradas com chaves próprias (`face_keys.json`, cifrado pela chave mestra) e com rotação de chave |
 | Correspondências faciais | `face_matches` + eventos `rosto*` | alertas de reconhecimento | 90 dias ou o prazo menor da política do cliente | `face.lgpd.retention` | permissão `face.view` |
 | Histórico do cadastro facial | `face_person_history` | auditoria do cadastro (sem foto nem assinatura) | enquanto o cadastro existir | sai com o cadastro | — |
-| Solicitações de titulares | `face_requests` | comprovar atendimento (art. 18) | mantidas como prova | exclusão manual pelo controlador | permissão `face.config` |
+| Solicitações de titulares | `face_requests` | comprovar atendimento (art. 18) | em aberto: até encerrar; encerradas: 5 anos como prova (`VMS_SUBJECT_REQUEST_RETENTION_DAYS`) | limpeza diária (`saude.prune_personal`); a auditoria registra só a quantidade | permissão `face.config` |
 | Usuários do sistema (nome, e-mail, senha, 2FA) | `users` | acesso ao sistema | enquanto a conta existir | exclusão pelo administrador | senha com hash; segredo do 2FA cifrado |
 | Sessões (IP, navegador) | `sessions` | segurança do acesso | 7 dias depois de expirar | limpeza automática | — |
 | Trilha de auditoria (usuário, IP, ação) | `audit` | segurança e responsabilização | `VMS_AUDIT_RETENTION_DAYS` (730 dias) | limpeza diária | só leitura; permissão `audit.view` |

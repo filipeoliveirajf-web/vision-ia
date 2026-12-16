@@ -408,6 +408,41 @@ def prune_operational(now: float | None = None) -> dict:
         _batched("ts < ?", "audit", (now - config.AUDIT_RETENTION_DAYS * 86400,))
         # Histórico de exportações (quem exportou o quê, de qual IP): cadeia de custódia, mesmo prazo da auditoria
         _batched("ts < ?", "exports", (now - config.AUDIT_RETENTION_DAYS * 86400,))
+    out.update(prune_personal(now))
+    return out
+
+
+def prune_personal(now: float | None = None) -> dict:
+    """LGPD: cadastros de placa vencidos há mais de VMS_PLATE_EXPIRED_RETENTION_DAYS (sai o dono, a unidade e o
+    veículo) e pedidos de titular encerrados há mais de VMS_SUBJECT_REQUEST_RETENTION_DAYS. Cadastros sem validade e
+    pedidos em aberto nunca saem sozinhos. A auditoria registra só a quantidade (sem placa nem nome)."""
+    from . import auditoria
+
+    now = now or time.time()
+    out = {"placas_vencidas": 0, "pedidos_titular": 0}
+    if config.PLATE_EXPIRED_RETENTION_DAYS > 0:
+        cut = now - config.PLATE_EXPIRED_RETENTION_DAYS * 86400
+        por_empresa = db.query("SELECT company_id, COUNT(*) AS n FROM plates WHERE valid_until IS NOT NULL "
+                               "AND valid_until < ? GROUP BY company_id", (cut,))
+        if por_empresa:
+            db.execute("DELETE FROM plates WHERE valid_until IS NOT NULL AND valid_until < ?", (cut,))
+            for r in por_empresa:
+                out["placas_vencidas"] += r["n"]
+                auditoria.log_action(None, "retencao_lgpd", "cadastros de placa vencidos",
+                                     {"quantidade": r["n"], "prazo_dias": config.PLATE_EXPIRED_RETENTION_DAYS},
+                                     company_id=r["company_id"])
+    if config.SUBJECT_REQUEST_RETENTION_DAYS > 0:
+        cut = now - config.SUBJECT_REQUEST_RETENTION_DAYS * 86400
+        where = "status IN ('atendida', 'indeferida') AND closed_at IS NOT NULL AND closed_at < ?"
+        por_empresa = db.query(f"SELECT company_id, COUNT(*) AS n FROM face_requests WHERE {where} "
+                               "GROUP BY company_id", (cut,))
+        if por_empresa:
+            db.execute(f"DELETE FROM face_requests WHERE {where}", (cut,))
+            for r in por_empresa:
+                out["pedidos_titular"] += r["n"]
+                auditoria.log_action(None, "retencao_lgpd", "pedidos de titular encerrados",
+                                     {"quantidade": r["n"], "prazo_dias": config.SUBJECT_REQUEST_RETENTION_DAYS},
+                                     company_id=r["company_id"])
     return out
 
 

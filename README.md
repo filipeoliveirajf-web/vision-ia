@@ -138,6 +138,8 @@ menor, e a gravação usa o principal. Isso economiza muito processamento.
 | `VMS_EVENT_RETENTION_DAYS` | 180 | Dias de eventos, imagens e passagens de placas (cada empresa pode ter o próprio prazo) |
 | `VMS_COUNT_RETENTION_DAYS` | 400 | Dias de contagens de fluxo |
 | `VMS_AUDIT_RETENTION_DAYS` | 730 | Dias da trilha de auditoria |
+| `VMS_PLATE_EXPIRED_RETENTION_DAYS` | 90 | Dias depois do vencimento em que o cadastro de placa com validade (dono, unidade) é apagado; sem validade não sai |
+| `VMS_SUBJECT_REQUEST_RETENTION_DAYS` | 1825 | Dias que um pedido de titular encerrado (atendido/indeferido) fica como prova; em aberto não sai |
 | `VMS_MIN_FREE_GB` | 0 (automático: 3% do disco, 2 a 50 GB) | Espaço livre mínimo: abaixo disso apaga as gravações mais antigas |
 | `VMS_DETECTOR_MODEL` | (escolhido na tela) | Força um modelo; normalmente se escolhe em Configurações → Desempenho da IA |
 | `VMS_AI_WORKERS` | 0 (automático) | Sessões do detector em paralelo (2 por placa de vídeo; no processador, 1 a cada 2 núcleos da IA) |

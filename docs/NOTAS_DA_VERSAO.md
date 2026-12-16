@@ -35,6 +35,9 @@ Python embutido e as bibliotecas. Atualize também o Vision IA Cliente nas esta�
 - Distribuição da licença entre os clientes atendidos (câmeras e câmeras com IA por contrato).
 - **HTTPS por padrão** (porta 8443) com o certificado fixado no Cliente; *Exigir HTTPS* opcional.
 - Teste de restauração do backup (manual e semanal) e mapa dos dados pessoais (LGPD).
+- **LGPD — apagamento automático novo:** cadastros de placa com validade vencida há mais de 90 dias e pedidos de
+  titular encerrados há mais de 5 anos saem na limpeza diária (`VMS_PLATE_EXPIRED_RETENTION_DAYS`,
+  `VMS_SUBJECT_REQUEST_RETENTION_DAYS`; `0` desliga). Ao atualizar, a primeira limpeza já apaga os que passaram do prazo.
 
 ### Instalação e suporte
 - Python 3.13, FFmpeg 8.1.4 (versão estável) e bibliotecas em versões fixas, as mesmas testadas.

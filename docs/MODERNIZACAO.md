@@ -375,8 +375,8 @@ testes e `docs/`.
 - Sem o WebView2 (abrindo no Edge/Chrome), o navegador mostra o aviso de certificado próprio; a janela do
   Cliente não mostra.
 - Certificado da empresa (`VMS_TLS_CERT`/`VMS_TLS_KEY`) não entra no backup (fica com a empresa).
-- Pedidos do titular (`face_requests`) e os donos das listas de placas não têm apagamento automático (ver o
-  mapa de dados).
+- ~~Pedidos do titular (`face_requests`) e os donos das listas de placas não têm apagamento automático~~ → resolvido
+  depois da Etapa 9 (ver *Pendências resolvidas depois da Etapa 9*).
 - "Fazer backup agora" não roda o teste de restauração sozinho (o botão fica ao lado).
 - O segundo servidor (HTTPS) usa uma função interna do uvicorn: fixar a versão na Etapa 9.
 - Etapa 8: investigar `test_reproducao` (500 em vez de 404, visto uma vez) — resolvido na Etapa 8.
@@ -590,3 +590,16 @@ consulta nativa é aberta e lida no Python instalado.
 
 **Pendente:** temperatura só para NVIDIA (`nvidia-smi`); o Windows não publica a temperatura de AMD e Intel num
 contador.
+
+## Pendências resolvidas depois da Etapa 9
+
+**Apagamento automático (LGPD).** A limpeza diária (`saude.prune_personal`, chamada por `prune_operational`) passou a
+apagar:
+
+- cadastros de placa **com validade** vencida há mais de 90 dias (`VMS_PLATE_EXPIRED_RETENTION_DAYS`): saem o dono, a
+  unidade e o veículo. Cadastros sem validade (moradores, bloqueios permanentes) continuam até alguém excluir;
+- pedidos de titular **encerrados** (atendidos ou indeferidos) há mais de 5 anos (`VMS_SUBJECT_REQUEST_RETENTION_DAYS`),
+  prazo usado como prova do atendimento. Pedidos em aberto nunca saem sozinhos.
+
+A auditoria registra só a quantidade apagada, por empresa, sem placa nem nome. Valor `0` desliga cada item. Teste:
+`tests/test_auditoria.py::test_retencao_lgpd_placas_vencidas_e_pedidos_encerrados`.

@@ -76,6 +76,10 @@ MIN_FREE_GB = float(os.environ.get("VMS_MIN_FREE_GB", "0"))
 EVENT_RETENTION_DAYS = int(os.environ.get("VMS_EVENT_RETENTION_DAYS", "180"))
 COUNT_RETENTION_DAYS = int(os.environ.get("VMS_COUNT_RETENTION_DAYS", "400"))    # contagens (estatística)
 AUDIT_RETENTION_DAYS = int(os.environ.get("VMS_AUDIT_RETENTION_DAYS", "730"))    # trilha de auditoria
+# LGPD: cadastro de placa (dono, unidade) com validade vencida há mais deste prazo sai da lista
+PLATE_EXPIRED_RETENTION_DAYS = int(os.environ.get("VMS_PLATE_EXPIRED_RETENTION_DAYS", "90"))
+# LGPD: pedido de titular encerrado (atendido/indeferido) fica como prova por este prazo (5 anos) e depois sai
+SUBJECT_REQUEST_RETENTION_DAYS = int(os.environ.get("VMS_SUBJECT_REQUEST_RETENTION_DAYS", "1825"))
 
 
 def _tool(name: str) -> str:

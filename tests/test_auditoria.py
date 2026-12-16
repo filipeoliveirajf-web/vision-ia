@@ -77,6 +77,38 @@ def test_retention_by_company_and_default(app_client):
     db.execute("DELETE FROM companies WHERE id = ?", (cid,))
 
 
+def test_retencao_lgpd_placas_vencidas_e_pedidos_encerrados(app_client):
+    from app import db, saude
+
+    now = time.time()
+    dia = 86400
+    for placa, validade in (("LGP1A01", now - 100 * dia), ("LGP1A02", now - 10 * dia), ("LGP1A03", None),
+                            ("LGP1A04", now + 30 * dia)):
+        db.execute("INSERT INTO plates (plate, list, owner, unit, valid_until, created_at) VALUES (?,?,?,?,?,?)",
+                   (placa, "visitante", "Dono Fictício", "Bloco Z", validade, now - 200 * dia))
+    for titular, status, fechado in (("Titular A", "atendida", now - 1900 * dia),
+                                     ("Titular B", "indeferida", now - 1900 * dia),
+                                     ("Titular C", "atendida", now - 100 * dia),
+                                     ("Titular D", "aberta", None),
+                                     ("Titular E", "em_andamento", None)):
+        db.execute("INSERT INTO face_requests (titular, kind, status, created_at, closed_at) VALUES (?,?,?,?,?)",
+                   (titular, "acesso", status, now - 2000 * dia, fechado))
+    out = saude.prune_operational(now)
+    assert out["placas_vencidas"] == 1 and out["pedidos_titular"] == 2
+    # vencido há 100 dias sai; vencido há 10 dias, sem validade e ainda válido ficam
+    assert {r["plate"] for r in db.query("SELECT plate FROM plates WHERE plate LIKE 'LGP1A0%'")} == \
+        {"LGP1A02", "LGP1A03", "LGP1A04"}
+    # encerrados há mais de 5 anos saem; encerrado recente e pedidos em aberto (mesmo antigos) ficam
+    assert {r["titular"] for r in db.query("SELECT titular FROM face_requests WHERE titular LIKE 'Titular %'")} == \
+        {"Titular C", "Titular D", "Titular E"}
+    # a auditoria registra só a quantidade, sem placa nem nome
+    aud = db.query("SELECT target, details FROM audit WHERE action = 'retencao_lgpd' ORDER BY id DESC LIMIT 2")
+    assert {a["target"] for a in aud} == {"cadastros de placa vencidos", "pedidos de titular encerrados"}
+    assert not any("LGP1A01" in (a["details"] or "") or "Titular" in (a["details"] or "") for a in aud)
+    db.execute("DELETE FROM plates WHERE plate LIKE 'LGP1A0%'")
+    db.execute("DELETE FROM face_requests WHERE titular LIKE 'Titular %'")
+
+
 # ------------------------------------------------------------------ banco não fica travado depois de erro
 def test_failed_write_releases_database():
     import sqlite3

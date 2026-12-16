@@ -51,6 +51,8 @@ Uma rotina diária apaga o que passou do prazo, em lotes (sem parar o servidor):
 | Passagens e correções de placas | igual aos eventos | idem |
 | Contagens (fluxo de pessoas/veículos) | 400 dias | `VMS_COUNT_RETENTION_DAYS` |
 | Trilha de auditoria | 730 dias | `VMS_AUDIT_RETENTION_DAYS` |
+| Cadastro de placa com validade (dono, unidade, veículo) | 90 dias depois de vencer | `VMS_PLATE_EXPIRED_RETENTION_DAYS` |
+| Pedidos de titulares encerrados (atendidos/indeferidos) | 5 anos depois de encerrar | `VMS_SUBJECT_REQUEST_RETENTION_DAYS` |
 | Eventos faciais | política facial da empresa (padrão 30 dias) | tela Face → Política |
 | Gravações | 15 dias ou limite de disco | `VMS_RETENTION_DAYS`, `VMS_MAX_STORAGE_GB` |
 | Arquivos exportados no servidor | 1 hora (o arquivo baixado fica com quem baixou) | — |
