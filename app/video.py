@@ -8,14 +8,13 @@ from __future__ import annotations
 import json
 import logging
 import subprocess
-import threading
 import time
 from collections import deque
 
 import cv2
 import numpy as np
 
-from . import config, hardware
+from . import config, hardware, vigia
 from .recorder import NO_WINDOW, _ffmpeg_input_args
 from .winjob import kill_on_close_job
 
@@ -131,27 +130,27 @@ class FFmpegReader:
             return False
         _assign_to_job(self.proc)
         self.started = self.last_frame = time.time()
-        threading.Thread(target=self._drain_stderr, daemon=True).start()
-        threading.Thread(target=self._watchdog, daemon=True).start()
+        vigia.stderr.seguir(self.proc.stderr, self._stderr)
+        vigia.tarefa(self._watchdog_tick(self.proc), 1)
         return True
 
-    def _drain_stderr(self):
-        for line in iter(self.proc.stderr.readline, b""):
-            text = line.decode(errors="ignore").strip()
-            if text:
-                self._stderr.append(text)
-
-    def _watchdog(self):
-        """Câmera que para de mandar imagem sem fechar a conexão: encerra para reconectar."""
-        proc = self.proc
-        while proc.poll() is None and not self._closing:
-            time.sleep(1)
+    def _watchdog_tick(self, proc):
+        """Câmera que para de mandar imagem sem fechar a conexão: encerra para reconectar (a cada 1 s, na thread
+        compartilhada)."""
+        def tick():
+            if proc.poll() is not None or self._closing or proc is not self.proc:
+                return False
             if time.time() - self.last_frame > STALL_SECONDS:
                 self._stderr.append("a câmera parou de enviar vídeo")
                 proc.kill()
-                return
+                return False
+            return True
+
+        return tick
 
     def _fail(self) -> None:
+        if self.proc is not None:
+            vigia.stderr.terminar(self.proc.stderr, 0.5)   # a última mensagem do FFmpeg explica a falha
         last = self._stderr[-1] if self._stderr else "a câmera parou de enviar vídeo"
         self.error = friendly_error(last)
         # Placa de vídeo não deu conta deste fluxo (sem imagem ou caiu logo): da próxima vez, usa o processador

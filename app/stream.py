@@ -24,7 +24,7 @@ from datetime import datetime
 
 import numpy as np
 
-from . import config
+from . import config, vigia
 from .recorder import NO_WINDOW, _assign_to_job, _ffmpeg_input_args
 from .video import FFmpegReader, friendly_error
 
@@ -160,14 +160,27 @@ class MainStream:
         self._gop: list[bytes] = []  # do último quadro-chave até agora
         self._gop_size = 0
         self._stderr: deque[str] = deque(maxlen=30)
-        self.thread = threading.Thread(target=self._run, name=f"{'main' if label == 'principal' else 'sub'}-{camera_id}",
-                                       daemon=True)
+        # A thread só existe enquanto o fluxo é usado (gravação, ao vivo, analíticos): o fluxo extra de uma câmera
+        # que ninguém assiste não ocupa thread nenhuma
+        self.thread: threading.Thread | None = None
+        self._thread_lock = threading.Lock()
+        self._started = False
 
     # ------------------------------------------------------------------ estado
     def start(self):
         if self.record:
             self.folder.mkdir(parents=True, exist_ok=True)
-        self.thread.start()
+        self._started = True
+        self._ensure_thread()
+
+    def _ensure_thread(self):
+        with self._thread_lock:
+            if not self._started or self.stop_event.is_set() or not self._wanted():
+                return
+            if self.thread is None or not self.thread.is_alive():
+                self.thread = threading.Thread(target=self._run, daemon=True,
+                                               name=f"{'main' if self.label == 'principal' else 'sub'}-{self.camera_id}")
+                self.thread.start()
 
     def stop(self):
         self.stop_event.set()
@@ -219,7 +232,10 @@ class MainStream:
         backoff = 2
         while not self.stop_event.is_set():
             if not self._wanted():
-                self.stop_event.wait(0.5)
+                with self._thread_lock:          # sai sem perder quem acabou de pedir o fluxo (_ensure_thread)
+                    if not self._wanted():
+                        self.thread = None
+                        return
                 continue
             self._make_folders()
             self._stderr.clear()
@@ -232,10 +248,11 @@ class MainStream:
                 return
             _assign_to_job(self.proc)
             self.started = time.time()
-            threading.Thread(target=self._drain_stderr, args=(self.proc,), daemon=True).start()
-            threading.Thread(target=self._housekeeping, args=(self.proc,), daemon=True).start()
+            vigia.stderr.seguir(self.proc.stderr, self._stderr)
+            vigia.tarefa(self._housekeeping_tick(self.proc), 2)
             self._pump(self.proc)
             self._end_process()
+            vigia.stderr.terminar(self.proc.stderr)    # a última mensagem do FFmpeg explica a queda
             with self.lock:
                 self._psi, self._gop, self._gop_size = b"", [], 0
                 for c in self.consumers:
@@ -250,32 +267,34 @@ class MainStream:
             backoff = 2 if time.time() - self.started > 60 else min(backoff * 2, 8)
             self.stop_event.wait(backoff)
 
-    def _drain_stderr(self, proc):
-        for line in iter(proc.stderr.readline, b""):
-            text = line.decode(errors="ignore").strip()
-            if text:
-                self._stderr.append(text)
+    def _housekeeping_tick(self, proc):
+        """Pastas do dia seguinte, câmera muda (sem dados) e fechamento por falta de uso, a cada 2 s na thread
+        compartilhada (vigia). Encerrar o processo pode levar segundos: vai para uma thread curta."""
+        state = {"idle_since": None, "day": ""}
 
-    def _housekeeping(self, proc):
-        """Pastas do dia seguinte, câmera muda (sem dados) e fechamento por falta de uso."""
-        idle_since = None
-        while proc.poll() is None and not self.stop_event.is_set():
-            self.stop_event.wait(2)
+        def tick():
+            if proc.poll() is not None or self.stop_event.is_set() or proc is not self.proc:
+                return False
             if self.record:
-                (self.folder / datetime.fromtimestamp(time.time() + 120).strftime("%Y%m%d")).mkdir(
-                    parents=True, exist_ok=True)
+                day = datetime.fromtimestamp(time.time() + 120).strftime("%Y%m%d")
+                if day != state["day"]:
+                    (self.folder / day).mkdir(parents=True, exist_ok=True)
+                    state["day"] = day
             ref = self.last_data if self.last_data > self.started else self.started
             if time.time() - ref > 25:
                 self._stderr.append("a câmera parou de enviar vídeo")
-                self._end_process()
-                return
+                vigia.em_segundo_plano(self._end_process)
+                return False
             if not self._wanted():
-                idle_since = idle_since or time.time()
-                if time.time() - idle_since > IDLE_STOP:
-                    self._end_process()
-                    return
+                state["idle_since"] = state["idle_since"] or time.time()
+                if time.time() - state["idle_since"] > IDLE_STOP:
+                    vigia.em_segundo_plano(self._end_process)
+                    return False
             else:
-                idle_since = None
+                state["idle_since"] = None
+            return True
+
+        return tick
 
     def _end_process(self):
         proc = self.proc
@@ -370,6 +389,7 @@ class MainStream:
             else:
                 c.resync = True
             self.consumers.add(c)
+        self._ensure_thread()
         return c
 
     def unsubscribe(self, c: _Consumer):

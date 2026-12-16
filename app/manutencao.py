@@ -94,7 +94,7 @@ def _probe_cameras():
 
     ws = list(manager.workers.values())
     on = sum(1 for w in ws if w.online)
-    dead = sum(1 for w in ws if not w.reader.is_alive())
+    dead = sum(1 for w in ws if not w.leitor_ok())
     if dead:
         return False, f"{dead} leitor(es) de câmera parado(s)"
     return True, f"{on} de {len(ws)} com imagem"

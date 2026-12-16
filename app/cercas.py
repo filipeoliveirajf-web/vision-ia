@@ -260,6 +260,7 @@ def apply(ctx, cid: int, cfg: dict, *, source: str = "editor") -> dict:
     w = manager.get(cid)
     if w:
         w.analytics.update_config(cfg)
+        w.ensure_threads()
     events.bus.publish({"kind": "analytics", "camera_id": cid, "company_id": company, "rev": cfg["rev"],
                         "by": getattr(ctx, "username", None)})
     return cfg

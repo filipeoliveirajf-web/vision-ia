@@ -372,6 +372,46 @@ jobs:
           $c = $cont | ConvertFrom-Json
           if (@($c.contadores).Count -lt 1) { throw 'Nenhum contador de placa de vídeo pôde ser adicionado' }
           foreach ($a in $ad) { if (-not ($a.PSObject.Properties.Name -contains 'util')) { throw 'app.dxgi sem o uso da placa' } }
+      - name: Threads compartilhadas das câmeras (stderr pelo PeekNamedPipe)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $i = 'C:\Program Files\Vision IA'
+          $py = @'
+          import subprocess, sys, time
+          sys.path.insert(0, r'C:\Program Files\Vision IA')
+          from collections import deque
+          from app import config, vigia
+          # 1 MB no stderr (bem mais que o buffer do pipe): não pode travar, e a última linha precisa chegar
+          code = "import sys\nfor i in range(20000): sys.stderr.write('linha %d ' % i + 'x' * 40 + '\\n')\nsys.stderr.write('Connection refused\\n')"
+          ps, ds = [], []
+          for _ in range(8):
+              p = subprocess.Popen([sys.executable, '-c', code], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+              d = deque(maxlen=30); vigia.stderr.seguir(p.stderr, d); ps.append(p); ds.append(d)
+          for p in ps:
+              assert p.wait(60) == 0, 'processo travou escrevendo no stderr'
+          for p, d in zip(ps, ds):
+              vigia.stderr.terminar(p.stderr)
+              assert d and d[-1] == 'Connection refused', list(d)[-3:]
+          # FFmpeg de verdade com endereço inválido: a mensagem de erro chega
+          f = subprocess.Popen([config.FFMPEG, '-hide_banner', '-loglevel', 'error', '-i', 'arquivo-que-nao-existe.mp4'],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+          d = deque(maxlen=30); vigia.stderr.seguir(f.stderr, d); f.wait(30); vigia.stderr.terminar(f.stderr)
+          assert any('arquivo-que-nao-existe' in x for x in d), list(d)
+          n = []
+          vigia.tarefa(lambda: n.append(1) or len(n) < 3, 0.1)
+          t = time.time()
+          while len(n) < 3 and time.time() - t < 5: time.sleep(0.05)
+          assert len(n) == 3, n
+          print('OK: stderr de 8 processos (1 MB cada) sem travar; erro do FFmpeg:', d[-1])
+          '@
+          $f = Join-Path $env:RUNNER_TEMP 'vigia_teste.py'
+          Set-Content -Path $f -Value $py -Encoding utf8
+          & "$i\python\python.exe" $f
+          if ($LASTEXITCODE -ne 0) { throw 'Threads compartilhadas falharam no Windows' }
+          # Servidor rodando com a câmera de teste: threads do processo
+          $svc = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*vision_ia.py*--worker*' } | Select-Object -First 1
+          if ($svc) { Write-Host "Threads do servidor: $((Get-Process -Id $svc.ProcessId).Threads.Count)" }
       - name: Testar o FFmpeg do instalador (sem libx264) na aceleração, conversão e exportação
         shell: pwsh
         run: |

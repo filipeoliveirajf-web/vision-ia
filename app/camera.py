@@ -10,7 +10,7 @@ import time
 import cv2
 import numpy as np
 
-from . import config, db, desempenho, events
+from . import config, db, desempenho, events, vigia
 from .ai.agenda import Cota, distribuidor
 from .ai.engine import IAIndisponivel
 from .analytics import CameraAnalytics
@@ -69,8 +69,15 @@ class CameraWorker:
         self._jpeg_cache: dict[tuple, tuple[int, bytes]] = {}
         self._jpeg_lock = threading.Lock()
 
-        self.reader = threading.Thread(target=self._read_loop, name=f"cam-{self.id}", daemon=True)
-        self.ai_thread = threading.Thread(target=self._ai_loop, name=f"ai-{self.id}", daemon=True)
+        # Threads só enquanto há trabalho: a de leitura enquanto há vídeo para decodificar (alguém assistindo ou
+        # analíticos ligados) e a de análise enquanto os analíticos estão ligados. Em espera (só gravando ou
+        # parada), a câmera é conferida a cada 1 s pela thread compartilhada (vigia)
+        self.reader: threading.Thread | None = None
+        self.ai_thread: threading.Thread | None = None
+        self._threads_lock = threading.Lock()
+        self._started = False
+        self._standby_busy = False
+        self._standby_tid = 0
         # Fluxo principal: uma conexão só, para gravação, HD e leitura de placas
         self.main = MainStream(self.id, self.main_url, self.record_enabled)
         # Fluxo extra: também uma conexão só, para os analíticos, os quadros pequenos e o ao vivo direto.
@@ -80,14 +87,33 @@ class CameraWorker:
 
     # ------------------------------------------------------------------ ciclo de vida
     def start(self):
-        self.reader.start()
-        self.ai_thread.start()
+        self._started = True
         self.main.start()
         if self.sub:
             self.sub.start()
+        self.ensure_threads()
+        self._standby_tid = vigia.tarefa(self._standby_tick, 1)
+
+    def ensure_threads(self):
+        """Cria a thread de leitura e a de análise quando passam a ter trabalho (chamado ao assistir, ao ligar os
+        analíticos e a cada segundo pela verificação de espera)."""
+        with self._threads_lock:
+            if not self._started or self.stop_event.is_set():
+                return
+            if self.needs_video() and (self.reader is None or not self.reader.is_alive()):
+                self.reader = threading.Thread(target=self._read_loop, name=f"cam-{self.id}", daemon=True)
+                self.reader.start()
+            if self.analytics.cfg.get("enabled") and (self.ai_thread is None or not self.ai_thread.is_alive()):
+                self.ai_thread = threading.Thread(target=self._ai_loop, name=f"ai-{self.id}", daemon=True)
+                self.ai_thread.start()
+
+    def leitor_ok(self) -> bool:
+        """Para o diagnóstico: com vídeo para decodificar, a thread de leitura precisa estar viva."""
+        return not self.needs_video() or (self.reader is not None and self.reader.is_alive())
 
     def stop(self):
         self.stop_event.set()
+        vigia.cancelar(self._standby_tid)
         threading.Thread(target=self.main.stop, daemon=True).start()
         if self.sub:
             threading.Thread(target=self.sub.stop, daemon=True).start()
@@ -98,6 +124,7 @@ class CameraWorker:
     def touch(self, seconds: float | None = None):
         """Alguém está assistindo: mantém (ou começa) a decodificação por mais alguns segundos."""
         self.want_until = max(self.want_until, time.time() + (seconds or config.LIVE_IDLE_SECONDS))
+        self.ensure_threads()
 
     def needs_video(self) -> bool:
         return bool(self.analytics.cfg.get("enabled")) or time.time() < self.want_until
@@ -118,6 +145,41 @@ class CameraWorker:
         # Um pouco acima do ritmo da análise: com exatamente o mesmo ritmo, qualquer atraso na
         # análise faz perder o quadro seguinte e a câmera acaba analisada na metade do pedido
         return int(min(LIVE_FPS, max(3, math.ceil(fps) + 2)))
+
+    def _standby_tick(self):
+        """A cada 1 s, na thread compartilhada. Só olha o estado em memória; o que faz I/O (conferir a câmera
+        com o ffprobe, registrar queda ou volta) roda numa thread curta, uma por vez."""
+        if self.stop_event.is_set():
+            return False
+        if self.needs_video():
+            self.ensure_threads()
+            return True
+        if self._standby_busy:
+            return True
+        now = time.time()
+        if self.main.alive or (self.sub and self.sub.alive):
+            if self.online:
+                self.live_error = ""
+                self.seen_ts = now
+                return True
+        elif self.main.running and self.record_enabled:
+            return True
+        elif now - self.last_check < 60:
+            if not (self.record_enabled and self.main.last_error and now - self.seen_ts > OFFLINE_AFTER) or \
+                    (self.live_error == self.main.last_error and self.offline_reported):
+                return True
+        self._standby_busy = True
+        vigia.em_segundo_plano(self._standby_bg)
+        return True
+
+    def _standby_bg(self):
+        try:
+            if not self.needs_video() and not self.stop_event.is_set():
+                self._standby_check()
+        except Exception:  # noqa: BLE001
+            log.exception("câmera %s: verificação em espera", self.id)
+        finally:
+            self._standby_busy = False
 
     def _standby_check(self):
         """Em espera: só confere de tempos em tempos se a câmera responde (sem decodificar vídeo)."""
@@ -170,10 +232,12 @@ class CameraWorker:
         failures = 0
         while not self.stop_event.is_set():
             if not self.needs_video():
-                self.decoding = False
-                self.fps = 0.0
-                self._standby_check()
-                self.stop_event.wait(1)
+                with self._threads_lock:      # sem vídeo para ler: a thread sai (a espera fica com o vigia)
+                    if not self.needs_video():
+                        self.decoding = False
+                        self.fps = 0.0
+                        self.reader = None
+                        return
                 continue
             self.decoding = True
             # Voltou a hora de tentar o fluxo extra de novo
@@ -285,7 +349,10 @@ class CameraWorker:
             if not cfg.get("enabled"):
                 self.analytics.overlay = []
                 distribuidor.remover(self.id)
-                self.stop_event.wait(1)
+                with self._threads_lock:      # analíticos desligados: a thread sai (volta ao ligar)
+                    if not self.analytics.cfg.get("enabled"):
+                        self.ai_thread = None
+                        return
                 continue
             if time.time() - razao_t >= 2:
                 # Fração das análises em que a imagem mudou e o detector deveria rodar (o resto: imagem parada)

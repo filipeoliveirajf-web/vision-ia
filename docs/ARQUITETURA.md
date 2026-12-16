@@ -102,6 +102,30 @@ facial são **correspondências candidatas** sujeitas a validação humana, nunc
   1.2.0 → teste no Windows real (instala a 1.2.0, cadastra e grava, atualiza por cima, confere dados, gravações e o
   hash de cada arquivo; grava, roda a IA, abre a janela do programa e o Cliente, desinstala).
 
+## Threads por câmera
+
+Cada câmera usa threads só enquanto há trabalho:
+
+| Thread | Quando existe |
+|---|---|
+| `main-N` (lê o fluxo principal e distribui para gravação, ao vivo e decodificador) | enquanto grava ou alguém usa o fluxo |
+| `sub-N` (fluxo extra) | só enquanto alguém usa (ao vivo direto, analíticos) |
+| `cam-N` (lê as imagens decodificadas) | só com vídeo para decodificar (alguém assistindo no modo imagem, ou analíticos ligados) |
+| `ai-N` (análise) | só com os analíticos ligados |
+| alimentação do decodificador | uma por decodificador local aberto |
+
+Compartilhadas por todas as câmeras (`app/vigia.py`):
+
+- `vigia-cameras`: verificações periódicas. Fluxo sem dados há 25 s, fechamento por falta de uso, pasta do dia
+  seguinte, decodificador travado e câmera em espera (conferida a cada 1 s). Uma verificação nunca espera: o que
+  demora (encerrar um processo, o ffprobe da câmera em espera, registrar queda ou volta) vai para uma thread curta.
+- `vigia-stderr`: lê as mensagens de erro de todos os FFmpeg. No Windows usa `PeekNamedPipe` a cada 0,1 s (só lê
+  o que já chegou); no Linux usa `selectors`. Quando o processo termina, `terminar()` lê o que sobrou antes de
+  explicar a queda.
+
+Antes eram duas threads a mais por processo FFmpeg (stderr e verificação), e `cam-N`, `ai-N` e `sub-N` existiam
+sempre: cerca de 870 threads com 128 câmeras. O resultado medido está em [desempenho](desempenho/README.md).
+
 ## Placas de vídeo (qualquer fabricante)
 
 - Windows: ONNX Runtime com **DirectML**, que roda em NVIDIA, AMD e Intel. O `device_id` do DirectML é a posição
