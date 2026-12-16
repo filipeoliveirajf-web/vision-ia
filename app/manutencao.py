@@ -116,17 +116,27 @@ def _probe_ai_process():
 
     if not config.AI_PROCESS:
         return True, "desligado (IA no próprio servidor)"
-    p = processo._process
-    if p is None or p.state == "parado":
+    procs = [p for p in processo.all_processes() if p.state != "parado" or p.targets]
+    if not procs:
         return True, "inicia no primeiro uso"
-    st = p.status()
-    extra = f", {st['rss_mb']} MB" if st.get("rss_mb") else ""
-    extra += ", só processador (a placa de vídeo derrubou a IA)" if st["force_cpu"] else ""
-    if st["state"] != "ok":
-        return False, f"{st['state']}: {st['detail']}"
-    if st["last_crash"] and time.time() - st["last_crash"] < 60:
-        return False, f"reiniciado há pouco ({st['history'][0]['erro'] if st['history'] else ''})"
-    return True, f"pid {st['pid']}, {st['restarts']} reinício(s){extra}"
+    oks, msgs = [], []
+    for p in procs:
+        st = p.status()
+        who = f"placa {p.device}: " if len(procs) > 1 and p.device is not None else ""
+        extra = f", {st['rss_mb']} MB" if st.get("rss_mb") else ""
+        extra += ", só processador (a placa de vídeo derrubou a IA)" if st["force_cpu"] else ""
+        if st["state"] != "ok":
+            oks.append(False)
+            msgs.append(f"{who}{st['state']}: {st['detail']}")
+        elif st["last_crash"] and time.time() - st["last_crash"] < 60:
+            oks.append(False)
+            msgs.append(f"{who}reiniciado há pouco ({st['history'][0]['erro'] if st['history'] else ''})")
+        else:
+            oks.append(True)
+            msgs.append(f"{who}pid {st['pid']}, {st['restarts']} reinício(s){extra}")
+    if len(procs) > 1 and not all(oks):   # as outras placas continuam atendendo
+        msgs.append("as outras placas continuam atendendo as câmeras")
+    return all(oks), "; ".join(msgs)
 
 
 def _windows_service() -> dict | None:

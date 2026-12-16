@@ -22,6 +22,9 @@ _PREFERRED = [
 ]
 # Aceleradores que aceitam escolher a placa (várias placas de vídeo no mesmo servidor)
 _DEVICE_ID = {"TensorrtExecutionProvider", "CUDAExecutionProvider", "DmlExecutionProvider"}
+# Processo de IA de uma placa só (um processo por placa, app/ai/processo.py): sessões sem placa escolhida usam esta
+_PINNED = os.environ.get("VMS_IA_PLACA", "")
+PINNED_DEVICE = int(_PINNED) if _PINNED.isdigit() else None
 
 
 def default_device(provider: str) -> int:
@@ -85,6 +88,8 @@ def plan() -> Plan:
 
 def session_providers(device: int | None = None, cpu_only: bool = False) -> list:
     provs = ["CPUExecutionProvider"] if cpu_only else providers()
+    if device is None:
+        device = PINNED_DEVICE
     if device is None or provs[0] not in _DEVICE_ID:
         return provs
     return [(provs[0], {"device_id": str(device)})] + provs[1:]

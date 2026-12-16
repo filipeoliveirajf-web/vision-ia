@@ -10,6 +10,12 @@ imagens e recebe os resultados. Se o processo de IA cair ou travar:
 - se a placa de vídeo derrubar o processo 3 vezes em 10 minutos, a IA passa para o processador (aviso no painel)
   até o servidor ser reiniciado.
 
+Com duas ou mais placas de vídeo, cada placa tem o seu processo de IA (VMS_IA_PROCESSO_POR_PLACA, padrão ligado).
+Os motores são divididos entre elas e cada pedido vai para um processo em ordem; se o driver de uma placa derrubar
+ou travar o processo dela, os pedidos passam na hora para as outras placas (nenhuma análise perdida por isso) e
+só aquele processo reinicia, recarrega os modelos e volta a receber trabalho. A troca para o processador depois
+de 3 quedas também vale só para a placa que caiu.
+
 Comunicação: canal local (pipe nomeado no Windows, soquete Unix no Linux; nunca a rede) com autenticação por
 chave aleatória de 256 bits criada a cada início, e memória compartilhada com nomes aleatórios para as imagens
 (evita copiar megabytes pelo canal).
@@ -208,7 +214,8 @@ class _Target:
 
 
 class AIProcess:
-    def __init__(self):
+    def __init__(self, device: int | None = None):
+        self.device = device           # placa de vídeo deste processo (None = um processo para todas)
         self.lock = threading.RLock()
         self.send_lock = threading.Lock()
         self.proc = None
@@ -278,8 +285,12 @@ class AIProcess:
         key = secrets.token_bytes(32)
         listener = Listener(authkey=key)
         root = Path(__file__).resolve().parents[2]
-        log_file = open(config.LOGS_DIR / "vision-ia-ia-console.log", "ab")  # mensagens nativas (CUDA, DirectML)
+        suffix = "" if self.device is None else f"-placa{self.device}"
+        log_file = open(config.LOGS_DIR / f"vision-ia-ia{suffix}-console.log", "ab")  # mensagens nativas (CUDA, DirectML)
         env = dict(os.environ, VMS_IA_FORCAR_CPU="1" if self.force_cpu else "0", PYTHONUNBUFFERED="1")
+        env.pop("VMS_IA_PLACA", None)
+        if self.device is not None:   # processo de uma placa: o plano e as sessões lá dentro usam só ela
+            env.update(VMS_IA_PLACA=str(self.device), VMS_AI_GPUS=str(self.device))
         self.state, self.detail = "iniciando", ""
         try:
             proc = subprocess.Popen([sys.executable, "-m", "app.ai.trabalhador"], cwd=str(root), env=env,
@@ -325,7 +336,7 @@ class AIProcess:
             proc.kill()
             raise RuntimeError("o processo de IA não respondeu")
         self.state = "carregando"   # vira "ok" depois de recarregar os modelos
-        log.info("processo de IA iniciado (pid %s%s)", proc.pid, ", só processador" if self.force_cpu else "")
+        log.info("processo de IA%s iniciado (pid %s%s)", self.label, proc.pid, ", só processador" if self.force_cpu else "")
 
     def shutdown(self):
         with self.lock:
@@ -364,11 +375,16 @@ class AIProcess:
         conn = self.conn
         if conn is None:
             raise IAIndisponivel("processo de IA reiniciando")
+        err = ""
         try:
             with self.send_lock:
                 conn.send(msg)
         except (OSError, EOFError, ValueError) as e:
-            raise IAIndisponivel(f"processo de IA indisponível ({e})") from None
+            err = str(e) or type(e).__name__
+        if err:
+            # Fora do "except": o erro do canal (e o buffer da mensagem preso no rastro dele) é solto na hora, sem
+            # ficar num ciclo para o coletor de lixo (o que gerava avisos de BufferError com o processo caindo)
+            raise IAIndisponivel(f"processo de IA indisponível ({err})")
 
     def _reader(self, conn, gen: int):
         while True:
@@ -462,10 +478,29 @@ class AIProcess:
             p.done.set()
 
     # -------------------------------------------------------------- modelos carregados
-    def load(self, kind: str, payload: dict) -> _Target:
-        self.ensure()
+    @property
+    def label(self) -> str:
+        return "" if self.device is None else f" da placa {self.device}"
+
+    def load(self, kind: str, payload: dict, keep: bool = False) -> _Target:
+        """Carrega um modelo. keep=True (um processo por placa): se o processo estiver fora, o modelo fica registrado
+        e é carregado quando ele voltar, enquanto as outras placas atendem."""
         t = _Target(next(self.ids), kind, payload)
-        self._load_target(t)
+        if keep:
+            with self.lock:
+                self.targets[t.tid] = t
+        try:
+            self.ensure()
+            self._load_target(t)
+        except IAIndisponivel as e:
+            if not keep:
+                raise
+            t.error = str(e)[:300]
+            return t
+        except Exception:
+            with self.lock:
+                self.targets.pop(t.tid, None)
+            raise
         with self.lock:
             self.targets[t.tid] = t
         return t
@@ -537,7 +572,8 @@ class AIProcess:
                 log.error("processo de IA: %d quedas em %d min com placa de vídeo; passando para o processador",
                           len(recent), int(CRASH_WINDOW // 60))
             self.history.appendleft({"ts": now, "evento": "reinício controlado" if planned else "caiu", "erro": reason})
-        log.error("%s; nova tentativa em %d s", reason, delay)
+        log.error("%s%s; nova tentativa em %d s", reason, f" (placa {self.device})" if self.device is not None else "",
+                  delay)
         self._fail_pending("processo de IA reiniciando")
 
     def _restart(self):
@@ -550,7 +586,7 @@ class AIProcess:
                 self.restarts += 1
                 self.state = "ok"
                 self.history.appendleft({"ts": time.time(), "evento": "reiniciado", "erro": self.detail})
-                log.info("processo de IA reiniciado e modelos recarregados (%d)", len(self.targets))
+                log.info("processo de IA%s reiniciado e modelos recarregados (%d)", self.label, len(self.targets))
             except Exception as e:  # noqa: BLE001
                 if self.proc is not None and self.proc.poll() is None:
                     self.proc.kill()
@@ -560,7 +596,7 @@ class AIProcess:
     # -------------------------------------------------------------- painel
     def status(self) -> dict:
         now = time.time()
-        return {"mode": "processo separado", "state": self.state, "detail": self.detail, "pid": self.pid,
+        return {"mode": "processo separado", "device": self.device, "state": self.state, "detail": self.detail, "pid": self.pid,
                 "uptime": int(now - self.started_at) if self.state == "ok" else None,
                 "restarts": self.restarts, "force_cpu": self.force_cpu,
                 "rss_mb": self.hb.get("rss_mb"), "cpu": self.hb.get("cpu"),
@@ -570,60 +606,199 @@ class AIProcess:
                 "history": list(self.history)[:10]}
 
 
-_process: AIProcess | None = None
+_process: AIProcess | None = None          # o processo único (sem divisão por placa)
+_processes: dict[int, AIProcess] = {}      # um por placa de vídeo
 _plock = threading.Lock()
+_group_cache: tuple[float, list] = (0.0, [None])
+GROUP_CACHE_S = 30.0
 
 
-def process() -> AIProcess:
+def process(device: int | None = None) -> AIProcess:
     global _process
     with _plock:
-        if _process is None:
-            _process = AIProcess()
-        return _process
+        if device is None:
+            if _process is None:
+                _process = AIProcess()
+            return _process
+        p = _processes.get(device)
+        if p is None:
+            p = _processes[device] = AIProcess(device)
+        return p
+
+
+def all_processes() -> list[AIProcess]:
+    with _plock:
+        return ([_process] if _process is not None else []) + [_processes[d] for d in sorted(_processes)]
+
+
+def group_devices() -> list:
+    """Placas que têm processo próprio: [None] (um processo só) ou a lista de placas do plano (duas ou mais)."""
+    global _group_cache
+    if not config.AI_PROCESS_PER_GPU:
+        return [None]
+    now = time.monotonic()
+    ts, devs = _group_cache
+    if now - ts < GROUP_CACHE_S:
+        return devs
+    try:
+        from .runtime import plan
+
+        d = list(dict.fromkeys(plan().devices))
+    except Exception:  # noqa: BLE001 - sem ONNX Runtime/placa legível: um processo só
+        d = []
+    devs = d if len(d) >= 2 else [None]
+    _group_cache = (now, devs)
+    return devs
+
+
+def group() -> list[AIProcess]:
+    return [process(d) for d in group_devices()]
+
+
+def _first_ok(procs: list, fn, start: int = 0):
+    """Tenta fn(processo) em cada processo, a partir de `start`, os que estão em ordem primeiro. Se um estiver
+    reiniciando (IAIndisponivel, resposta imediata), passa para o próximo; só falha se nenhum atender."""
+    n = len(procs)
+    order = [procs[(start + i) % n] for i in range(n)]
+    order.sort(key=lambda p: p.state != "ok")   # estável: mantém o rodízio entre os que estão em ordem
+    last: Exception | None = None
+    for p in order:
+        try:
+            return fn(p)
+        except IAIndisponivel as e:
+            last = e
+    raise last or IAIndisponivel("processo de IA indisponível")
 
 
 def active() -> bool:
-    return _process is not None and _process.state != "parado"
+    return any(p.state != "parado" for p in all_processes())
 
 
 def shutdown():
-    if _process is not None:
-        _process.shutdown()
+    for p in all_processes():
+        p.shutdown()
+
+
+def status() -> dict | None:
+    """Situação para o painel: a do processo principal e, com um por placa, a de cada placa em "processos"."""
+    procs = [p for p in all_processes() if p.state != "parado" or p.targets] or all_processes()
+    if not procs:
+        return None
+    sts = [p.status() for p in procs]
+    if len(sts) == 1:
+        return sts[0]
+    bad = [s for s in sts if s["state"] != "ok"]
+    head = dict(bad[0] if bad else sts[0])
+    head.update(restarts=sum(s["restarts"] for s in sts), models=sum(s["models"] for s in sts),
+                rss_mb=sum(s.get("rss_mb") or 0 for s in sts) or None,
+                force_cpu=any(s["force_cpu"] for s in sts), processos=sts,
+                last_crash=max((s["last_crash"] for s in sts if s["last_crash"]), default=None))
+    return head
 
 
 def call(name: str, *args, timeout: float = 120.0):
-    """Chama uma função da lista do processo de IA (leitura de placas, modelos de veículos)."""
-    return process().request("call", name, args, timeout=timeout)
+    """Chama uma função da lista do processo de IA (leitura de placas, modelos de veículos). Com um processo por
+    placa, vai para o primeiro que estiver em ordem."""
+    return _first_ok(group(), lambda p: p.request("call", name, args, timeout=timeout))
+
+
+def call_all(name: str, *args, timeout: float = 30.0):
+    """Chama a função em todos os processos em ordem (ex.: soltar um modelo que pode estar carregado em qualquer um)."""
+    for p in group():
+        if p.state == "ok":
+            try:
+                p.request("call", name, args, timeout=timeout)
+            except Exception:  # noqa: BLE001 - processo reiniciando: ao voltar ele não tem o modelo carregado
+                log.warning("processo de IA%s não atendeu %s", p.label, name)
 
 
 # ------------------------------------------------------------------ motor remoto
+class _Part:
+    """Parte de um motor remoto: o modelo carregado num processo de IA (um por placa, ou o processo único)."""
+
+    def __init__(self, proc: AIProcess, target: _Target):
+        self.p, self.t = proc, target
+        self.inflight = 0
+
+    @property
+    def state(self) -> str:
+        return self.p.state
+
+
 class RemoteEngine:
-    """Mesma interface do BatchEngine; as sessões ficam no processo de IA."""
+    """Mesma interface do BatchEngine; as sessões ficam no processo de IA. Com um processo por placa de vídeo, o
+    motor tem uma parte em cada placa e os pedidos vão para a menos ocupada que estiver em ordem."""
 
     def __init__(self, name: str, spec: SessionSpec, outputs: str, float32: bool, workers: int,
                  max_batch: int, batched):
         self.name = name
         self.workers = max(1, workers)
         self._out_hint = 0
-        payload = {"name": name, "spec": spec, "outputs": outputs, "float32": float32, "workers": self.workers,
-                   "max_batch": max_batch, "batched": batched}
-        self._p = process()
-        self._t = self._p.load("engine", payload)
+        self._lock = threading.Lock()
+        self._rr = 0
+        base = {"name": name, "outputs": outputs, "float32": float32, "max_batch": max_batch, "batched": batched}
+        groups = group_devices()
+        devs = list(dict.fromkeys(d for d in spec.devices if d is not None))
+        if groups != [None] and len(devs) >= 2 and set(devs) <= set(groups):
+            # Uma parte por placa, cada uma com a sua fatia das sessões e o seu processo
+            per = max(1, -(-self.workers // len(devs)))
+            self._parts: list[_Part] = []
+            try:
+                for d in devs:
+                    p = process(d)
+                    sub = SessionSpec(spec.factory, spec.kwargs, [d])
+                    self._parts.append(_Part(p, p.load("engine", base | {"spec": sub, "workers": per}, keep=True)))
+            except Exception:
+                self.close()
+                raise
+            if not any(x.t.info is not None for x in self._parts):
+                err = next((x.t.error for x in self._parts if x.t.error), "processo de IA indisponível")
+                self.close()
+                raise IAIndisponivel(err)
+        else:
+            d = devs[0] if len(devs) == 1 else None
+            p = process(d if groups != [None] and d in groups else (groups[0] if groups != [None] else None))
+            self._parts = [_Part(p, p.load("engine", base | {"spec": spec, "workers": self.workers}))]
         self._closed = False
 
     @property
+    def _p(self) -> AIProcess:
+        return self._parts[0].p
+
+    @property
+    def _t(self) -> _Target:
+        return self._parts[0].t
+
+    def _loaded(self) -> list[_Part]:
+        return [x for x in self._parts if x.t.info is not None]
+
+    @property
     def sessions(self):
-        return [self._t.info]
+        return [self._loaded()[0].t.info]
 
     @property
     def max_batch(self) -> int:
-        return self._t.max_batch
+        return min((x.t.max_batch for x in self._loaded()), default=1)
 
     def infer(self, blob: np.ndarray, timeout: float = 120.0):
         if self._closed:
             raise RuntimeError(f"IA ({self.name}) encerrada")
-        res = self._p.request("infer", self._t.tid, blob, timeout=timeout,
-                              size_hint=max(blob.nbytes, self._out_hint))
+        parts = self._parts
+        if len(parts) > 1:
+            with self._lock:
+                self._rr += 1
+                order = sorted(range(len(parts)), key=lambda i: (parts[i].inflight, (i - self._rr) % len(parts)))
+            parts = [parts[i] for i in order]
+        hint = max(blob.nbytes, self._out_hint)
+
+        def run(part: _Part):
+            part.inflight += 1
+            try:
+                return part.p.request("infer", part.t.tid, blob, timeout=timeout, size_hint=hint)
+            finally:
+                part.inflight -= 1
+
+        res = _first_ok(parts, run) if len(parts) > 1 else run(parts[0])
         if isinstance(res, np.ndarray):
             self._out_hint = max(self._out_hint, res.nbytes)
         return res
@@ -631,30 +806,74 @@ class RemoteEngine:
     def metrics(self, window: float = 10.0) -> dict:
         base = {"name": self.name, "workers": self.workers, "max_batch": self.max_batch, "per_second": 0.0,
                 "avg_batch": 0.0, "avg_ms": 0.0, "wait_ms": 0.0, "queue": 0, "utilization": 0.0}
-        return base | dict(self._t.metrics or {}) | {"processo": self._p.state}
+        if len(self._parts) == 1:
+            return base | dict(self._t.metrics or {}) | {"processo": self._p.state}
+        ms = [dict(x.t.metrics or {}) for x in self._parts]
+        rate = sum(m.get("per_second", 0.0) for m in ms)
+
+        def avg(k):  # média pesada pelo trabalho de cada placa
+            if rate <= 0:
+                return 0.0
+            return round(sum(m.get(k, 0.0) * m.get("per_second", 0.0) for m in ms) / rate, 1)
+
+        ok = sum(1 for x in self._parts if x.p.state == "ok")
+        return base | {"per_second": round(rate, 1), "avg_batch": avg("avg_batch"), "avg_ms": avg("avg_ms"),
+                       "wait_ms": avg("wait_ms"), "queue": sum(m.get("queue", 0) for m in ms),
+                       "utilization": round(sum(m.get("utilization", 0.0) for m in ms) / len(ms), 2),
+                       "processo": "ok" if ok == len(self._parts) else f"{ok} de {len(self._parts)} placas em ordem",
+                       "placas": [{"placa": x.p.device, "processo": x.p.state} | m for x, m in zip(self._parts, ms)]}
 
     def close(self):
-        if not self._closed:
+        if not getattr(self, "_closed", False):
             self._closed = True
-            self._p.unload(self._t.tid)
+            for x in self._parts:
+                x.p.unload(x.t.tid)
 
 
 class RemotePlateService:
-    """Leitura de placas no processo de IA (mesma interface do PlateService)."""
+    """Leitura de placas no processo de IA (mesma interface do PlateService). Com um processo por placa de vídeo,
+    cada placa tem os seus leitores e as leituras se revezam entre as que estiverem em ordem."""
 
     def __init__(self):
-        self._provider = call("placas.iniciar", timeout=LOAD_TIMEOUT)
+        self._procs = group()
+        self._rr = itertools.count()
+        self._provider = ""
+        started = 0
+        for p in self._procs:
+            try:
+                self._provider = self._provider or p.request("call", "placas.iniciar", (), timeout=LOAD_TIMEOUT)
+                started += 1
+            except IAIndisponivel:
+                if len(self._procs) == 1:
+                    raise
+        if not started:
+            raise IAIndisponivel("nenhum processo de IA disponível para a leitura de placas")
 
     @property
     def provider(self) -> str:
         return self._provider
 
     def read(self, image: np.ndarray, scan: bool = False):
-        return call("placas.ler", np.ascontiguousarray(image), scan)
+        args = (np.ascontiguousarray(image), scan)
+        return _first_ok(self._procs, lambda p: p.request("call", "placas.ler", args), next(self._rr))
 
     def metrics(self) -> dict:
-        try:
-            return call("placas.metricas", timeout=3)
-        except Exception:  # noqa: BLE001 - IA reiniciando: o painel mostra zerado
-            return {"name": "placas", "workers": 0, "per_second": 0.0, "avg_ms": 0.0, "utilization": 0.0,
-                    "provider": self._provider}
+        empty = {"name": "placas", "workers": 0, "per_second": 0.0, "avg_ms": 0.0, "utilization": 0.0,
+                 "provider": self._provider}
+        ms = []
+        for p in self._procs:
+            try:
+                if p.state == "ok":
+                    ms.append(p.request("call", "placas.metricas", (), timeout=3) or {})
+            except Exception:  # noqa: BLE001 - IA reiniciando: o painel mostra zerado
+                pass
+        ms = [m for m in ms if m]
+        if not ms:
+            return empty
+        if len(ms) == 1:
+            return ms[0]
+        rate = sum(m.get("per_second", 0.0) for m in ms)
+        return ms[0] | {"workers": sum(m.get("workers", 0) for m in ms), "per_second": round(rate, 1),
+                        "avg_ms": round(sum(m.get("avg_ms", 0.0) * m.get("per_second", 0.0) for m in ms) / rate, 1)
+                        if rate > 0 else 0.0,
+                        "utilization": round(sum(m.get("utilization", 0.0) for m in ms) / len(ms), 2)}

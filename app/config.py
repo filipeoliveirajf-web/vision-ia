@@ -115,6 +115,9 @@ LPR_GPU = os.environ.get("VMS_LPR_GPU", "auto")
 # Inferência num processo separado ("1", padrão): se a IA travar ou cair, só ela é reiniciada; o ao vivo e a
 # gravação não param. "0" roda no próprio servidor (como nas versões anteriores).
 AI_PROCESS = os.environ.get("VMS_IA_PROCESSO", "1") != "0"
+# Com duas ou mais placas de vídeo: um processo de IA para cada placa ("1", padrão). Se o driver de uma placa
+# derrubar ou travar a IA, só o processo daquela placa reinicia; as outras continuam atendendo as câmeras.
+AI_PROCESS_PER_GPU = os.environ.get("VMS_IA_PROCESSO_POR_PLACA", "1") != "0"
 # Lote rodando há mais que isto (segundos) = IA travada: o processo de IA é reiniciado
 AI_HANG_SECONDS = float(os.environ.get("VMS_IA_TRAVADA_S", "120"))
 # Distribuição da capacidade da IA entre as câmeras por prioridade (app/ai/agenda.py). 0 = cada câmera pede o seu

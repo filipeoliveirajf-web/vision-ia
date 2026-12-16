@@ -189,6 +189,8 @@ def test_autoteste_do_pacote_roda_no_processo_de_ia(app_client, vm, monkeypatch)
     pedidos = []
     original = processo.call
     monkeypatch.setattr(processo, "call", lambda name, *a, **k: (pedidos.append((name, a[0] if a else None)), original(name, *a, **k))[1])
+    todos = processo.call_all   # soltar o modelo vai para todos os processos (um por placa de vídeo)
+    monkeypatch.setattr(processo, "call_all", lambda name, *a, **k: (pedidos.append((name, a[0] if a else None)), todos(name, *a, **k))[1])
     login(app_client, *ADMIN)
     r = app_client.post("/api/veiculos-admin/modelos", files={"file": ("m.zip", package(version="1.1"))})
     assert r.status_code == 200, r.text

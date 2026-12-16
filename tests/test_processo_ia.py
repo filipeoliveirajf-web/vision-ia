@@ -259,3 +259,118 @@ def test_limite_de_memoria_reinicio_controlado(ia, monkeypatch):
     assert not ia.crashes            # não conta como queda (não leva a trocar a placa pelo processador)
     assert isinstance(det.detect(_frame()), list)
     det.close()
+
+
+# ------------------------------------------------------------------ um processo de IA por placa de vídeo
+@pytest.fixture
+def duas_placas(monkeypatch):
+    """Simula um servidor com duas placas de vídeo (no processador): um processo de IA para cada uma."""
+    import dataclasses
+
+    from app import config
+    from app.ai import processo, runtime
+
+    monkeypatch.setattr(config, "AI_PROCESS", True)
+    monkeypatch.setattr(config, "AI_PROCESS_PER_GPU", True)
+    monkeypatch.setattr(processo, "BACKOFF", (0.5,))
+    monkeypatch.setattr(processo, "group_devices", lambda: [0, 1])
+    real = runtime.plan
+    monkeypatch.setattr(runtime, "plan", lambda: dataclasses.replace(real(), devices=[0, 1], workers=2, threads=1))
+    procs = [processo.process(0), processo.process(1)]
+    yield procs
+    for p in procs:
+        p.shutdown()
+    for d in (0, 1):
+        processo._processes.pop(d, None)
+
+
+def test_sem_divisao_com_uma_placa_ou_desligado(monkeypatch):
+    from app import config
+    from app.ai import processo, runtime
+
+    monkeypatch.setattr(processo, "_group_cache", (0.0, [None]))
+    monkeypatch.setattr(config, "AI_PROCESS_PER_GPU", True)
+    monkeypatch.setattr(runtime, "plan", lambda: runtime.Plan("CUDAExecutionProvider", [0]))
+    assert processo.group_devices() == [None]                        # uma placa: um processo só
+    monkeypatch.setattr(processo, "_group_cache", (0.0, [None]))
+    monkeypatch.setattr(runtime, "plan", lambda: runtime.Plan("CUDAExecutionProvider", [0, 1]))
+    assert processo.group_devices() == [0, 1]
+    monkeypatch.setattr(config, "AI_PROCESS_PER_GPU", False)
+    assert processo.group_devices() == [None]                        # VMS_IA_PROCESSO_POR_PLACA=0
+
+
+def test_queda_de_uma_placa_nao_para_as_outras(duas_placas):
+    """Duas placas: o driver de uma derruba o processo dela; as análises seguem na outra sem nenhuma falha, só
+    aquele processo reinicia e depois volta a receber trabalho."""
+    import threading
+
+    from app.ai import processo
+    from app.ai.processo import RemotePlateService
+
+    p0, p1 = duas_placas
+    det = _detector()
+    assert [x.p for x in det.engine._parts] == [p0, p1]
+    assert p0.state == p1.state == "ok" and p0.pid != p1.pid
+    assert p0.request("call", "diag.placa", ()) == 0 and p1.request("call", "diag.placa", ()) == 1
+    img = _frame()
+    ref = det.detect(img, 0.05)
+    plates = RemotePlateService()
+    assert plates.read(img, scan=True) == []
+
+    falhas, feitas, parar = [], [0], threading.Event()
+
+    def analisar():
+        while not parar.is_set():
+            try:
+                r = det.detect(img, 0.05)
+                assert [d.label for d in r] == [d.label for d in ref]
+                plates.read(img)
+                feitas[0] += 1
+            except Exception as e:  # noqa: BLE001
+                falhas.append(repr(e))
+
+    ths = [threading.Thread(target=analisar, daemon=True) for _ in range(3)]
+    for t in ths:
+        t.start()
+    try:
+        assert _wait(lambda: feitas[0] >= 10, 30)
+        pid0, pid1 = p0.pid, p1.pid
+        with pytest.raises(processo.IAIndisponivel):
+            p1.request("call", "diag.cair", ())
+        n = feitas[0]
+        assert _wait(lambda: feitas[0] > n + 10, 30), "as análises pararam com a queda de uma placa"
+        assert _wait(lambda: p1.state == "ok" and p1.restarts == 1, 30)
+        assert p1.pid != pid1 and p0.pid == pid0 and p0.restarts == 0     # a outra placa nem percebeu
+        # A placa que voltou recebe trabalho de novo (modelo recarregado)
+        assert _wait(lambda: (det.engine._parts[1].t.metrics or {}).get("per_second", 0) > 0, 30)
+    finally:
+        parar.set()
+        for t in ths:
+            t.join(10)
+    assert not falhas, falhas[:3]
+    m = det.engine.metrics()
+    assert m["processo"] == "ok" and [x["placa"] for x in m["placas"]] == [0, 1]
+    st = processo.status()
+    porplaca = {x["device"]: x for x in st["processos"] if x["device"] is not None}
+    assert sorted(porplaca) == [0, 1] and porplaca[1]["restarts"] == 1 and porplaca[0]["restarts"] == 0
+    det.close()
+
+
+def test_troca_para_o_processador_so_na_placa_que_caiu(duas_placas):
+    from app.ai import processo
+
+    p0, p1 = duas_placas
+    det = _detector()
+    p1.used_gpu = True   # simula: a placa 1 estava rodando o detector
+    for i in range(processo.CPU_AFTER_CRASHES):
+        n = p1.restarts
+        with pytest.raises(processo.IAIndisponivel):
+            p1.request("call", "diag.cair", ())
+        assert isinstance(det.detect(_frame()), list)    # a placa 0 atende enquanto a 1 reinicia
+        assert _wait(lambda: p1.state == "ok" and p1.restarts > n, 30), i
+    assert p1.force_cpu and not p0.force_cpu
+    from app.manutencao import _probe_ai_process
+
+    ok, msg = _probe_ai_process()
+    assert not ok and "placa 1" in msg and "as outras placas continuam" in msg   # queda recente, só na placa 1
+    det.close()

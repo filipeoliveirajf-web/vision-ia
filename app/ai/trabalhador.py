@@ -201,6 +201,9 @@ class Worker:
                 time.sleep(3600)
         if name == "diag.pid":
             return os.getpid()
+        if name == "diag.placa":
+            from . import runtime
+            return runtime.PINNED_DEVICE
         if name == "diag.provedores":
             from . import runtime
             return runtime.providers()
@@ -234,7 +237,9 @@ def _setup_logging(folder: str):
     root = logging.getLogger()
     root.setLevel(logging.INFO)
     try:
-        h = logging.handlers.RotatingFileHandler(Path(folder) / "vision-ia-ia.log", maxBytes=10 * 1024 * 1024,
+        placa = os.environ.get("VMS_IA_PLACA", "")   # um processo por placa: um arquivo para cada (rotação no Windows)
+        name = f"vision-ia-ia-placa{placa}.log" if placa.isdigit() else "vision-ia-ia.log"
+        h = logging.handlers.RotatingFileHandler(Path(folder) / name, maxBytes=10 * 1024 * 1024,
                                                  backupCount=3, encoding="utf-8")
         h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
         root.addHandler(h)
@@ -256,7 +261,9 @@ def main(conn, settings: dict):
         runtime.providers = lambda: ["CPUExecutionProvider"]  # a placa de vídeo derrubou a IA: só processador
     import onnxruntime  # noqa: F401 - carrega antes do primeiro sinal de vida (o servidor espera ficar pronto)
 
-    log.info("processo de IA pronto (pid %s)%s", os.getpid(), " — só processador" if settings.get("force_cpu") else "")
+    placa = os.environ.get("VMS_IA_PLACA", "")
+    log.info("processo de IA%s pronto (pid %s)%s", f" da placa {placa}" if placa else "", os.getpid(),
+             " — só processador" if settings.get("force_cpu") else "")
     Worker(conn, settings).run()
 
 

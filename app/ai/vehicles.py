@@ -303,13 +303,13 @@ def _selftest(folder: Path, manifest: dict):
     ONNX Runtime derruba só o processo de IA (que volta sozinho), não o servidor."""
     dummy = np.full((96, 160, 3), 127, np.uint8)
     if config.AI_PROCESS:
-        from .processo import call
+        from .processo import call_all
 
         try:
             res = _RemoteModel(folder, manifest).run([dummy])[0]
         finally:
             try:  # solta o modelo de teste (no Windows, a pasta não muda de nome com o arquivo aberto)
-                call("veiculos.esquecer", str(folder))
+                call_all("veiculos.esquecer", str(folder))
             except Exception:  # noqa: BLE001
                 log.warning("processo de IA não soltou o modelo de teste %s", folder)
     else:

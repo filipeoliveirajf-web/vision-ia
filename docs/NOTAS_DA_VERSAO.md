@@ -13,6 +13,8 @@ Python embutido e as bibliotecas. Atualize também o Vision IA Cliente nas esta�
 - Ao vivo direto no mosaico, sem recodificar no servidor (menos processador, menos atraso).
 - Uma conexão só por fluxo de cada câmera (o fluxo extra também), menos carga na câmera e na rede.
 - Queda de câmera percebida mais rápido; o ao vivo não trava mais ao conectar no meio do fluxo.
+- Miniaturas do painel feitas do quadro-chave que o servidor já recebe, sem decodificar o vídeo das câmeras o tempo
+  todo (com 6 miniaturas, de 28 % para 4 % de um núcleo do processador).
 - Imagem e exportação de gravação sempre do horário pedido (antes, em casos raros, vinham de outro trecho).
 - **Correção importante (Windows):** o FFmpeg do instalador não tem o codificador libx264, que o servidor usava no
   processador. Por isso, em servidores sem codificador de placa de vídeo aprovado, a conversão de câmeras H.265 para
@@ -26,7 +28,9 @@ Python embutido e as bibliotecas. Atualize também o Vision IA Cliente nas esta�
   sozinho se cair (a 1ª volta em 1 s).
 - Bem menos threads por câmera: com 128 câmeras, o servidor passou de cerca de 870 para cerca de 200 threads.
   A gravação, o ao vivo e os alertas de queda continuam iguais.
-- A IA roda num processo separado: se ela cair, o ao vivo e a gravação continuam e a IA volta sozinha.
+- A IA roda num processo separado: se ela cair, o ao vivo e a gravação continuam e a IA volta sozinha. Com duas
+  ou mais placas de vídeo, cada placa tem o seu processo: se o driver de uma cair, as outras seguem analisando.
+- Tempo até desistir de uma câmera que não responde configurável (`VMS_CAMERA_TIMEOUT_S`, padrão 10 s).
 - Depois de uma queda, gravadores que sobraram são encerrados (nunca dois gravadores na mesma câmera).
 - **Correção importante:** o limite de espaço das gravações (`VMS_MAX_STORAGE_GB`) e a limpeza com o disco quase
   cheio não funcionavam sem marcadores *manter* (desde a 0.13). Ao atualizar, a primeira manutenção apaga de uma vez
@@ -44,6 +48,12 @@ Python embutido e as bibliotecas. Atualize também o Vision IA Cliente nas esta�
 - Distribuição da licença entre os clientes atendidos (câmeras e câmeras com IA por contrato).
 - **HTTPS por padrão** (porta 8443) com o certificado fixado no Cliente; *Exigir HTTPS* opcional.
 - Teste de restauração do backup (manual e semanal) e mapa dos dados pessoais (LGPD).
+- Abrindo no Edge/Chrome sem o Cliente: o certificado do servidor é baixado no Painel do servidor (Rede) e instalado
+  na estação, e o aviso de "não seguro" some. A chave nunca sai do servidor.
+- Com certificado da empresa, o backup registra qual estava em uso e a restauração avisa para reinstalá-lo (a chave
+  da empresa não vai no backup).
+- Instaladores e programas prontos para a assinatura de código (Authenticode) assim que a empresa tiver o
+  certificado de assinatura.
 - **LGPD — apagamento automático novo:** cadastros de placa com validade vencida há mais de 90 dias e pedidos de
   titular encerrados há mais de 5 anos saem na limpeza diária (`VMS_PLATE_EXPIRED_RETENTION_DAYS`,
   `VMS_SUBJECT_REQUEST_RETENTION_DAYS`; `0` desliga). Ao atualizar, a primeira limpeza já apaga os que passaram do prazo.

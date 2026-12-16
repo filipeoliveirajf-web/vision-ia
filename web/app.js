@@ -452,8 +452,12 @@ routes["sistema"] = async () => {
       ["Processador", `${sys.cpu_count} núcleos · carga ${sys.load.map((x) => x.toFixed(1)).join(" / ")}`],
       ...(a.engines.processo ? [["Processo de IA", (() => {
         const pr = a.engines.processo;
-        const st = { ok: "em ordem", iniciando: "iniciando", carregando: "carregando modelos", reiniciando: "reiniciando", falhou: "com falha", parado: "parado" }[pr.state] || pr.state;
-        return `${st}${pr.rss_mb ? ` · ${pr.rss_mb} MB` : ""} · ${pr.restarts} reinício(s)${pr.force_cpu ? " · só processador (a placa de vídeo derrubou a IA)" : ""}`;
+        const nome = (x) => ({ ok: "em ordem", iniciando: "iniciando", carregando: "carregando modelos", reiniciando: "reiniciando", falhou: "com falha", parado: "parado" }[x] || x);
+        const st = nome(pr.state);
+        // Um processo por placa de vídeo: a situação de cada uma (a queda de uma não para as outras)
+        const placas = (pr.processos || []).filter((x) => x.device != null)
+          .map((x) => `placa ${x.device}: ${nome(x.state)}${x.restarts ? ` (${x.restarts} reinício(s))` : ""}${x.force_cpu ? " no processador" : ""}`);
+        return `${placas.length > 1 ? placas.join(" · ") : st}${pr.rss_mb ? ` · ${pr.rss_mb} MB` : ""} · ${pr.restarts} reinício(s)${pr.force_cpu && placas.length <= 1 ? " · só processador (a placa de vídeo derrubou a IA)" : ""}`;
       })()]] : []),
     ].map(([k, v]) => `<div><span class="muted">${k}</span><b>${esc(String(v))}</b></div>`).join("");
     const cams = Object.values(sys.cameras);

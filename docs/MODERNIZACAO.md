@@ -97,9 +97,9 @@ Evolui, em etapas e com compatibilidade:
   decodificação pela placa (NVDEC) e, se compensar, a redução de tamanho na própria placa.
 - H.265 no vídeo direto depende do computador do operador (Edge/WebView2 com decodificação H.265 por
   hardware); sem suporte o quadro usa JPEG, como antes.
-- O Dashboard (painel) e as telas de alerta continuam em JPEG; avaliar miniaturas a partir do
-  quadro-chave já recebido, sem decodificação contínua.
-- Versões das bibliotecas ainda abertas (`>=`); fixar no instalador (Etapa 9).
+- ~~O Dashboard (painel) e as telas de alerta continuam em JPEG; avaliar miniaturas a partir do
+  quadro-chave já recebido, sem decodificação contínua~~ → resolvido depois da Etapa 9 (ver *Pendências resolvidas depois da Etapa 9*).
+- ~~Versões das bibliotecas ainda abertas (`>=`)~~ → fixadas na Etapa 9.
 
 ## Etapa 5 — Serviços (concluída)
 
@@ -186,10 +186,9 @@ Alterados: `app/ai/engine.py`, `app/ai/detector.py`, `app/ai/plates.py`, `app/ai
 
 - ~~Medir no servidor com a GTX 1660~~ → medido em cada instalação (ver o fim deste documento). O processo de IA
   usa a placa como antes; a troca automática para o processador só acontece se a placa derrubar a IA.
-- Um processo de IA por placa de vídeo (hoje um processo com sessões em várias placas): avaliar na Etapa 6
-  junto com a distribuição de carga e os limites por placa.
-- O teste de modelo de veículos na instalação do pacote (`_selftest`) ainda roda no servidor (ação rara do
-  administrador).
+- ~~Um processo de IA por placa de vídeo~~ → resolvido depois da Etapa 9 (ver *Pendências resolvidas depois da Etapa 9*).
+- ~~O teste de modelo de veículos na instalação do pacote (`_selftest`) ainda roda no servidor~~ → resolvido depois
+  da Etapa 9 (roda no processo de IA).
 
 ## Etapa 6 — IA: distribuição da carga e limites por placa (concluída)
 
@@ -277,8 +276,8 @@ Alterados: `app/camera.py`, `app/analytics.py`, `app/desempenho.py`, `app/ai/run
 
 - ~~Medir no servidor com a GTX 1660~~ → botão Medir capacidade e teste de carga com `--prioridades` em cada
   instalação, com qualquer placa (ver o fim deste documento). A medição já mostra a memória de vídeo por sessão para escolher as sessões por placa.
-- Um processo de IA por placa de vídeo: não foi necessário para dividir a carga (a fila única já reparte
-  entre as placas pela velocidade de cada uma) e fica para quando houver servidor com mais de uma placa.
+- ~~Um processo de IA por placa de vídeo~~ → resolvido depois da Etapa 9 (ver *Pendências resolvidas depois da Etapa 9*). A divisão da carga continua
+  como aqui; o ganho é o isolamento: a queda do driver de uma placa não para a IA das outras.
 - Rostos e placas têm leitores próprios e não entram na divisão do detector (rostos já têm ritmo próprio
   por câmera e fila limitada).
 - Visto em 1 de 6 rodadas da suíte completa (não se repetiu): `test_reproducao` (quadro de gravação em
@@ -372,14 +371,18 @@ testes e `docs/`.
 
 ### Pendências desta etapa (para as próximas)
 
-- Sem o WebView2 (abrindo no Edge/Chrome), o navegador mostra o aviso de certificado próprio; a janela do
-  Cliente não mostra.
-- Certificado da empresa (`VMS_TLS_CERT`/`VMS_TLS_KEY`) não entra no backup (fica com a empresa).
+- ~~Sem o WebView2 (abrindo no Edge/Chrome), o navegador mostra o aviso de certificado próprio~~ → resolvido depois
+  da Etapa 9: o certificado (só a parte pública) é baixado no Painel do servidor e instalado na estação (ver *Pendências resolvidas depois da Etapa 9*).
+- ~~Certificado da empresa (`VMS_TLS_CERT`/`VMS_TLS_KEY`) não entra no backup~~ → decidido depois da Etapa 9: continua
+  fora (a chave da empresa não viaja em backups), mas o backup registra qual certificado estava em uso e a
+  restauração avisa para reinstalá-lo (ver *Pendências resolvidas depois da Etapa 9*).
 - ~~Pedidos do titular (`face_requests`) e os donos das listas de placas não têm apagamento automático~~ → resolvido
   depois da Etapa 9 (ver *Pendências resolvidas depois da Etapa 9*).
 - ~~"Fazer backup agora" não roda o teste de restauração sozinho~~ → resolvido depois da Etapa 9 (opção *Testar a
   restauração em seguida*, marcada por padrão).
-- O segundo servidor (HTTPS) usa uma função interna do uvicorn: fixar a versão na Etapa 9.
+- ~~O segundo servidor (HTTPS) usa uma função interna do uvicorn~~ → versão fixada na Etapa 9 (0.57.0 nos três
+  arquivos de versões) e protegida por teste (`tests/test_https.py::test_servidor_real_atende_http_e_https`, servidor
+  real atendendo HTTP e HTTPS): uma troca de versão que quebre a função reprova a CI.
 - Etapa 8: investigar `test_reproducao` (500 em vez de 404, visto uma vez) — resolvido na Etapa 8.
 
 ## Etapa 8 — Testes de integração e desempenho (concluída)
@@ -460,15 +463,14 @@ Alterados: `app/recorder.py`, `app/reproducao.py`, `app/winjob.py`, `app/main.py
 - ~~Medir no servidor real (GTX 1660, câmeras Intelbras)~~ → o Vision IA não fica preso a uma placa nem a uma marca
   de câmera; a medição é feita em cada instalação (ver o fim deste documento). Os testes desta etapa rodaram num
   computador de desenvolvimento só com processador (4 núcleos), com câmeras simuladas.
-- Queda de câmera é percebida em ~15 s (tempo para declarar o fluxo parado); dá para reduzir se a operação
-  pedir, com risco de falso alarme em rede ruim.
+- ~~Queda de câmera é percebida em ~15 s~~ → configurável depois da Etapa 9 (`VMS_CAMERA_TIMEOUT_S`) (ver *Pendências resolvidas depois da Etapa 9*).
 - ~~O servidor usa ~6–7 threads por câmera (cerca de 870 com 128 câmeras)~~ → resolvido depois da Etapa 9: 196
   threads com 128 câmeras (ver *Threads por câmera*, no fim deste documento).
 - Cliente WebView2 testado só na CI do Windows (não entra no teste de integração no Linux).
-- Fixar a versão do uvicorn na Etapa 9 (o servidor HTTPS usa uma função interna dele).
-- Das etapas anteriores: aviso de certificado no Edge/Chrome sem o Cliente, certificado da empresa fora do
+- ~~Fixar a versão do uvicorn~~ → fixada na Etapa 9 e protegida por teste.
+- ~~Das etapas anteriores: aviso de certificado no Edge/Chrome sem o Cliente, certificado da empresa fora do
   backup, apagamento automático de `face_requests`, um processo de IA por placa, autoteste do módulo de
-  veículos.
+  veículos~~ → todos resolvidos depois da Etapa 9 (ver *Pendências resolvidas depois da Etapa 9*).
 
 ## Etapa 9 — Compilação e versão instalável (concluída)
 
@@ -546,10 +548,11 @@ Alterados: `app/config.py`, `app/manutencao.py`, `scripts/fornecedor_gerar_atual
 
 ### Pendências desta etapa (para as próximas)
 
-- **Assinatura de código** (Authenticode) dos instaladores e programas: precisa do certificado de assinatura da empresa;
-  sem ele o Windows mostra "editor desconhecido" (SmartScreen).
-- O FFmpeg fixado vem de uma compilação diária, que sai do ar em semanas; a CI guarda o arquivo em cache, mas o ideal
-  é trocar por uma compilação de fim de mês (que fica guardada) quando sair uma da série 8.1.
+- **Assinatura de código** (Authenticode): ~~sem assinatura~~ → pronta depois da Etapa 9 (ver *Pendências resolvidas depois da Etapa 9*). Falta só a
+  empresa comprar o certificado de assinatura e cadastrá-lo nos segredos do GitHub; sem ele os instaladores saem
+  sem assinatura e o Windows mostra "editor desconhecido" (SmartScreen).
+- O FFmpeg fixado vem de uma compilação diária, que sai do ar em semanas; a CI guarda o arquivo em cache. A troca pela
+  compilação de fim de mês foi avaliada depois da Etapa 9 e **adiada para a de 31/12/2026** (ver *Pendências resolvidas depois da Etapa 9*).
 - O instalador do WebView2 Runtime (Microsoft) não tem versão fixa (só existe o mais recente); o hash fica no manifesto.
 - ~~O FFmpeg do Docker vem do Debian (7.1), não o 8.1.4 do Windows~~ → resolvido depois da Etapa 9 (mesma
   compilação 8.1.4 LGPL, pelo `installer/versoes.env`).
@@ -749,3 +752,129 @@ Testes:
 - `tests/test_runtime_ia.py`: sessão no processador sem o padrão de memória, com lotes de tamanhos diferentes. O teste
   falha sem a correção.
 - Suíte completa: 335 passando.
+
+### Demais pendências fechadas (16/12/2026)
+
+**Um processo de IA por placa de vídeo.** Com duas ou mais placas na IA, cada placa tem o seu processo de IA
+(`VMS_IA_PROCESSO_POR_PLACA`, padrão `1`; `0` volta a um processo só). Com uma placa, ou só com o processador, nada
+muda.
+
+- Cada motor (detector, rostos) tem uma parte em cada placa, com a sua fatia das sessões. Cada pedido vai para a
+  parte menos ocupada que estiver em ordem.
+- Se o driver de uma placa derrubar ou travar o processo dela, os pedidos daquele momento passam na hora para as
+  outras placas. Nenhuma análise falha por isso. Só aquele processo reinicia, recarrega os modelos e volta a
+  receber trabalho.
+- A troca para o processador depois de 3 quedas em 10 minutos vale só para a placa que caiu.
+- A leitura de placas tem leitores em cada processo e se reveza entre eles. Os modelos de veículos rodam no primeiro
+  processo em ordem. Soltar o modelo de teste vai para todos.
+- Dentro do processo de uma placa, tudo usa só ela (`VMS_IA_PLACA`): o plano, as sessões sem placa escolhida e os
+  leitores de placas. O registro de cada um vai para `vision-ia-ia-placaN.log`.
+- No painel, *Processo de IA* mostra a situação de cada placa. O diagnóstico aponta a placa com problema e avisa que
+  as outras continuam atendendo.
+
+Testes em `tests/test_processo_ia.py`, com duas placas simuladas no processador:
+
+- `test_queda_de_uma_placa_nao_para_as_outras`: 3 threads analisam sem parar (detector e leitura de placas) e o
+  processo da placa 1 cai. Resultado: nenhuma análise falhou e o resultado do detector não mudou. O processo da placa
+  0 não reiniciou e manteve o mesmo pid. O da placa 1 voltou, recarregou o modelo e voltou a receber análises.
+- `test_troca_para_o_processador_so_na_placa_que_caiu`: 3 quedas da placa 1. Resultado: só ela passou para o
+  processador, e o detector seguiu atendendo pela placa 0 durante cada reinício.
+- `test_sem_divisao_com_uma_placa_ou_desligado`.
+- Suíte completa depois de todos os itens desta seção: 344 passando, 1 pulado.
+
+Num servidor com duas placas de verdade, o que muda é só quem roda as sessões (um processo para cada placa). O
+caminho dos pedidos é o mesmo do teste.
+
+Também corrigido: quando o processo de IA caía no meio de um envio, o erro do canal ficava preso num ciclo de
+referências até o coletor de lixo passar. Isso gerava avisos `BufferError` no registro.
+
+**Tempo para perceber a queda de câmera (`VMS_CAMERA_TIMEOUT_S`).**
+
+- Padrão de 10 s, aceita de 3 a 60.
+- O FFmpeg desiste da conexão depois desse tempo sem resposta: `-timeout` no RTSP e `-rw_timeout` nos demais. O
+  mesmo vale para o ffprobe da câmera em espera.
+- Conexão aberta, mas sem vídeo: a queda é declarada com o valor + 15 s (25 s no padrão).
+- Teste (`tests/test_vigia.py`): uma câmera que aceita a conexão e nunca responde. Com o valor 3, o FFmpeg desistiu
+  em 2 a 8 s.
+
+**Miniaturas do painel a partir do quadro-chave.** As miniaturas do painel (Dashboard) não decodificam mais o vídeo
+da câmera o tempo todo.
+
+- Se a câmera já está sendo decodificada, a miniatura usa a imagem pronta.
+- Se não está, o servidor guarda o último quadro-chave do fluxo que já recebe e o converte em JPEG no máximo a cada
+  2 s: um FFmpeg curto, de um quadro só.
+- Medido com 6 miniaturas abertas:
+  - uso do processador: de 28 % para 4 % de um núcleo;
+  - nenhuma câmera decodificando o vídeo;
+  - conversão de um quadro-chave com o FFmpeg LGPL do instalador: 43 ms em H.264 e 65 ms em H.265.
+- Testes em `tests/test_ao_vivo_direto.py`.
+
+**Autoteste do pacote de modelo de veículos no processo de IA.**
+
+- O teste do pacote, feito ao instalar o modelo, roda no processo de IA. Um modelo defeituoso que derrube o ONNX
+  Runtime derruba só o processo de IA, que volta sozinho, e não o servidor.
+- Depois do teste, o processo solta o modelo. No Windows, a pasta não muda de nome com o arquivo aberto.
+- Teste: `tests/test_veiculos.py::test_autoteste_do_pacote_roda_no_processo_de_ia`, que falha sem a mudança.
+
+**Certificado do servidor no Edge/Chrome (sem o Cliente).**
+
+- `GET /api/tls/certificado.crt` entrega só a parte pública do certificado, nunca a chave.
+- A rota fica aberta mesmo com *Exigir HTTPS*, para a estação conseguir baixá-lo pela primeira vez.
+- No Painel do servidor, em Rede, o link aparece quando o certificado é o próprio do servidor, junto com o comando para
+  instalar na estação: `certutil -addstore -f Root`.
+- Testes em `tests/test_https.py`. Com o servidor real, o teste baixa o certificado e faz uma chamada HTTPS com
+  verificação estrita. Outro teste confirma que a chave nunca vai junto.
+- Na CI do Windows:
+  - sem o certificado instalado, o `Invoke-WebRequest` para `https://localhost` falha;
+  - instalado com o `certutil`, passa;
+  - no fim, o certificado é removido.
+
+**Certificado da empresa e backup (decisão).** O certificado da empresa (`VMS_TLS_CERT`/`VMS_TLS_KEY`) continua fora do
+backup: a chave da empresa não deve viajar em cópias de segurança. O que mudou:
+
+- o backup registra qual certificado estava em uso (origem e impressão digital);
+- a restauração avisa para reinstalar o certificado da empresa;
+- o teste de restauração mostra esse aviso no lugar da conferência do certificado.
+
+Testes: `tests/test_https.py::test_backup_com_certificado_da_empresa_avisa_na_restauracao`.
+
+**Assinatura de código (Authenticode).** Pronta, à espera do certificado da empresa.
+
+- `installer/assinar.sh` assina com o `osslsigncode` no Linux os seguintes arquivos:
+  - o programa e o instalador do Servidor;
+  - o Serviço;
+  - o Cliente e o instalador dele;
+  - o Gerador de licenças;
+  - os desinstaladores, pelo `!uninstfinalize` do NSIS, assinados antes de entrar no instalador.
+- A assinatura leva carimbo de tempo, para continuar válida depois que o certificado vencer.
+- Para ligar: cadastrar nos segredos do repositório `ASSINATURA_PFX_BASE64` (o `.pfx` em base64) e
+  `ASSINATURA_SENHA`. O passo a passo está em [INSTALACAO.md](INSTALACAO.md#assinatura-de-código-authenticode).
+- Sem os segredos, a montagem segue sem assinar e com aviso.
+- A CI testa a assinatura a cada envio, com um certificado temporário. Resultado em 16/12/2026, no Linux:
+  - o instalador de teste e o desinstalador dele foram assinados;
+  - o carimbo de tempo da DigiCert foi verificado;
+  - deu *Signature verification: ok*.
+- No Windows, a CI confere a assinatura do instalador e do `Desinstalar.exe` instalado com
+  `Get-AuthenticodeSignature`. Passou em 16/12/2026: os dois estavam assinados pelo certificado de teste. O status
+  ficou *UnknownError*, o esperado para um certificado de teste em que o Windows não confia. Os instaladores reais
+  ficaram *NotSigned*, como devem ficar sem o certificado da empresa.
+
+**FFmpeg de compilação de fim de mês (decisão: esperar a de 31/12).**
+
+- A compilação de fim de mês disponível da série 8.1, de 30/11/2026 (`n8.1.3-1018-g945159fc5b`), foi comparada com a
+  fixada hoje (`n8.1.4-24-ge1b5b997de`, compilação diária de 15/12).
+- Faltam nela 45 correções. Entre elas estão a de um vazamento de referência de quadros no `ffmpeg_filter` e
+  correções de vazamento no `movenc` (gravação MP4), que pesam num servidor que grava 24 horas por dia.
+- Por isso a troca fica para a compilação de 31/12/2026 (`autobuild-2026-12-31-…`), que vem depois da fixada.
+- A compilação diária de 15/12 sai do ar por volta de 27/12. Até a troca, a CI usa a cópia guardada em cache.
+- Para trocar: atualizar `FFMPEG_VERSION`, `FFMPEG_URL`, `FFMPEG_SHA256`, `FFMPEG_LINUX_URL` e `FFMPEG_LINUX_SHA256`
+  em `installer/versoes.env`, todos para a mesma compilação.
+
+**Continuam pendentes porque dependem de terceiros ou do ambiente:**
+
+- comprar o certificado de assinatura de código;
+- trocar o FFmpeg quando sair a compilação de 31/12;
+- o instalador do WebView2 Runtime não tem versão fixa: a Microsoft só publica o mais recente;
+- o H.265 no vídeo direto depende da decodificação por hardware da estação;
+- o Cliente WebView2 só é testado na CI do Windows;
+- a temperatura da placa de vídeo só é lida na NVIDIA.

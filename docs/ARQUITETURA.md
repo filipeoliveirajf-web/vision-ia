@@ -25,7 +25,8 @@
 ```
 
 Se o processo de IA cair ou travar, só ele é reiniciado (os modelos são recarregados sozinhos); o ao vivo, a
-gravação e os eventos continuam. Se o servidor travar, o Serviço do Windows percebe (sem resposta por 2 min)
+gravação e os eventos continuam. Com duas ou mais placas de vídeo, há um processo de IA por placa: os motores têm uma
+parte em cada uma e, se uma cair, os pedidos passam na hora para as outras (`VMS_IA_PROCESSO_POR_PLACA`). Se o servidor travar, o Serviço do Windows percebe (sem resposta por 2 min)
 e reinicia de forma controlada; se o próprio serviço cair, o Windows o reinicia.
 
 Módulos principais (`app/`):

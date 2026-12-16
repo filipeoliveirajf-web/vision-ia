@@ -105,8 +105,9 @@ class AIService:
             out["faces_rec"] = face_service.embedder.engine.metrics()
         from .ai import processo
 
-        if config.AI_PROCESS and processo._process is not None:
-            out["processo"] = processo._process.status()
+        st = processo.status() if config.AI_PROCESS else None
+        if st is not None:
+            out["processo"] = st
         return out
 
     @classmethod
