@@ -829,6 +829,8 @@ da câmera o tempo todo.
   - instalado com o `certutil`, passa;
   - no fim, o certificado é removido.
 
+  Passou em 16/12/2026: *certificado instalado na estação, HTTPS aceito pelo Windows sem aviso*.
+
 **Certificado da empresa e backup (decisão).** O certificado da empresa (`VMS_TLS_CERT`/`VMS_TLS_KEY`) continua fora do
 backup: a chave da empresa não deve viajar em cópias de segurança. O que mudou:
 

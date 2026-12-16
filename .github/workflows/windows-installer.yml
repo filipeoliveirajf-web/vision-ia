@@ -51,7 +51,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Montar a imagem
-        run: docker build -t vision-ia:ci .
+        run: |
+          # Sem login: credencial do Docker Hub deixada no executor e recusada (401/429) derrubava a montagem.
+          # A imagem base é pública e fixada por hash; o limite de downloads sem login sobra para a CI.
+          docker logout || true
+          for i in 1 2 3; do docker build -t vision-ia:ci . && exit 0; echo "nova tentativa em $((i*20)) s"; sleep $((i*20)); done
+          exit 1
       - name: Testar o contêiner
         run: |
           set -e
