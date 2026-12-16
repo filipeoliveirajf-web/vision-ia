@@ -689,14 +689,63 @@ Testes:
   - o servidor com a câmera de teste ficou com 30 threads.
 - Os demais passos do Windows, como gravação, atualização 1.2.0 → 1.3.0 e exportação, também passaram com a mudança.
 
-**Pendência encontrada nesta medição: memória do processo de IA.** A verificação *Memória do processo de IA estável*
-falhou: a tendência calculada foi +138 MB/h. Olhando a série:
+**Memória do processo de IA (encontrado na medição acima e resolvido).** No teste de 60 minutos com 128 câmeras, a
+verificação *Memória do processo de IA estável* falhou: a reta calculada deu +138 MB/h. A série mostrava outra coisa:
 
-- a memória subiu de uma vez, de 403 para 552 MB, aos 17 minutos;
-- depois ficou parada em 552 MB por 43 minutos;
-- a reta da verificação lê esse degrau como crescimento contínuo.
+- a memória subiu uma vez, de 403 para 552 MB, aos 17 minutos;
+- depois ficou parada em 552 MB por 43 minutos.
 
-Não vem desta mudança: o processo de IA é separado, e a execução curta feita antes da mudança já mostrava 383 MB.
-Na Etapa 8, porém, ele ficou em 231 MB. O processo carrega só o detector (`yolox_s`, processador, lote de 1 imagem).
-Falta descobrir o que ocupa os ~150–300 MB a mais e o que causou o degrau.
+A causa:
 
+- O processo de IA carrega só o detector, e desde a Etapa 9 usa a versão em lote (`yolox_s_lote.onnx`), que analisa
+  até 4 imagens por chamada. A Etapa 8 rodou antes dessa versão existir, com uma imagem por vez, e por isso ficava em
+  231 MB.
+- No processador, o ONNX Runtime guarda um "padrão de memória" para cada tamanho de lote já visto. A memória da sessão
+  sobe até o maior lote e fica lá. O degrau aos 17 minutos foi o primeiro lote de 4.
+- Não é vazamento: medido isoladamente, o detector vai a 505–547 MB no primeiro lote de 4 e não passa disso, mesmo
+  voltando a lotes menores. A memória compartilhada com o servidor ficou em 10 MB o tempo todo.
+
+Medição do `yolox_s_lote` no processador (2 threads, máquina livre, três rodadas alternadas):
+
+| Sessão | Memória no pico | Lote de 4 (ms por imagem) |
+|---|---:|---:|
+| Com o padrão de memória (antes) | 547 MB | 112–121 |
+| **Sem o padrão de memória (agora)** | **356 MB** | **103–110** |
+
+**Correção:**
+
+- As sessões do detector no processador (`app/ai/runtime.py`) passam a desligar o padrão de memória, como já
+  acontecia no DirectML. Isso também vale para a sessão que cai para o processador quando a placa de vídeo falha.
+- Cada sessão economiza ~190 MB sem perder velocidade. Em servidores só com processador e mais núcleos, o Vision IA
+  abre várias sessões (uma a cada 2 threads da IA), então a economia se multiplica.
+
+**Verificação do teste de estabilidade:** um degrau único (um cache chegando ao tamanho máximo) não deve reprovar o
+teste, mas um vazamento deve. Agora a regra é:
+
+- se a reta passa do limite e a segunda metade do período tem pelo menos 10 minutos, o teste olha só a segunda
+  metade;
+- passa se ali o crescimento for no máximo metade do limite (*degrau, depois estável*);
+- reprova se continuar crescendo.
+
+Conferido assim:
+
+- relatório anterior: degrau aprovado (+0,0 MB/h na segunda metade);
+- vazamento simulado de 100 MB/h: reprovado (*continua crescendo*);
+- testes curtos continuam com a regra da reta inteira.
+
+**Resultado** ([relatório](desempenho/teste_estabilidade_20261216_1255_memoria-ia.md), 128 câmeras por 60 min, mesmas
+condições): **todas as verificações passaram.**
+
+- processo de IA: 327 → 351 MB (+6,2 MB/h, média de 346 MB contra 506 MB), com o mesmo uso de processador (105 % de
+  um núcleo);
+- servidor: 567 → 588 MB (+20,9 MB/h);
+- 196 threads;
+- nenhum buraco na gravação;
+- API com p95 entre 47 e 298 ms;
+- parada em 1,3 s.
+
+Testes:
+
+- `tests/test_runtime_ia.py`: sessão no processador sem o padrão de memória, com lotes de tamanhos diferentes. O teste
+  falha sem a correção.
+- Suíte completa: 335 passando.

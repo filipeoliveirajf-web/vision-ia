@@ -102,11 +102,17 @@ def session(model_file: str, device: int | None = None, threads: int | None = No
         # Exigências do DirectML
         opts.enable_mem_pattern = False
         opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    elif names[0] == "CPUExecutionProvider":
+        # No processador, o "padrão de memória" guarda um plano de memória para cada tamanho de lote já visto e
+        # a memória da sessão sobe até o maior lote (yolox_s em lote de 4: 547 MB por sessão). Sem ele, 356 MB
+        # e a mesma velocidade (medido: 103-110 ms por imagem contra 112-121 ms com o padrão).
+        opts.enable_mem_pattern = False
     path = str(model_path(model_file))
     try:
         return ort.InferenceSession(path, sess_options=opts, providers=provs)
     except Exception:
         log.exception("falha ao usar %s em %s; usando o processador", names[0], model_file)
+        opts.enable_mem_pattern = False  # como nas sessões do processador (acima)
         return ort.InferenceSession(path, sess_options=opts, providers=["CPUExecutionProvider"])
 
 

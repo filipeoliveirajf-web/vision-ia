@@ -439,8 +439,21 @@ def judge(res: dict, args):
                                 ("ai_rss_mb", "Memória do processo de IA", args.limite_crescimento_mb)):
             slope = _slope_per_hour(xs, [x[key] for x in warm])
             res.setdefault("crescimento_por_hora", {})[key] = round(slope, 1)
-            check(f"{label} estável", slope <= lim, f"{warm[0][key]:.0f} → {warm[-1][key]:.0f} MB depois do aquecimento; "
-                                                   f"tendência {slope:+.1f} MB/h (limite {lim} MB/h)")
+            detail = (f"{warm[0][key]:.0f} → {warm[-1][key]:.0f} MB depois do aquecimento; "
+                      f"tendência {slope:+.1f} MB/h (limite {lim} MB/h)")
+            ok = slope <= lim
+            # Um degrau (um cache chegando ao tamanho máximo, ex.: o primeiro lote cheio da IA) puxa a reta para cima
+            # sem ser crescimento contínuo. Vazamento continua crescendo na segunda metade; degrau, não. Só vale
+            # com pelo menos 10 min na segunda metade (testes curtos ficam com a regra da reta inteira).
+            mid = xs[0] + (xs[-1] - xs[0]) / 2
+            late = [x for x in warm if x["t"] >= mid]
+            if not ok and late and late[-1]["t"] - late[0]["t"] >= 600:
+                late_slope = _slope_per_hour([x["t"] for x in late], [x[key] for x in late])
+                res.setdefault("crescimento_segunda_metade_por_hora", {})[key] = round(late_slope, 1)
+                ok = late_slope <= lim / 2
+                detail += (f"; na segunda metade {late_slope:+.1f} MB/h "
+                           + ("(degrau, depois estável)" if ok else "(continua crescendo)"))
+            check(f"{label} estável", ok, detail)
         for key, label in (("srv_threads", "Threads do servidor"), ("srv_arquivos", "Arquivos abertos do servidor")):
             first, last, peak = warm[0][key], warm[-1][key], max(x[key] for x in warm)
             check(f"{label} estáveis", last <= first * 1.1 + 5, f"{first} → {last} (pico {peak})")

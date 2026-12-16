@@ -185,6 +185,9 @@ real, linha do tempo, imagem da gravação). Mede memória, threads e arquivos a
 buracos na gravação de cada câmera (duração real dos arquivos, lidos antes da limpeza), tempo de resposta da
 API e o espaço usado contra o limite. Opções: `--minutos`, `--aquecimento`, `--limite-gb`, `--kbps` (taxa do
 fluxo principal simulado), `--mosaico`, `--analiticos`, `--limite-crescimento-mb`, `--limite-p95-ms`.
+Um degrau de memória que depois para (um cache chegando ao tamanho máximo) não reprova o teste. Se a reta passa do
+limite, o teste olha a segunda metade do período, desde que ela tenha pelo menos 10 minutos: reprova só se a memória
+continuar crescendo ali.
 
 Resultado de 16/12/2026 ([relatório](teste_estabilidade_20261216_0253.md)): **128 câmeras por 60 minutos**
 no computador de desenvolvimento (4 núcleos, 15,7 GB, **sem placa de vídeo**), câmeras simuladas 1080p a
@@ -224,10 +227,19 @@ como buraco — ver nota no relatório).
 - API com p95 entre 48 e 327 ms;
 - parada em 1,2 s.
 
-A verificação da memória do **processo de IA** falhou. A memória subiu uma vez, de 403 para 552 MB aos 17 minutos, e
-ficou parada em 552 MB até o fim. A reta da verificação lê esse degrau como +138 MB/h. Isto já acontecia antes desta
-mudança e está em investigação: ver *Pendência encontrada nesta medição* no fim de
-[MODERNIZACAO.md](../MODERNIZACAO.md).
+A verificação da memória do **processo de IA** falhou nessa execução, e a causa foi encontrada:
+
+- A memória subiu uma vez, de 403 para 552 MB aos 17 minutos, e ficou parada até o fim.
+- O degrau foi o primeiro lote de 4 imagens do detector: no processador, o ONNX Runtime guardava um plano de memória
+  para o maior lote já visto.
+- Com o plano desligado (mesma velocidade), a execução seguinte passou em tudo
+  ([relatório](teste_estabilidade_20261216_1255_memoria-ia.md)):
+  - processo de IA em 327 → 351 MB (média de 346 MB contra 506 MB);
+  - servidor em 567 → 588 MB (+21 MB/h);
+  - 196 threads;
+  - nenhum buraco na gravação.
+
+Detalhes em [MODERNIZACAO.md](../MODERNIZACAO.md), no fim.
 
 Este computador não tem placa de vídeo, e a IA rodou no processador. Com placa de vídeo (de qualquer fabricante)
 e as câmeras do cliente, a medição é feita em cada instalação (ver *Dimensionar cada servidor*, acima).

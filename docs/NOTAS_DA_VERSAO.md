@@ -35,6 +35,7 @@ Python embutido e as bibliotecas. Atualize também o Vision IA Cliente nas esta�
 ### IA
 - Distribuição da carga entre as câmeras com prioridade por câmera; medição da capacidade do servidor; escolha das
   placas de vídeo usadas pela IA e limites por placa.
+- IA no processador usa menos memória: cerca de 190 MB a menos por sessão do detector, com a mesma velocidade.
 - Placas de vídeo de **qualquer fabricante** (NVIDIA, AMD, Intel) no Windows: a lista do *Desempenho da IA* usa a
   numeração do próprio DirectML e, sem escolha salva, a IA usa a placa com mais memória de vídeo (antes era a posição 0,
   que num computador com vídeo integrado podia ser o integrado). Reconhecimento facial também em placas AMD.
