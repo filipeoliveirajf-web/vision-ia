@@ -478,7 +478,7 @@ async def live_ws(ws: WebSocket):
     allowed = ctx.camera_ids()
     watch = auth.SessionWatch(ws.cookies.get(auth.COOKIE))
     await ws.accept()
-    subs: dict[tuple[int, bool], dict] = {}
+    subs: dict[tuple[int, bool, bool, bool], dict] = {}
     metas: dict[int, dict] = {}  # câmeras com desenho dos analíticos feito no navegador
 
     async def reader():
@@ -493,7 +493,9 @@ async def live_ws(ws: WebSocket):
                     continue
                 if len(new) >= 64:
                     continue
-                key = (int(s["cam"]), bool(s.get("overlay")), bool(s.get("hd")))
+                # thumb: miniatura do painel, feita do quadro-chave sem decodificar o vídeo (camera.thumb)
+                thumb = bool(s.get("thumb"))
+                key = (int(s["cam"]), bool(s.get("overlay")) and not thumb, bool(s.get("hd")) and not thumb, thumb)
                 st = subs.get(key, {"seq": -1, "t": 0.0})
                 st["fps"] = max(1.0, min(25.0, float(s.get("fps", 8))))
                 new[key] = st
@@ -510,9 +512,13 @@ async def live_ws(ws: WebSocket):
                 break
             now = time.monotonic()
             due = []
-            for (cam, overlay, hd), st in list(subs.items()):
+            for (cam, overlay, hd, thumb), st in list(subs.items()):
                 w = manager.get(cam)
                 if not w:
+                    continue
+                if thumb:
+                    if now - st["t"] >= 1 / st["fps"]:
+                        due.append((cam, overlay, hd, thumb, st, None, w))
                     continue
                 w.touch()
                 if hd:
@@ -522,17 +528,22 @@ async def live_ws(ws: WebSocket):
                 seq = w.seq(hd)
                 if seq == st["seq"] or now - st["t"] < 1 / st["fps"]:
                     continue
-                due.append((cam, overlay, hd, st, seq, w))
+                due.append((cam, overlay, hd, thumb, st, seq, w))
             # Prepara as imagens de todas as câmeras do mosaico ao mesmo tempo (uma de cada vez,
             # com o servidor ocupado, um mosaico de 16 ficava em 2 a 3 quadros por segundo)
-            datas = await asyncio.gather(*(asyncio.to_thread(w.jpeg, overlay, 75, hd)
-                                           for cam, overlay, hd, st, seq, w in due))
+            datas = await asyncio.gather(*(asyncio.to_thread(w.thumb) if thumb else asyncio.to_thread(w.jpeg, overlay, 75, hd)
+                                           for cam, overlay, hd, thumb, st, seq, w in due))
             sent = False
-            for (cam, overlay, hd, st, seq, w), data in zip(due, datas):
+            for (cam, overlay, hd, thumb, st, seq, w), data in zip(due, datas):
+                if thumb:
+                    st["t"] = now
+                    seq, data = data
+                    if seq is None or seq == st["seq"]:
+                        continue
                 if not data:
                     continue
                 st["seq"], st["t"] = seq, now
-                await ws.send_bytes(struct.pack(">IB", cam, (1 if overlay else 0) | (2 if hd else 0)) + data)
+                await ws.send_bytes(struct.pack(">IB", cam, (1 if overlay else 0) | (2 if hd else 0) | (4 if thumb else 0)) + data)
                 sent = True
             for cam, st in list(metas.items()):
                 w = manager.get(cam)

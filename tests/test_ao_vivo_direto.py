@@ -174,6 +174,59 @@ def test_overlay_meta_over_live_ws(admin, file_camera):
         assert any(b[4] == "#00ff00" and b[5] == "#1 pessoa" for b in msg["b"])
 
 
+def test_miniatura_do_quadro_chave_sem_decodificar(admin, file_camera):
+    """Miniaturas do painel: feitas do quadro-chave que já chega, sem ligar o decodificador da câmera."""
+    import struct
+
+    import cv2
+    import numpy as np
+
+    from app.camera import manager
+
+    w = manager.get(file_camera)
+    seen, t0 = [], time.time()
+    with admin.websocket_connect("/api/live/ws") as ws:
+        ws.send_json({"subs": [{"cam": file_camera, "fps": 1, "thumb": True}]})
+        while len(seen) < 2 and time.time() - t0 < 30:
+            m = ws.receive()
+            if not m.get("bytes"):
+                continue
+            cam, flags = struct.unpack(">IB", m["bytes"][:5])
+            assert cam == file_camera and flags == 4           # miniatura (3º bit), sem analíticos nem HD
+            img = cv2.imdecode(np.frombuffer(m["bytes"][5:], np.uint8), cv2.IMREAD_COLOR)
+            assert img is not None and img.shape[1] == 640      # do fluxo extra (640x360)
+            seen.append(time.time())
+            # O vídeo da câmera nunca foi decodificado: só o quadro-chave, por um FFmpeg curto
+            assert not w.decoding and w.reader is None
+    assert len(seen) == 2, "não chegaram duas miniaturas"
+    assert seen[1] - seen[0] >= w.THUMB_INTERVAL - 0.5          # no máximo uma a cada 2 s
+    assert w.sub.running                                         # a conexão (sem decodificar) foi aberta
+
+
+def test_quadro_chave_do_fluxo_vira_jpeg():
+    """O trecho guardado desde o último quadro-chave decodifica numa imagem (H.264 e H.265)."""
+    import cv2
+    import numpy as np
+
+    from app.stream import TS, MainStream, keyframe_jpeg
+
+    for codec in ("libx264", "libx265"):
+        data = _ts(codec)
+        s = MainStream(999, "rtsp://teste/1", False)
+        assert s.keyframe() == (0, b"")
+        for i in range(0, len(data) // TS * TS, TS * 64):
+            chunk = data[i:i + TS * 64]
+            s._dispatch(chunk, np.frombuffer(chunk, np.uint8).reshape(-1, TS))
+        assert s.key_seq >= 1
+        assert s.keyframe() == (0, b"")                          # acabou de chegar: pode estar incompleto
+        s._key_t -= 1
+        seq, ts = s.keyframe()
+        assert seq == s.key_seq and ts[:TS] == s._psi[:TS]
+        img = cv2.imdecode(np.frombuffer(keyframe_jpeg(ts), np.uint8), cv2.IMREAD_COLOR)
+        assert img.shape[:2] == (240, 320), codec
+    assert keyframe_jpeg(b"") is None and keyframe_jpeg(b"\x47" * 188 * 4) is None
+
+
 def test_broken_substream_falls_back_to_main(admin, full_license, tmp_path):
     """Fluxo extra quebrado (agora pela conexão compartilhada): os analíticos passam a usar o principal."""
     from app import camera as camera_mod

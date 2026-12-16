@@ -58,11 +58,12 @@ const liveHub = {
   targets: new Map(), // "cam:overlay" -> Set de {img, fps, onFrame}
   metas: new Map(),   // câmera -> Set de funções que recebem o desenho dos analíticos (ao vivo direto)
   pending: false,
-  // chave: câmera, analíticos desenhados (1 bit) e alta qualidade/fluxo principal (2º bit)
-  key: (cam, ov, hd) => `${cam}:${(ov ? 1 : 0) | (hd ? 2 : 0)}`,
-  subscribe(img, cam, overlay, fps, onFrame, hd = false) {
-    const k = this.key(cam, overlay, hd);
-    const t = { img, fps, onFrame };
+  // chave: câmera, analíticos desenhados (1 bit), alta qualidade/fluxo principal (2º bit) e miniatura (3º bit:
+  // feita do quadro-chave, sem o servidor decodificar o vídeo; atualiza a cada quadro-chave, ~2 s)
+  key: (cam, ov, hd, thumb) => `${cam}:${(ov ? 1 : 0) | (hd ? 2 : 0) | (thumb ? 4 : 0)}`,
+  subscribe(img, cam, overlay, fps, onFrame, hd = false, thumb = false) {
+    const k = this.key(cam, overlay && !thumb, hd && !thumb, thumb);
+    const t = { img, fps, onFrame, thumb };
     if (!this.targets.has(k)) this.targets.set(k, new Set());
     this.targets.get(k).add(t);
     this.sync();
@@ -90,7 +91,7 @@ const liveHub = {
     this.watching = setInterval(() => {
       const now = Date.now();
       for (const set of this.targets.values()) for (const t of set) {
-        if (t.last && !t.stalled && now - t.last > 7000) { t.stalled = true; t.img.parentElement?.classList.add("live-stalled"); }
+        if (t.last && !t.stalled && now - t.last > (t.thumb ? 20000 : 7000)) { t.stalled = true; t.img.parentElement?.classList.add("live-stalled"); }
       }
     }, 2000);
   },
@@ -108,7 +109,7 @@ const liveHub = {
   send() {
     const subs = [...this.targets.entries()].map(([k, set]) => {
       const [cam, flags] = k.split(":").map(Number);
-      return { cam, overlay: !!(flags & 1), hd: !!(flags & 2), fps: Math.max(...[...set].map((t) => t.fps)) };
+      return { cam, overlay: !!(flags & 1), hd: !!(flags & 2), thumb: !!(flags & 4), fps: Math.max(...[...set].map((t) => t.fps)) };
     });
     for (const cam of this.metas.keys()) subs.push({ cam, meta: true });
     this.ws.send(JSON.stringify({ subs }));
@@ -126,7 +127,7 @@ const liveHub = {
       }
       const dv = new DataView(e.data);
       const flags = dv.getUint8(4);
-      const set = this.targets.get(this.key(dv.getUint32(0), flags & 1, flags & 2));
+      const set = this.targets.get(this.key(dv.getUint32(0), flags & 1, flags & 2, flags & 4));
       if (!set) return;
       const blob = new Blob([new Uint8Array(e.data, 5)], { type: "image/jpeg" });
       for (const t of set) {

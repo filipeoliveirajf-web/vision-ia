@@ -14,7 +14,7 @@ from . import config, db, desempenho, events, vigia
 from .ai.agenda import Cota, distribuidor
 from .ai.engine import IAIndisponivel
 from .analytics import CameraAnalytics
-from .stream import MainStream, StreamReader
+from .stream import MainStream, StreamReader, keyframe_jpeg
 from .video import FFmpegReader, is_network_error, probe
 
 log = logging.getLogger("vms.camera")
@@ -68,6 +68,8 @@ class CameraWorker:
         self.cond = threading.Condition()
         self._jpeg_cache: dict[tuple, tuple[int, bytes]] = {}
         self._jpeg_lock = threading.Lock()
+        self._thumb_lock = threading.Lock()
+        self._thumb: tuple = (None, None, 0.0)  # (marca, JPEG, quando foi feito)
 
         # Threads só enquanto há trabalho: a de leitura enquanto há vídeo para decodificar (alguém assistindo ou
         # analíticos ligados) e a de análise enquanto os analíticos estão ligados. Em espera (só gravando ou
@@ -459,6 +461,36 @@ class CameraWorker:
             data = buf.tobytes()
             self._jpeg_cache[key] = (seq, data)
             return data
+
+    THUMB_INTERVAL = 2.0  # no máximo uma miniatura nova a cada 2 s por câmera
+
+    def thumb(self) -> tuple[object, bytes | None]:
+        """Miniatura do painel sem ligar o decodificador da câmera.
+
+        Com a câmera já decodificando (analíticos ligados ou alguém assistindo em JPEG), usa a imagem pronta.
+        Senão, decodifica só o último quadro-chave do vídeo que já chega (o mesmo guardado para o ao vivo direto):
+        um FFmpeg curto a cada quadro-chave novo, no máximo a cada 2 s, em vez de decodificar 15 quadros por
+        segundo enquanto o painel está aberto. Devolve (marca, JPEG); a marca muda quando a imagem muda."""
+        if self.fresh():
+            return ("d", self.frame_seq), self.jpeg(False, 70)
+        src = self.ts_source(False)
+        src.keep_open()
+        if not src.alive:  # sem vídeo chegando: nada de mostrar o último quadro-chave de antes da queda
+            return None, None
+        mark, data, t = self._thumb
+        if time.monotonic() - t < self.THUMB_INTERVAL or not self._thumb_lock.acquire(blocking=False):
+            return mark, data
+        try:
+            seq, ts = src.keyframe()
+            if not seq or ("k", src.url, seq) == mark:
+                return mark, data
+            jpg = keyframe_jpeg(ts)
+            if jpg:
+                mark, data = ("k", src.url, seq), jpg
+            self._thumb = (mark, data, time.monotonic())
+            return mark, data
+        finally:
+            self._thumb_lock.release()
 
     def _draw(self, frame: np.ndarray) -> np.ndarray:
         img = frame.copy()

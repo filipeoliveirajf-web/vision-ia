@@ -159,6 +159,8 @@ class MainStream:
         self._psi = b""             # PAT + PMT (descrição do fluxo)
         self._gop: list[bytes] = []  # do último quadro-chave até agora
         self._gop_size = 0
+        self.key_seq = 0            # conta os quadros-chave recebidos (miniaturas sem decodificar o vídeo)
+        self._key_t = 0.0           # quando chegou o último
         self._stderr: deque[str] = deque(maxlen=30)
         # A thread só existe enquanto o fluxo é usado (gravação, ao vivo, analíticos): o fluxo extra de uma câmera
         # que ninguém assiste não ocupa thread nenhuma
@@ -361,6 +363,8 @@ class MainStream:
                     self.codec = pmt_codec(data[pmt[0] * TS:(pmt[0] + 1) * TS]) or self.codec
             if k >= 0:
                 self._gop, self._gop_size = [data[k:]], len(data) - k
+                self.key_seq += 1
+                self._key_t = time.monotonic()
             elif self._gop:
                 self._gop.append(data)
                 self._gop_size += len(data)
@@ -379,6 +383,26 @@ class MainStream:
                 except queue.Full:
                     c.resync = True  # decodificador lento: retoma no próximo quadro-chave
                     _clear(c.q)
+
+    def keyframe(self, max_bytes: int = 4 << 20) -> tuple[int, bytes]:
+        """Último quadro-chave como MPEG-TS (descrição + trecho desde ele), para decodificar uma imagem só.
+
+        Espera 0,5 s depois do quadro-chave: até lá ele pode não ter chegado inteiro. (0, b"") = ainda não há."""
+        with self.lock:
+            if not self._psi or not self._gop or time.monotonic() - self._key_t < 0.5:
+                return 0, b""
+            out, size = [self._psi], len(self._psi)
+            for piece in self._gop:
+                if size >= max_bytes:
+                    break
+                out.append(piece)
+                size += len(piece)
+            return self.key_seq, b"".join(out)
+
+    def keep_open(self, seconds: float = 10):
+        """Mantém a conexão com a câmera aberta mais um pouco, sem decodificar (miniaturas do painel)."""
+        self.used_until = max(self.used_until, time.time() + seconds)
+        self._ensure_thread()
 
     def subscribe(self, consumer: _Consumer | None = None) -> _Consumer:
         c = consumer or _Consumer()
@@ -401,6 +425,21 @@ class MainStream:
         except queue.Full:
             _clear(c.q)
             c.q.put_nowait(None)
+
+
+def keyframe_jpeg(ts: bytes, width: int = 640, quality: int = 5) -> bytes | None:
+    """Decodifica só o primeiro quadro (o quadro-chave) de um trecho MPEG-TS e devolve um JPEG pequeno."""
+    if not ts:
+        return None
+    cmd = [config.FFMPEG, "-hide_banner", "-loglevel", "error", "-f", "mpegts", "-i", "pipe:0", "-an", "-sn",
+           "-frames:v", "1", "-vf", f"scale='min({width},iw)':-2", "-q:v", str(quality),
+           "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1"]
+    try:
+        r = subprocess.run(cmd, input=ts, capture_output=True, timeout=10, creationflags=NO_WINDOW)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    data = r.stdout
+    return data if data[:2] == b"\xff\xd8" else None
 
 
 def pmt_codec(packet: bytes) -> str:

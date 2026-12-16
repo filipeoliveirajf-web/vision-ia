@@ -155,7 +155,7 @@ routes["painel"] = async () => {
         <div class="pn-tn"><span class="st-dot ${c.online ? "on" : ""}"></span>${esc(c.name)}</div></div>`).join("")}</div>`;
     if (visible) {
       if (cur.online) unsubs.push(liveHub.subscribe($(".pn-main img", body), cur.id, false, 8, () => $(".pn-main .pn-off", body)?.remove(), true));
-      $$(".pn-th", body).forEach((t) => { const c = list.find((x) => x.id === +t.dataset.id); if (c.online) unsubs.push(liveHub.subscribe($("img", t), c.id, false, 1)); });
+      $$(".pn-th", body).forEach((t) => { const c = list.find((x) => x.id === +t.dataset.id); if (c.online) unsubs.push(liveHub.subscribe($("img", t), c.id, false, 1, null, false, true)); });
     }
     $$(".pn-th", body).forEach((t) => t.addEventListener("click", () => { main = +t.dataset.id; renderPanels(); }));
     $("[data-a=rec]", body).addEventListener("click", () => openModule("gravacoes", new URLSearchParams({ camera: cur.id, date: today() }), true));
