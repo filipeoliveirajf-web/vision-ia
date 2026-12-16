@@ -124,7 +124,8 @@ Compartilhadas por todas as câmeras (`app/vigia.py`):
   explicar a queda.
 
 Antes eram duas threads a mais por processo FFmpeg (stderr e verificação), e `cam-N`, `ai-N` e `sub-N` existiam
-sempre: cerca de 870 threads com 128 câmeras. O resultado medido está em [desempenho](desempenho/README.md).
+sempre: cerca de 870 threads com 128 câmeras. Agora são 196 com 128 câmeras por 60 minutos (84 com 32
+câmeras); o resultado medido está em [desempenho](desempenho/README.md).
 
 ## Placas de vídeo (qualquer fabricante)
 

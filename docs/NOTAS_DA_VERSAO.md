@@ -24,6 +24,8 @@ Python embutido e as bibliotecas. Atualize também o Vision IA Cliente nas esta�
 ### Servidor
 - Roda como **Serviço do Windows** (no lugar da tarefa agendada): inicia com o Windows, para em ordem e volta
   sozinho se cair (a 1ª volta em 1 s).
+- Bem menos threads por câmera: com 128 câmeras, o servidor passou de cerca de 870 para cerca de 200 threads.
+  A gravação, o ao vivo e os alertas de queda continuam iguais.
 - A IA roda num processo separado: se ela cair, o ao vivo e a gravação continuam e a IA volta sozinha.
 - Depois de uma queda, gravadores que sobraram são encerrados (nunca dois gravadores na mesma câmera).
 - **Correção importante:** o limite de espaço das gravações (`VMS_MAX_STORAGE_GB`) e a limpeza com o disco quase

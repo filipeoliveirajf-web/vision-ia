@@ -462,8 +462,8 @@ Alterados: `app/recorder.py`, `app/reproducao.py`, `app/winjob.py`, `app/main.py
   computador de desenvolvimento só com processador (4 núcleos), com câmeras simuladas.
 - Queda de câmera é percebida em ~15 s (tempo para declarar o fluxo parado); dá para reduzir se a operação
   pedir, com risco de falso alarme em rede ruim.
-- O servidor usa ~6–7 threads por câmera (cerca de 870 com 128 câmeras): funciona, mas é o próximo ponto a
-  enxugar se for passar muito de 128 câmeras por servidor.
+- ~~O servidor usa ~6–7 threads por câmera (cerca de 870 com 128 câmeras)~~ → resolvido depois da Etapa 9: 196
+  threads com 128 câmeras (ver *Threads por câmera*, no fim deste documento).
 - Cliente WebView2 testado só na CI do Windows (não entra no teste de integração no Linux).
 - Fixar a versão do uvicorn na Etapa 9 (o servidor HTTPS usa uma função interna dele).
 - Das etapas anteriores: aviso de certificado no Edge/Chrome sem o Cliente, certificado da empresa fora do
@@ -640,3 +640,63 @@ gera a amostra sem libx264.
 - Contadores de placa de vídeo: a consulta PDH abriu os três contadores. Foram lidas 45 instâncias de motor, e o LUID
   casou com o adaptador listado pelo DXGI.
 - Docker: FFmpeg `n8.1.4-24-ge1b5b997de` dentro da imagem; a amostra H.264 foi gerada com `libopenh264`, sem libx264.
+
+**Threads por câmera.** Antes, cada processo FFmpeg tinha duas threads só para ele: uma para ler as mensagens de erro
+e outra para as verificações. Além disso, `cam-N`, `ai-N` e `sub-N` existiam sempre, mesmo sem uso. Eram cerca de 870
+threads com 128 câmeras. Agora:
+
+- `app/vigia.py` tem duas threads compartilhadas por todas as câmeras:
+  - `vigia-stderr` lê as mensagens de todos os FFmpeg, com `selectors` no Linux e `PeekNamedPipe` no Windows;
+  - `vigia-cameras` roda as verificações periódicas: fluxo parado, fechamento por falta de uso, pasta do dia
+    seguinte, decodificador travado e câmera em espera.
+- Nenhuma verificação espera. O que demora (encerrar um processo, o ffprobe da câmera em espera) vai para uma thread
+  curta.
+- A leitura das imagens, a análise e o fluxo extra só têm thread enquanto alguém usa: ao vivo no modo imagem,
+  analíticos ligados ou fluxo extra assistido.
+- Comportamento igual ao de antes, inclusive a explicação da queda com as últimas mensagens do FFmpeg.
+
+Detalhes em [ARQUITETURA.md](ARQUITETURA.md#threads-por-câmera).
+
+| Medição (`scripts/teste_estabilidade.py`, mesmo computador da Etapa 8) | Threads do servidor |
+|---|---:|
+| 32 câmeras, 5 min, antes | 258 |
+| 32 câmeras, só com as threads compartilhadas | 140 |
+| 32 câmeras, também sem threads paradas | 84 |
+| 128 câmeras, 60 min, Etapa 8 | 866 |
+| **128 câmeras, 60 min, agora** ([relatório](desempenho/teste_estabilidade_20261216_1102_threads.md)) | **196** |
+
+Na execução de 128 câmeras por 60 minutos:
+
+- 128 câmeras no ar e gravando em todas as amostras, um gravador por câmera e nenhum buraco na gravação;
+- limite de 12 GB respeitado (máximo 12,3 GB);
+- arquivos abertos estáveis (675 → 673);
+- memória do servidor +39 MB/h (571 → 604 MB, crescendo cada vez menos), abaixo do limite de 60 MB/h;
+- tempo de resposta da API (p95) entre 48 e 327 ms;
+- parada em 1,2 s, sem processos sobrando.
+
+Testes:
+
+- `tests/test_vigia.py`:
+  - 12 processos escrevendo 1 MB de mensagens cada, sem travar e com a última linha recebida;
+  - última linha sem quebra;
+  - tarefa que para sozinha, que sobrevive a erro e que não roda duas vezes ao mesmo tempo;
+  - fluxo extra sem uso não fica com thread;
+  - 6 câmeras gravando somam no máximo 8 threads.
+- Suíte completa: 334 passando.
+- Na CI do Windows, um passo novo confere o `PeekNamedPipe`. Passou em 16/12/2026:
+  - 8 processos com 1 MB de mensagens cada, sem travar;
+  - a mensagem de erro real do FFmpeg chegou;
+  - o servidor com a câmera de teste ficou com 30 threads.
+- Os demais passos do Windows, como gravação, atualização 1.2.0 → 1.3.0 e exportação, também passaram com a mudança.
+
+**Pendência encontrada nesta medição: memória do processo de IA.** A verificação *Memória do processo de IA estável*
+falhou: a tendência calculada foi +138 MB/h. Olhando a série:
+
+- a memória subiu de uma vez, de 403 para 552 MB, aos 17 minutos;
+- depois ficou parada em 552 MB por 43 minutos;
+- a reta da verificação lê esse degrau como crescimento contínuo.
+
+Não vem desta mudança: o processo de IA é separado, e a execução curta feita antes da mudança já mostrava 383 MB.
+Na Etapa 8, porém, ele ficou em 231 MB. O processo carrega só o detector (`yolox_s`, processador, lote de 1 imagem).
+Falta descobrir o que ocupa os ~150–300 MB a mais e o que causou o degrau.
+

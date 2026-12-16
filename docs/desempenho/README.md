@@ -213,5 +213,21 @@ gravação para). Corrigido; a segunda execução acima segurou o limite. O rela
 reavaliado com a janela de gravação corrigida no próprio teste (o trecho ainda em gravação no fim contava
 como buraco — ver nota no relatório).
 
+**Depois das threads compartilhadas** ([relatório](teste_estabilidade_20261216_1102_threads.md), mesmas condições,
+60 minutos): o servidor passou de **866 para 196 threads** com 128 câmeras (detalhes em
+[ARQUITETURA.md](../ARQUITETURA.md#threads-por-câmera)). As demais verificações do servidor continuaram passando:
+
+- câmeras no ar e gravando, sem buraco na gravação;
+- limite de espaço respeitado;
+- arquivos abertos estáveis (675 → 673);
+- memória do servidor 571 → 604 MB (+39 MB/h);
+- API com p95 entre 48 e 327 ms;
+- parada em 1,2 s.
+
+A verificação da memória do **processo de IA** falhou. A memória subiu uma vez, de 403 para 552 MB aos 17 minutos, e
+ficou parada em 552 MB até o fim. A reta da verificação lê esse degrau como +138 MB/h. Isto já acontecia antes desta
+mudança e está em investigação: ver *Pendência encontrada nesta medição* no fim de
+[MODERNIZACAO.md](../MODERNIZACAO.md).
+
 Este computador não tem placa de vídeo, e a IA rodou no processador. Com placa de vídeo (de qualquer fabricante)
 e as câmeras do cliente, a medição é feita em cada instalação (ver *Dimensionar cada servidor*, acima).
