@@ -1,0 +1,92 @@
+name: Publicar versão
+
+# Publica uma versão (Release do GitHub) com os instaladores de uma execução do "Instalador Windows" que passou
+# inteira: testes, Docker, montagem e os testes no Windows. Os arquivos publicados são exatamente os que foram
+# testados; nada é montado de novo aqui.
+# Uso: Actions > Publicar versão > Run workflow, com o número da execução (o número na URL da execução).
+on:
+  workflow_dispatch:
+    inputs:
+      execucao:
+        description: "Número da execução do Instalador Windows (aprovada, na branch main)"
+        required: true
+
+permissions:
+  contents: write   # criar a versão e a etiqueta
+  actions: read     # baixar os instaladores da execução
+
+jobs:
+  publicar:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      EXECUCAO: ${{ inputs.execucao }}
+    steps:
+      - name: Conferir a execução
+        run: |
+          set -euo pipefail
+          [[ "$EXECUCAO" =~ ^[0-9]+$ ]] || { echo "::error::número de execução inválido"; exit 1; }
+          read -r CONC RAMO CAMINHO SHA < <(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$EXECUCAO" \
+            -q '[.conclusion, .head_branch, .path, .head_sha] | @tsv')
+          echo "execução $EXECUCAO: $CONC, $RAMO, $CAMINHO, $SHA"
+          [ "$CAMINHO" = ".github/workflows/windows-installer.yml" ] || { echo "::error::não é do Instalador Windows"; exit 1; }
+          [ "$RAMO" = "main" ] || { echo "::error::só versões da branch main"; exit 1; }
+          [ "$CONC" = "success" ] || { echo "::error::a execução não passou inteira ($CONC)"; exit 1; }
+          echo "SHA=$SHA" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: instalador-windows
+          path: dist
+          run-id: ${{ inputs.execucao }}
+          github-token: ${{ github.token }}
+
+      - name: Montar a versão
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y -q osslsigncode >/dev/null   # só para saber se os instaladores estão assinados
+          VER=$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' app/config.py)
+          [ -n "$VER" ] || { echo "::error::versão não encontrada em app/config.py"; exit 1; }
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$VER" >/dev/null 2>&1; then
+            echo "::error::a versão v$VER já foi publicada"; exit 1
+          fi
+          ls -la dist
+          ARQS=(dist/VisionIA-Servidor-Setup-$VER.exe dist/VisionIA-Cliente-Setup-$VER.exe dist/MANIFESTO-Servidor.txt dist/MANIFESTO-Cliente.txt)
+          for f in "${ARQS[@]}"; do [ -s "$f" ] || { echo "::error::faltando: $f"; exit 1; }; done
+          (cd dist && sha256sum VisionIA-*-Setup-$VER.exe MANIFESTO-*.txt > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          BASE="https://github.com/$GITHUB_REPOSITORY/blob/v$VER/docs"
+          {
+            awk -v v="## $VER" 'index($0, v) == 1 {f = 1; next} /^## / {f = 0} f' docs/NOTAS_DA_VERSAO.md \
+              | sed -E "s#\]\(([A-Za-z0-9_/.-]+\.md)\)#](${BASE}/\1)#g"
+            echo
+            echo "### Arquivos"
+            echo "- \`VisionIA-Servidor-Setup-$VER.exe\`: servidor (instale por cima da versão anterior para atualizar)."
+            echo "- \`VisionIA-Cliente-Setup-$VER.exe\`: Vision IA Cliente para as estações."
+            echo "- \`MANIFESTO-*.txt\`: versões e hashes de tudo o que cada instalador instala."
+            echo "- \`SHA256SUMS.txt\`: hashes dos arquivos desta versão."
+            echo
+            if ! osslsigncode extract-signature -in "dist/VisionIA-Servidor-Setup-$VER.exe" -out "$RUNNER_TEMP/sig.der" >/dev/null 2>&1; then
+              echo "> Instaladores **sem assinatura de código**: o Windows (SmartScreen) mostra \"editor desconhecido\". Confira o arquivo pelo SHA-256 abaixo antes de instalar."
+              echo
+            fi
+            echo '```'
+            cat dist/SHA256SUMS.txt
+            echo '```'
+            echo
+            echo "Montados e testados na execução [$EXECUCAO](https://github.com/$GITHUB_REPOSITORY/actions/runs/$EXECUCAO) (commit $SHA)."
+          } > notas.md
+          cat notas.md
+          echo "VER=$VER" >> "$GITHUB_ENV"
+
+      - name: Publicar
+        run: |
+          set -euo pipefail
+          gh release create "v$VER" --repo "$GITHUB_REPOSITORY" --target "$SHA" --title "Vision IA $VER" \
+            --notes-file notas.md --latest \
+            "dist/VisionIA-Servidor-Setup-$VER.exe" "dist/VisionIA-Cliente-Setup-$VER.exe" \
+            dist/MANIFESTO-Servidor.txt dist/MANIFESTO-Cliente.txt dist/SHA256SUMS.txt
+          echo "::notice::publicada: https://github.com/$GITHUB_REPOSITORY/releases/tag/v$VER"

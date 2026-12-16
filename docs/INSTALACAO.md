@@ -106,6 +106,21 @@ junto dos instaladores e testa num Windows de verdade: instala a 1.2.0, cadastra
 versão nova e confere dados, gravações e o hash de cada arquivo instalado; depois testa gravação, analíticos, placas,
 processo de IA, parada do serviço, Cliente, janela própria, HTTPS e desinstalação.
 
+### Publicar uma versão (Release do GitHub)
+
+Depois de uma execução do *Instalador Windows* que passou inteira na branch `main`: **Actions > Publicar versão > Run
+workflow**, com o número dessa execução (o número na URL dela). O workflow (`.github/workflows/publicar-versao.yml`):
+
+- confere que a execução é do *Instalador Windows*, da `main`, e que passou em tudo, inclusive nos testes do Windows;
+- publica **os mesmos arquivos testados** nessa execução: nada é montado de novo;
+- cria a etiqueta `v<versão>` (de `app/config.py`) no commit testado e recusa publicar uma versão que já existe;
+- anexa os instaladores do Servidor e do Cliente, os manifestos e o `SHA256SUMS.txt`;
+- copia nas notas a seção da versão em `docs/NOTAS_DA_VERSAO.md`, com os hashes e um aviso se os instaladores
+  estiverem sem assinatura de código.
+
+O Gerador de Licenças não entra na versão publicada (o repositório é público e ele é de uso do fornecedor): fica só
+nos artefatos da execução, para quem tem acesso ao repositório.
+
 ### Assinatura de código (Authenticode)
 
 Sem assinatura, o Windows mostra "editor desconhecido" ao abrir os instaladores, e alguns antivírus desconfiam deles.
