@@ -175,6 +175,33 @@ def test_pacote_invalido_e_instalacao_valida(app_client, vm):
     assert inst[0]["active"] and inst[0]["classes"] == 4 and len(inst[0]["sha256"]) == 64
 
 
+def test_autoteste_do_pacote_roda_no_processo_de_ia(app_client, vm, monkeypatch):
+    """O modelo novo é testado no processo de IA, nunca no servidor (um modelo defeituoso não derruba o servidor),
+    e o processo de IA solta o modelo de teste antes de a pasta mudar de nome."""
+    from app import config
+    from app.ai import processo
+    from app.ai import vehicles as ai
+
+    assert config.AI_PROCESS
+    def proibido(*a, **k):
+        raise AssertionError("modelo carregado no servidor")
+    monkeypatch.setattr(ai._Model, "__init__", proibido)
+    pedidos = []
+    original = processo.call
+    monkeypatch.setattr(processo, "call", lambda name, *a, **k: (pedidos.append((name, a[0] if a else None)), original(name, *a, **k))[1])
+    login(app_client, *ADMIN)
+    r = app_client.post("/api/veiculos-admin/modelos", files={"file": ("m.zip", package(version="1.1"))})
+    assert r.status_code == 200, r.text
+    tmp = str(ai.MODELS_DIR / "vmmr" / "teste-vmmr" / "1.1.tmp")
+    assert ("veiculos.rodar", tmp) in pedidos and ("veiculos.esquecer", tmp) in pedidos
+    assert original("veiculos.esquecer", tmp) is False                 # já tinha sido solto
+    assert (ai.MODELS_DIR / "vmmr" / "teste-vmmr" / "1.1" / "model.onnx").exists()
+    # Modelo que não roda: o erro vem do processo de IA e o pacote é recusado sem sobrar pasta
+    r = app_client.post("/api/veiculos-admin/modelos", files={"file": ("m.zip", package(version="1.2", labels=LABELS[:3]))})
+    assert r.status_code == 400 and "classes" in r.json()["detail"]
+    assert not (ai.MODELS_DIR / "vmmr" / "teste-vmmr" / "1.2.tmp").exists()
+
+
 def test_inferencia_camadas_de_confianca(app_client, vm):
     from app.ai import vehicles as ai
 

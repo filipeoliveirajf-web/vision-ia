@@ -25,6 +25,7 @@ CALLS = {
     "placas.ler": ("app.ai.plates", "remoto_ler"),
     "placas.metricas": ("app.ai.plates", "remoto_metricas"),
     "veiculos.rodar": ("app.ai.vehicles", "remoto_rodar"),
+    "veiculos.esquecer": ("app.ai.vehicles", "remoto_esquecer"),
     "capacidade.medir": ("app.ai.capacidade", "remoto_medir"),
 }
 DIAGNOSTICO = os.environ.get("VMS_IA_DIAGNOSTICO") == "1"   # só nos testes: simular queda e travamento

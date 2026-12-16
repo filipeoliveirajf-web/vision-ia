@@ -299,14 +299,30 @@ def install_package(data: bytes, activate: bool = False) -> dict:
 
 
 def _selftest(folder: Path, manifest: dict):
-    model = _Model(folder, manifest)
+    """Carrega e roda uma imagem de teste. Com o processo de IA (padrão), lá: um modelo defeituoso que derrube o
+    ONNX Runtime derruba só o processo de IA (que volta sozinho), não o servidor."""
     dummy = np.full((96, 160, 3), 127, np.uint8)
+    if config.AI_PROCESS:
+        from .processo import call
+
+        try:
+            res = _RemoteModel(folder, manifest).run([dummy])[0]
+        finally:
+            try:  # solta o modelo de teste (no Windows, a pasta não muda de nome com o arquivo aberto)
+                call("veiculos.esquecer", str(folder))
+            except Exception:  # noqa: BLE001
+                log.warning("processo de IA não soltou o modelo de teste %s", folder)
+    else:
+        res = _Model(folder, manifest).run([dummy])[0]
+    _check_selftest(res, manifest)
+
+
+def _check_selftest(res: np.ndarray, manifest: dict):
     if manifest["task"] == "vmmr":
-        res = model.run([dummy])[0]
         if res.shape[-1] != len(manifest["labels"]):
             raise ModelError(f"O modelo tem {res.shape[-1]} saídas, mas o manifest lista {len(manifest['labels'])} classes")
     else:
-        emb = model.run([dummy])[0]
+        emb = res
         if emb.ndim != 1 or emb.shape[0] < 8:
             raise ModelError("O modelo de Re-ID deve devolver um vetor de características")
 
@@ -451,6 +467,12 @@ def remoto_rodar(folder: str, crops: list[np.ndarray]) -> tuple[list[np.ndarray]
                 _worker_models.pop(next(iter(_worker_models)))
             _worker_models[folder] = model
     return (model.run(crops) if crops else []), model.provider
+
+
+def remoto_esquecer(folder: str) -> bool:
+    """No processo de IA: solta o modelo de uma pasta (o de teste, antes de a instalação mudar o nome dela)."""
+    with _lock:
+        return _worker_models.pop(folder, None) is not None
 
 
 _loaded: dict[str, tuple[str, object]] = {}
