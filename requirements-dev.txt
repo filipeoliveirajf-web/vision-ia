@@ -1,4 +1,6 @@
+# Testes e montagem do instalador (fonte de requirements-dev.lock; ver scripts/atualizar_versoes.sh)
 -r requirements.txt
 pytest>=8
 httpx>=0.27
 onnx>=1.16
+pillow>=10

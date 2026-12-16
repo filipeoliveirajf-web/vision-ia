@@ -6,8 +6,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
 
-PY_VERSION=${PY_VERSION:-3.12.10}
-FFMPEG_URL=${FFMPEG_URL:-https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl-shared.zip}
+# Versões fixas e hashes de tudo o que é baixado: installer/versoes.env
+. installer/comum.sh
 VERSION=$(python3 -c "import re;print(re.search(r'VERSION = \"(.+?)\"', open('app/config.py').read()).group(1))")
 BUILD=$ROOT/build/windows
 STAGE=$BUILD/VisionIA
@@ -20,7 +20,7 @@ mkdir -p "$STAGE" "$CACHE" "$ROOT/dist"
 
 # 1) Python oficial para Windows (pacote NuGet da Python Software Foundation)
 NUPKG=$CACHE/python.$PY_VERSION.nupkg
-[ -s "$NUPKG" ] || curl -sSfL -o "$NUPKG" "https://api.nuget.org/v3-flatcontainer/python/$PY_VERSION/python.$PY_VERSION.nupkg"
+baixar "https://api.nuget.org/v3-flatcontainer/python/$PY_VERSION/python.$PY_VERSION.nupkg" "$PY_SHA256" "$NUPKG"
 rm -rf "$CACHE/nupkg" && mkdir -p "$CACHE/nupkg"
 unzip -q "$NUPKG" 'tools/*' -d "$CACHE/nupkg"
 mv "$CACHE/nupkg/tools" "$STAGE/python"
@@ -29,14 +29,18 @@ rm -rf "$STAGE/python/Lib/test" "$STAGE/python/Lib/idlelib" "$STAGE/python/Lib/t
 SITE=$STAGE/python/Lib/site-packages
 mkdir -p "$SITE"
 
-# 2) Bibliotecas para Windows (rodas binárias do PyPI)
+# 2) Bibliotecas para Windows (rodas binárias do PyPI): versões exatas e hash de cada pacote, as mesmas dos testes
 PYV=${PY_VERSION%.*}; PYV=${PYV/./}
+grep -q "Python ${PY_VERSION%.*}, Windows" installer/requirements-windows.lock \
+    || { echo "!! installer/requirements-windows.lock não é do Python ${PY_VERSION%.*}: rode scripts/atualizar_versoes.sh"; exit 1; }
 "$PIP" install -q --upgrade --target "$SITE" --platform win_amd64 --python-version "${PY_VERSION%.*}" \
-    --implementation cp --abi "cp$PYV" --only-binary=:all: --no-compile \
-    -r installer/requirements-windows.txt
+    --implementation cp --abi "cp$PYV" --only-binary=:all: --no-compile --require-hashes \
+    -r installer/requirements-windows.lock
 # Runtime do Visual C++ (DLLs ao lado do python.exe, sem exigir instalação separada)
+echo "msvc-runtime==$MSVC_RUNTIME_VERSION --hash=sha256:$MSVC_RUNTIME_SHA256" > "$BUILD/msvc-runtime.txt"
+rm -rf "$CACHE/wheels"
 "$PIP" download -q --no-deps -d "$CACHE/wheels" --platform win_amd64 --python-version "${PY_VERSION%.*}" \
-    --only-binary=:all: msvc-runtime
+    --implementation cp --abi "cp$PYV" --only-binary=:all: --require-hashes -r "$BUILD/msvc-runtime.txt"
 MSVC=$(ls "$CACHE"/wheels/msvc_runtime-*.whl | tail -1)
 rm -rf "$CACHE/msvc" && mkdir -p "$CACHE/msvc" && unzip -q "$MSVC" -d "$CACHE/msvc"
 cp --update=none "$CACHE"/msvc/*.data/data/*.dll "$STAGE/python/"
@@ -47,8 +51,8 @@ find "$SITE" -name "*.pyi" -delete
 rm -rf "$SITE"/sympy "$SITE"/sympy-*.dist-info "$SITE"/mpmath "$SITE"/mpmath-*.dist-info "$SITE"/isympy.py "$SITE"/share
 
 # 3) FFmpeg para Windows (build LGPL)
-FFZIP=$CACHE/ffmpeg-win64-lgpl-shared.zip
-[ -s "$FFZIP" ] || curl -sSfL -o "$FFZIP" "$FFMPEG_URL"
+FFZIP=$CACHE/ffmpeg-$FFMPEG_VERSION-win64-lgpl-shared.zip
+baixar "$FFMPEG_URL" "$FFMPEG_SHA256" "$FFZIP"
 rm -rf "$CACHE/ffmpeg" && mkdir -p "$CACHE/ffmpeg" && unzip -q "$FFZIP" -d "$CACHE/ffmpeg"
 mkdir -p "$STAGE/ffmpeg"
 cp "$CACHE"/ffmpeg/*/bin/ffmpeg.exe "$CACHE"/ffmpeg/*/bin/ffprobe.exe "$CACHE"/ffmpeg/*/bin/*.dll "$STAGE/ffmpeg/"
@@ -106,7 +110,14 @@ else
     echo "AVISO: mcs (mono-mcs) não encontrado; sem o programa (abre no Edge/Chrome), sem o instalador do Cliente e sem o Serviço do Windows (usa a tarefa agendada)."
 fi
 
-# 7) Instalador
+# 7) Manifesto: versões de tudo o que vai no instalador e o hash de cada arquivo (conferência no suporte)
+BOOTSHA=$(sha256sum "$STAGE/programa/MicrosoftEdgeWebview2Setup.exe" 2>/dev/null | cut -d' ' -f1 || true)
+"$ROOT/.venv/bin/python" installer/manifesto.py "$STAGE" "Vision IA Servidor" "$VERSION" \
+    "Python=$PY_VERSION (NuGet, SHA-256 $PY_SHA256)" "FFmpeg=$FFMPEG_VERSION LGPL (SHA-256 do pacote $FFMPEG_SHA256)" \
+    "Runtime do Visual C++=$MSVC_RUNTIME_VERSION" "WebView2 SDK=$WEBVIEW2_VERSION" \
+    "Instalador do WebView2 Runtime=${BOOTSHA:-não incluído}" ".NET Framework (referências)=4.8 ($NETFX_REF_VERSION)"
+
+# 8) Instalador
 { printf '\xEF\xBB\xBF'; cat installer/vision-ia.nsi; } > "$BUILD/vision-ia.nsi"
 OUT="$ROOT/dist/VisionIA-Servidor-Setup-$VERSION.exe"
 makensis -V2 -DVERSION="$VERSION" -DSTAGE="$STAGE" -DOUTFILE="$OUT" "$BUILD/vision-ia.nsi"

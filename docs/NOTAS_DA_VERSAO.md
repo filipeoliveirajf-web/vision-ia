@@ -1,0 +1,41 @@
+# Notas da versão
+
+## 1.3.0 — dezembro de 2026
+
+Versão da modernização (detalhes técnicos e testes de cada parte em [MODERNIZACAO.md](MODERNIZACAO.md)).
+Mesma interface, mesmo banco e mesma configuração: câmeras, usuários, gravações e licença continuam.
+
+**Como atualizar:** execute o instalador completo `VisionIA-Servidor-Setup-1.3.0.exe` por cima da instalação
+(a partir da 1.2.0 ou anterior). A atualização offline (`.vupd`) não serve para chegar à 1.3: esta versão troca o
+Python embutido e as bibliotecas. Atualize também o Vision IA Cliente nas estações.
+
+### Vídeo
+- Ao vivo direto no mosaico, sem recodificar no servidor (menos processador, menos atraso).
+- Uma conexão só por fluxo de cada câmera (o fluxo extra também), menos carga na câmera e na rede.
+- Queda de câmera percebida mais rápido; o ao vivo não trava mais ao conectar no meio do fluxo.
+- Imagem e exportação de gravação sempre do horário pedido (antes, em casos raros, vinham de outro trecho).
+
+### Servidor
+- Roda como **Serviço do Windows** (no lugar da tarefa agendada): inicia com o Windows, para em ordem e volta
+  sozinho se cair (a 1ª volta em 1 s).
+- A IA roda num processo separado: se ela cair, o ao vivo e a gravação continuam e a IA volta sozinha.
+- Depois de uma queda, gravadores que sobraram são encerrados (nunca dois gravadores na mesma câmera).
+- **Correção importante:** o limite de espaço das gravações (`VMS_MAX_STORAGE_GB`) e a limpeza com o disco quase
+  cheio não funcionavam sem marcadores *manter* (desde a 0.13). Ao atualizar, a primeira manutenção apaga de uma vez
+  as gravações acima do limite configurado (as mais antigas primeiro). O painel agora avisa se a limpeza falhar.
+
+### IA
+- Distribuição da carga entre as câmeras com prioridade por câmera; medição da capacidade do servidor; escolha das
+  placas de vídeo usadas pela IA e limites por placa.
+
+### Licença e segurança
+- Distribuição da licença entre os clientes atendidos (câmeras e câmeras com IA por contrato).
+- **HTTPS por padrão** (porta 8443) com o certificado fixado no Cliente; *Exigir HTTPS* opcional.
+- Teste de restauração do backup (manual e semanal) e mapa dos dados pessoais (LGPD).
+
+### Instalação e suporte
+- Python 3.13, FFmpeg 8.1.4 (versão estável) e bibliotecas em versões fixas, as mesmas testadas.
+- `MANIFESTO.txt` na pasta do programa (versões e hashes de tudo o que foi instalado); o atalho *Diagnóstico* mostra a
+  versão e confere os arquivos; o pacote de suporte leva o manifesto.
+- Testado com 128 câmeras por 60 minutos (ver [desempenho](desempenho/README.md)); ainda falta a medição no servidor
+  com placa de vídeo e câmeras reais.

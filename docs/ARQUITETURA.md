@@ -97,9 +97,22 @@ facial são **correspondências candidatas** sujeitas a validação humana, nunc
 - `scripts/teste_estabilidade.py`: muitas câmeras por horas (gravação com limite de espaço, mosaicos, analíticos,
   telas) medindo vazamentos, buracos na gravação e tempo de resposta. `scripts/teste_carga.py`: até quantas câmeras
   o servidor aguenta. Resultados em [desempenho/README.md](desempenho/README.md).
-- GitHub Actions: testes e teste de integração → imagem Docker (sobe o contêiner e confere login, licença,
-  métricas e healthcheck) → instaladores Windows → teste no Windows real (instala, grava, roda a IA, abre a
-  janela do programa e o Cliente, desinstala).
+- GitHub Actions: listas de versões em dia → testes e teste de integração → imagem Docker (sobe o contêiner e confere
+  login, licença, métricas e healthcheck) → instaladores Windows (com manifesto e `SHA256SUMS.txt`) e o instalador da
+  1.2.0 → teste no Windows real (instala a 1.2.0, cadastra e grava, atualiza por cima, confere dados, gravações e o
+  hash de cada arquivo; grava, roda a IA, abre a janela do programa e o Cliente, desinstala).
+
+## Versões fixas e montagem (Etapa 9)
+
+- Uma só lista de versões para tudo: `requirements.txt` / `requirements-dev.txt` / `installer/requirements-windows.txt`
+  são as fontes; `scripts/atualizar_versoes.sh` (uv) gera `requirements.lock`, `requirements-dev.lock` e
+  `installer/requirements-windows.lock` com a versão exata e o hash de cada pacote. O Windows é resolvido com as versões
+  da lista dos testes como limite: o que vai no instalador é o que passou nos testes (exceto o ONNX Runtime, que no
+  Windows é o pacote DirectML). Instalação sempre com `pip --require-hashes`.
+- Python 3.13 em todo lugar (CI, Docker `python:3.13.17-slim` pelo digest, Windows `3.13.17` do NuGet).
+- `installer/versoes.env`: versão, URL e SHA-256 de cada download da montagem; `installer/comum.sh` (`baixar`) confere.
+- `installer/manifesto.py`: `MANIFESTO.txt` e `arquivos.sha256` em cada instalador (diagnóstico e pacote de suporte).
+- `config.RUNTIME_DESDE`: primeira versão com o runtime atual; pacotes `.vupd` não vão para instalações anteriores.
 
 
 ## Serviços internos, atualização e reinício (1.1)

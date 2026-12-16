@@ -1,30 +1,46 @@
-# Instalação do Vision IA 0.12
+# Instalação do Vision IA 1.3
 
 Há três formas de instalar o servidor. Os dados (banco, gravações, chaves, licença) ficam sempre numa
 pasta de dados separada do programa, que é o que precisa de backup.
 
 | Forma | Para quem | Pasta de dados |
 |---|---|---|
-| Instalador Windows (`VisionIA-Servidor-Setup-0.12.0.exe`) | Uso normal, um servidor Windows 10/11 64 bits | `C:\ProgramData\Vision IA` |
+| Instalador Windows (`VisionIA-Servidor-Setup-1.3.0.exe`) | Uso normal, um servidor Windows 10/11 64 bits | `C:\ProgramData\Vision IA` |
 | Docker (`docker compose`) | Servidores Linux, ambientes com Prometheus/Grafana | volume `vision-ia-dados` (`/data` no contêiner) |
-| Código-fonte (Linux/Windows com Python 3.12+) | Desenvolvimento e testes | `data/` ou `VMS_DATA_DIR` |
+| Código-fonte (Linux/Windows com Python 3.13) | Desenvolvimento e testes | `data/` ou `VMS_DATA_DIR` |
 
 ## 1. Windows (instalador)
 
-1. Execute `VisionIA-Servidor-Setup-0.12.0.exe` como administrador.
+1. Execute `VisionIA-Servidor-Setup-1.3.0.exe` como administrador.
 2. Defina a senha do usuário `admin` (mínimo 8 caracteres, letras e números). **Não existe senha
    padrão.** A senha só é usada para criar o primeiro usuário e é apagada do arquivo de configuração
    logo depois da primeira inicialização.
 3. O serviço "Vision IA" inicia sozinho com o Windows. O atalho "Vision IA" abre o programa (janela
    própria, sem navegador).
-4. Estações de operação: instale `VisionIA-Cliente-Setup-0.12.0.exe`; o Cliente encontra o servidor
+4. Estações de operação: instale `VisionIA-Cliente-Setup-1.3.0.exe`; o Cliente encontra o servidor
    na rede sozinho (porta UDP 37020) ou aceita o endereço digitado.
 
-Instalação silenciosa: `VisionIA-Servidor-Setup-0.12.0.exe /S /PASSWORD=SenhaForte2026 /PORT=8080`.
+Instalação silenciosa: `VisionIA-Servidor-Setup-1.3.0.exe /S /PASSWORD=SenhaForte2026 /PORT=8080`.
+
+**Atualização para a 1.3 (a partir da 1.2 ou anterior): use o instalador completo**, executado por cima da
+instalação existente. Ele para o servidor, troca o programa e mantém câmeras, usuários, senhas, configuração e
+gravações (tudo fica em `C:\ProgramData\Vision IA`). O que muda na 1.3:
+- o servidor passa a rodar como **Serviço do Windows** (a tarefa agendada das versões anteriores é removida);
+- o Python embutido passa da 3.12 para a **3.13** e as bibliotecas para as versões testadas da 1.3: por isso a
+  atualização offline (`.vupd`) **não** serve para sair da 1.2 (ela não troca o Python); serve para as próximas
+  versões 1.3.x;
+- o FFmpeg passa a ser a versão estável **8.1.4**;
+- o banco é migrado sozinho na primeira inicialização (faça um backup antes, por segurança).
+Esse caminho (instalar a 1.2.0, cadastrar, gravar e atualizar por cima) é testado num Windows de verdade a cada
+envio de código.
 
 Atualização a partir da 0.11: execute o instalador novo por cima. O banco é migrado na primeira
 inicialização (empresas, perfis, licença, eventos com prioridade e situação) e as senhas das
 câmeras e gravadores que estavam em texto passam a ficar cifradas.
+
+**Conferir a instalação.** Cada instalador leva o `MANIFESTO.txt` (versão, commit, componentes, bibliotecas e modelos
+com o hash) e o `arquivos.sha256` (hash de cada arquivo). O atalho *Diagnóstico do Vision IA* mostra a versão e
+lista arquivos faltando ou alterados; o pacote de suporte leva o `MANIFESTO.txt`.
 
 ## 2. Docker
 
@@ -53,12 +69,42 @@ docker compose --profile monitoramento up -d
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt        # requirements-dev.txt para rodar os testes
+.venv/bin/pip install --require-hashes -r requirements.lock   # requirements-dev.lock para rodar os testes
 ./scripts/baixar_modelos.sh                       # modelos de IA (~130 MB)
 VMS_ADMIN_PASSWORD='SenhaForte2026' .venv/bin/python vision_ia.py
 ```
 
 Precisa do FFmpeg no sistema (`apt install ffmpeg`).
+
+## 4. Montar os instaladores (versões fixas)
+
+```bash
+sudo apt install nsis unzip mono-mcs libmono-system-windows-forms4.0-cil   # makensis e compilador C#
+python3.13 -m venv .venv && .venv/bin/pip install --require-hashes -r requirements-dev.lock
+./installer/build_windows.sh        # dist/VisionIA-Servidor-Setup-<versão>.exe e VisionIA-Cliente-Setup-<versão>.exe
+./installer/build_gerador.sh        # Gerador de Licenças (uso do fornecedor)
+```
+
+Tudo o que entra no instalador tem versão exata e hash conferido; se a origem trocar um arquivo, a montagem para:
+
+| O quê | Onde fica a versão |
+|---|---|
+| Bibliotecas Python (Windows) | `installer/requirements-windows.lock` (as mesmas versões de `requirements-dev.lock`, usadas nos testes) |
+| Bibliotecas Python (Linux/Docker) | `requirements.lock` |
+| Python 3.13 embutido, FFmpeg 8.1.4, runtime do Visual C++, WebView2 SDK, .NET (referências) | `installer/versoes.env` |
+| Modelos de IA | `scripts/baixar_modelos.sh` (hash de cada modelo) |
+| Imagem base do Docker | `Dockerfile` (digest da imagem `python:3.13.17-slim`) |
+
+Para atualizar as bibliotecas: editar `requirements*.txt` (as fontes) e rodar `scripts/atualizar_versoes.sh` (mantém
+as versões atuais e só resolve o que mudou) ou `scripts/atualizar_versoes.sh --novas` (procura versões novas); depois,
+rodar todos os testes. A CI confere que as listas batem com as fontes (`--conferir`). O instalador do WebView2
+Runtime (da Microsoft) é o único item sem versão fixa: a Microsoft só publica o mais recente; o hash do que foi
+incluído fica no `MANIFESTO.txt`.
+
+A CI (`.github/workflows/windows-installer.yml`) monta tudo a cada envio, publica `SHA256SUMS.txt` e os manifestos
+junto dos instaladores e testa num Windows de verdade: instala a 1.2.0, cadastra e grava, atualiza por cima com a
+versão nova e confere dados, gravações e o hash de cada arquivo instalado; depois testa gravação, analíticos, placas,
+processo de IA, parada do serviço, Cliente, janela própria, HTTPS e desinstalação.
 
 ## HTTPS
 

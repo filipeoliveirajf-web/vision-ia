@@ -14,10 +14,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+      - name: Listas de versões em dia com as fontes (Etapa 9)
+        run: |
+          python -m pip install -q uv==0.13.16
+          scripts/atualizar_versoes.sh --conferir
       - name: Testes automatizados (pytest)
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
-          python -m pip install -q -r requirements-dev.txt
+          # as mesmas versões (e hashes) que vão no Docker e no instalador do Windows
+          python -m pip install -q --require-hashes -r requirements-dev.lock
           # modelos faciais (licença comercial, hash conferido) e vídeos de teste do reconhecimento facial
           ./scripts/baixar_modelos.sh
           ./scripts/baixar_videos_teste.sh
@@ -75,13 +80,29 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      # Downloads com versão e hash fixos (installer/versoes.env): o cache mantém a montagem possível mesmo se a
+      # origem tirar o arquivo do ar (o hash é conferido de novo a cada montagem)
+      - uses: actions/cache@v4
+        with:
+          path: build/windows/cache
+          key: downloads-${{ hashFiles('installer/versoes.env') }}
       - name: Dependências
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q nsis unzip mono-mcs libmono-system-windows-forms4.0-cil libmono-system-web-extensions4.0-cil
-          python3 -m venv .venv
-          .venv/bin/pip install -q -r requirements.txt pillow onnx
+          python -m venv .venv
+          .venv/bin/pip install -q --require-hashes -r requirements-dev.lock
       - name: Montar instalador
         run: ./installer/build_windows.sh
+      - name: Manifesto da versão
+        run: |
+          cat build/windows/VisionIA/MANIFESTO.txt
+          (cd build/windows/VisionIA && sha256sum -c --quiet arquivos.sha256) && echo "arquivos.sha256 confere"
+          cp build/windows/VisionIA/MANIFESTO.txt dist/MANIFESTO-Servidor.txt
+          cp build/windows-cliente/VisionIA-Cliente/MANIFESTO.txt dist/MANIFESTO-Cliente.txt
+          (cd dist && sha256sum *.exe > SHA256SUMS.txt && cat SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
           name: instalador-windows
@@ -118,14 +139,78 @@ jobs:
           path: build/gerador/VisionIA-Gerador-de-Licencas/
           retention-days: 30
 
+  # Instalador da 1.2.0 (última versão antes da modernização, branch backup/v1.2.0): o teste no Windows instala
+  # ela primeiro, cadastra e grava, e atualiza por cima com a versão nova (caminho real dos clientes).
+  build-anterior:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c9169edc3ea48cb1a1ccc2888df033d61f4438da
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: dist-anterior
+          key: instalador-1.2.0-c9169ed
+      - name: Montar o instalador da 1.2.0
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q nsis unzip mono-mcs libmono-system-windows-forms4.0-cil libmono-system-web-extensions4.0-cil
+          python3 -m venv .venv
+          .venv/bin/pip install -q -r requirements.txt pillow onnx
+          ./installer/build_windows.sh
+          mkdir -p dist-anterior && cp dist/VisionIA-Servidor-Setup-1.2.0.exe dist-anterior/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instalador-anterior
+          path: dist-anterior/
+          retention-days: 7
+
   test:
-    needs: build
+    needs: [build, build-anterior]
     runs-on: windows-2022
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: instalador-windows
           path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: instalador-anterior
+          path: anterior
+      - name: Instalar a versão anterior (1.2.0), cadastrar e gravar
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem anterior\VisionIA-Servidor-Setup-1.2.0.exe
+          Start-Process -Wait -FilePath $setup.FullName -ArgumentList '/S', '/PASSWORD=TesteCI12345'
+          $base = 'http://localhost:8080'
+          $ok = $false
+          foreach ($i in 1..90) { try { $info = Invoke-RestMethod "$base/api/info"; $ok = $true; break } catch { Start-Sleep 2 } }
+          if (-not $ok) { Get-Content 'C:\ProgramData\Vision IA\logs\vision-ia.log' -Tail 40 -ErrorAction SilentlyContinue; throw 'A 1.2.0 não respondeu' }
+          if ($info.version -ne '1.2.0') { throw "Versão anterior inesperada: $($info.version)" }
+          if (-not (Get-ScheduledTask -TaskName 'Vision IA' -ErrorAction SilentlyContinue)) { throw 'A 1.2.0 deveria rodar como tarefa agendada' }
+          $s = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+          Invoke-RestMethod "$base/api/login" -Method Post -WebSession $s -ContentType 'application/json' `
+            -Body '{"username":"admin","password":"TesteCI12345"}' | Out-Null
+          # Vídeo longo (a câmera continua gravando até a atualização)
+          & 'C:\Program Files\Vision IA\ffmpeg\ffmpeg.exe' -hide_banner -loglevel error -f lavfi -i 'testsrc=size=640x360:rate=10' -t 900 -c:v mpeg4 -q:v 5 'C:\anterior.mp4'
+          $cam = Invoke-RestMethod "$base/api/cameras" -Method Post -WebSession $s -ContentType 'application/json' `
+            -Body (@{ name = 'Camera da versao anterior'; main_url = 'C:\anterior.mp4' } | ConvertTo-Json)
+          Invoke-RestMethod "$base/api/users" -Method Post -WebSession $s -ContentType 'application/json' `
+            -Body (@{ username = 'operador.anterior'; password = 'SenhaDoOperador#2026'; role = 'operador'; full_name = 'Operador da 1.2.0' } | ConvertTo-Json) | Out-Null
+          $tl = $null
+          foreach ($i in 1..60) {
+            Start-Sleep 3
+            $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+            $tl = Invoke-RestMethod "$base/api/cameras/$($cam.id)/timeline?start=$($now - 3600)&end=$($now + 60)" -WebSession $s
+            if ($tl.local.Count -ge 1 -and ($now - $tl.local[0].start) -ge 40) { break }
+          }
+          if ($tl.local.Count -lt 1) { throw 'A 1.2.0 não gravou' }
+          $estado = @{ camera = $cam.id; primeiro_trecho = $tl.local[0].start; antes_da_atualizacao = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
+          $estado | ConvertTo-Json | Set-Content 'C:\anterior.json'
+          $estado | ConvertTo-Json | Out-Host
+          Write-Host "OK: 1.2.0 instalada (tarefa agendada), câmera $($cam.id) gravando, usuário operador.anterior criado"
       - name: Instalar (silencioso)
         shell: pwsh
         run: |
@@ -164,6 +249,7 @@ jobs:
           & $ff -hide_banner -loglevel error -f lavfi -i 'testsrc=size=640x360:rate=10' -t 60 -c:v mpeg4 -q:v 5 $video
           $cam = Invoke-RestMethod "$base/api/cameras" -Method Post -WebSession $s -ContentType 'application/json' `
             -Body (@{ name = 'Teste'; main_url = $video } | ConvertTo-Json)
+          "CAM_TESTE=$($cam.id)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Invoke-RestMethod "$base/api/cameras/$($cam.id)/analytics" -Method Put -WebSession $s `
             -ContentType 'application/json' -Body '{"enabled":true,"fps":2,"lpr":{"enabled":true,"mode":"quadro_inteiro"}}' | Out-Null
           Start-Sleep 45
@@ -196,6 +282,49 @@ jobs:
             Write-Host "Detecção RTSP sem câmera: $detail"
             if ($detail -notmatch 'porta 554') { throw "Detecção RTSP com erro inesperado: $_" }
           }
+      - name: Conferir a atualização 1.2.0 → nova (dados, usuários, gravações e arquivos)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = 'http://localhost:8080'
+          $a = Get-Content 'C:\anterior.json' | ConvertFrom-Json
+          $info = Invoke-RestMethod "$base/api/info"
+          Write-Host "Versão depois da atualização: $($info.version)"
+          if ($info.version -eq '1.2.0') { throw 'A versão não mudou' }
+          # A senha do administrador e o usuário criado na 1.2.0 continuam valendo
+          $s = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+          Invoke-RestMethod "$base/api/login" -Method Post -WebSession $s -ContentType 'application/json' `
+            -Body '{"username":"admin","password":"TesteCI12345"}' | Out-Null
+          $users = Invoke-RestMethod "$base/api/users" -WebSession $s
+          if (-not ($users | Where-Object { $_.username -eq 'operador.anterior' })) { $users | Out-Host; throw 'Usuário da 1.2.0 sumiu' }
+          $op = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+          Invoke-RestMethod "$base/api/login" -Method Post -WebSession $op -ContentType 'application/json' `
+            -Body '{"username":"operador.anterior","password":"SenhaDoOperador#2026"}' | Out-Null
+          # A câmera continua cadastrada e as gravações feitas na 1.2.0 continuam na linha do tempo e abrem
+          $cams = Invoke-RestMethod "$base/api/cameras" -WebSession $s
+          $cam = $cams | Where-Object { $_.id -eq $a.camera }
+          if (-not $cam -or $cam.name -ne 'Camera da versao anterior') { $cams | Out-Host; throw 'Câmera da 1.2.0 sumiu' }
+          $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          $tl = Invoke-RestMethod "$base/api/cameras/$($a.camera)/timeline?start=$($a.primeiro_trecho - 60)&end=$($now + 60)" -WebSession $s
+          $antigos = @($tl.local | Where-Object { $_.start -lt $a.antes_da_atualizacao })
+          if ($antigos.Count -lt 1) { $tl.local | Out-Host; throw 'Gravações da 1.2.0 sumiram da linha do tempo' }
+          $img = Invoke-WebRequest "$base/api/playback/frame?camera_id=$($a.camera)&ts=$($a.primeiro_trecho + 5)" -WebSession $s
+          if ($img.StatusCode -ne 200 -or $img.Headers['Content-Type'] -notlike 'image/*') { throw 'Gravação da 1.2.0 não abre' }
+          # Arquivos instalados iguais aos do instalador (arquivos.sha256) e manifesto da versão nova
+          $i = 'C:\Program Files\Vision IA'
+          Get-Content "$i\MANIFESTO.txt" -TotalCount 12 | Out-Host
+          if ((Get-Content "$i\MANIFESTO.txt" -TotalCount 1) -notmatch [regex]::Escape($info.version)) { throw 'MANIFESTO.txt de outra versão' }
+          $n = 0; $bad = @()
+          foreach ($l in Get-Content "$i\arquivos.sha256") {
+            $h, $p = $l -split ' \*', 2; $n++; $f = Join-Path $i $p
+            if (-not (Test-Path -LiteralPath $f)) { $bad += "faltando: $p" }
+            elseif ((Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash -ne $h) { $bad += "alterado: $p" }
+          }
+          Write-Host "$n arquivos conferidos, $($bad.Count) com diferença"
+          if ($bad) { $bad | Select-Object -First 30 | Out-Host; throw 'Arquivos instalados diferentes do instalador' }
+          # Nada da 1.2.0 sobrando: nem a tarefa agendada nem FFmpeg antigo
+          if (Get-ScheduledTask -TaskName 'Vision IA' -ErrorAction SilentlyContinue) { throw 'Sobrou a tarefa agendada da 1.2.0' }
+          Write-Host "OK: atualização 1.2.0 → $($info.version) manteve usuários, senha, câmera e gravações ($($antigos.Count) trecho(s) da 1.2.0)"
       - name: Testar o processo de IA e a parada controlada do serviço
         shell: pwsh
         run: |
@@ -209,7 +338,7 @@ jobs:
           $pr = $sys.ai.engines.processo
           $pr | ConvertTo-Json -Depth 3 | Out-Host
           if ($pr.state -ne 'ok') { throw 'Processo de IA não está em ordem' }
-          $cid = ($sys.cameras.PSObject.Properties | Select-Object -First 1).Name
+          $cid = $env:CAM_TESTE
           # Derruba o processo de IA: o ao vivo e a gravação continuam e as análises voltam sozinhas
           $ia = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*app.ai.trabalhador*' }
           if (-not $ia) { throw 'Processo de IA não encontrado' }

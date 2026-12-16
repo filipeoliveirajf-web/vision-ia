@@ -4,6 +4,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+. installer/comum.sh
 VERSION=$(python3 -c "import re;print(re.search(r'VERSION = \"(.+?)\"', open('app/config.py').read()).group(1))")
 BUILD="$ROOT/build/windows-cliente"
 STAGE="$BUILD/VisionIA-Cliente"
@@ -23,15 +24,11 @@ cp client/Certificado.cs "$BUILD/Certificado.cs"
 # Compila contra as definições oficiais do .NET Framework 4.8 (pacote da Microsoft no NuGet):
 # qualquer função que só exista no Mono vira erro aqui, e não no computador do cliente.
 CACHE="$ROOT/build/windows/cache"; mkdir -p "$CACHE"
-REFPKG="$CACHE/netfx48-ref.nupkg"
-[ -s "$REFPKG" ] || curl -sSfL -o "$REFPKG" \
-    "https://api.nuget.org/v3-flatcontainer/microsoft.netframework.referenceassemblies.net48/1.0.3/microsoft.netframework.referenceassemblies.net48.1.0.3.nupkg"
-rm -rf "$CACHE/netfx48-ref" && mkdir -p "$CACHE/netfx48-ref" && unzip -q "$REFPKG" -d "$CACHE/netfx48-ref"
-REF="$CACHE/netfx48-ref/build/.NETFramework/v4.8"
+preparar_netfx "$CACHE"
 # Janela própria: WebView2 SDK da Microsoft (NuGet, licença que permite redistribuir as DLLs)
 WV2PKG="$CACHE/webview2.nupkg"
-[ -s "$WV2PKG" ] || curl -sSfL -o "$WV2PKG" \
-    "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.3719.77/microsoft.web.webview2.1.0.3719.77.nupkg"
+baixar "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/$WEBVIEW2_VERSION/microsoft.web.webview2.$WEBVIEW2_VERSION.nupkg" \
+    "$WEBVIEW2_SHA256" "$WV2PKG"
 rm -rf "$CACHE/wv2" && mkdir -p "$CACHE/wv2" && unzip -q "$WV2PKG" -d "$CACHE/wv2"
 WV2="$CACHE/wv2"
 mcs -target:winexe -platform:x64 -codepage:utf8 -optimize+ -nologo -nostdlib -noconfig \
@@ -43,12 +40,15 @@ cp "$WV2/lib/net462/Microsoft.Web.WebView2.Core.dll" "$WV2/lib/net462/Microsoft.
    "$WV2/runtimes/win-x64/native/WebView2Loader.dll" "$STAGE/"
 # Instalador do WebView2 Runtime (só roda se o Windows ainda não tiver; o Windows 11 já vem com ele)
 BOOT="$CACHE/MicrosoftEdgeWebview2Setup.exe"
-[ -s "$BOOT" ] || curl -sSfL -o "$BOOT" "https://go.microsoft.com/fwlink/p/?LinkId=2124703" || rm -f "$BOOT"
+[ -s "$BOOT" ] || curl -sSfL -o "$BOOT" "$WEBVIEW2_BOOTSTRAPPER_URL" || rm -f "$BOOT"
 if [ -s "$BOOT" ]; then cp "$BOOT" "$STAGE/"; else echo "!! sem o instalador do WebView2 Runtime (só usa o que já houver no Windows)"; fi
 
 { printf '\xEF\xBB\xBF'; sed "s/{VERSION}/$VERSION/" client/LICENCAS.txt
   printf '\r\n\r\n==== Microsoft WebView2 SDK (Microsoft.Web.WebView2.*.dll, WebView2Loader.dll) ====\r\n\r\n'
   tr -d '\r' < "$WV2/LICENSE.txt" | sed 's/$/\r/'; } > "$STAGE/LICENCAS.txt"
+BOOTSHA=$(sha256sum "$STAGE/MicrosoftEdgeWebview2Setup.exe" 2>/dev/null | cut -d' ' -f1 || true)
+"$PY" installer/manifesto.py "$STAGE" "Vision IA Cliente" "$VERSION" "WebView2 SDK=$WEBVIEW2_VERSION" \
+    "Instalador do WebView2 Runtime=${BOOTSHA:-não incluído}" ".NET Framework=4.8 (referências $NETFX_REF_VERSION)"
 { printf '\xEF\xBB\xBF'; cat client/vision-ia-cliente.nsi; } > "$BUILD/vision-ia-cliente.nsi"
 OUT="$ROOT/dist/VisionIA-Cliente-Setup-$VERSION.exe"
 BOOTDEF=""; [ -s "$STAGE/MicrosoftEdgeWebview2Setup.exe" ] && BOOTDEF="-DWV2BOOT"

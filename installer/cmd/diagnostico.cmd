@@ -10,6 +10,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$d = Join-Path $env:ProgramData 'Vision IA'; $out = Join-Path ([Environment]::GetFolderPath('Desktop')) 'diagnostico-vision-ia.txt';" ^
   "& { 'Diagnóstico do Vision IA - ' + (Get-Date);" ^
   "  'Windows: ' + [Environment]::OSVersion.VersionString;" ^
+  "  '--- Versão instalada'; $i = (Resolve-Path (Join-Path '%~dp0' '..')).Path; Get-Content (Join-Path $i 'MANIFESTO.txt') -TotalCount 4 -ErrorAction SilentlyContinue;" ^
+  "  '--- Arquivos do programa (conferidos pelo arquivos.sha256; leva alguns segundos)'; $lst = Join-Path $i 'arquivos.sha256';" ^
+  "  if (Test-Path $lst) { $n = 0; $bad = @(); foreach ($l in Get-Content $lst) { $h, $p = $l -split ' \*', 2; $n++; $f = Join-Path $i $p;" ^
+  "    if (-not (Test-Path -LiteralPath $f)) { $bad += 'faltando: ' + $p } elseif ((Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash -ne $h) { $bad += 'alterado: ' + $p } };" ^
+  "    ('{0} arquivos conferidos, {1} com diferença' -f $n, $bad.Count); $bad | Select-Object -First 30;" ^
+  "    if ($bad) { 'Arquivos trocados por uma atualização offline aparecem como alterados (ver Manutenção > Atualização).' } } else { 'sem arquivos.sha256 (instalado por uma versão anterior)' };" ^
   "  '--- Serviço do Windows'; (sc.exe query 'Vision IA' 2>&1 | Out-String).Trim(); (sc.exe qfailure 'Vision IA' 2>&1 | Out-String).Trim();" ^
   "  Get-Content (Join-Path $d 'servico-estado.json') -ErrorAction SilentlyContinue;" ^
   "  '--- Tarefa agendada (versões anteriores)'; (schtasks /Query /TN 'Vision IA' /V /FO LIST 2>&1 | Out-String).Trim();" ^

@@ -114,6 +114,8 @@ Section "Vision IA Cliente" SecMain
   File "${STAGE}\${EXE}"
   File "${STAGE}\vision-ia.ico"
   File "${STAGE}\LICENCAS.txt"
+  File "${STAGE}\MANIFESTO.txt"
+  File "${STAGE}\arquivos.sha256"
   ; Janela própria do programa (Microsoft WebView2)
   File "${STAGE}\Microsoft.Web.WebView2.Core.dll"
   File "${STAGE}\Microsoft.Web.WebView2.WinForms.dll"

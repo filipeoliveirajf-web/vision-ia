@@ -240,6 +240,7 @@ Section "Vision IA" SecMain
   RMDir /r "$INSTDIR\app"
   RMDir /r "$INSTDIR\python"
   RMDir /r "$INSTDIR\web"
+  RMDir /r "$INSTDIR\ffmpeg"   ; DLLs de outra versão do FFmpeg não podem sobrar
   File /r "${STAGE}\*.*"
 
   ; Janela própria do programa: precisa do Microsoft WebView2 Runtime (o Windows 11 já vem com ele)

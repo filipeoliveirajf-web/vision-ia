@@ -414,6 +414,17 @@ def test_ferramenta_do_fornecedor_gera_pacote_que_o_servidor_aceita(inst, licens
     assert not any(n.endswith((".pyc", ".pem")) or "LICENCIAMENTO_FORNECEDOR" in n or "licencas.py" in n or "fornecedor_gerar" in n
                    for n in names)
     assert not any("chave_privada" in n or "secret.key" in n for n in names)
+    # Sem --minima: só instalações com o runtime atual (Python e bibliotecas) aceitam o pacote
+    assert json.loads(zipfile.ZipFile(out).read("manifest.json"))["versao_minima"] == config.RUNTIME_DESDE
+    # --minima anterior ao runtime atual é recusada (essas instalações precisam do instalador completo)
+    monkeypatch.setattr("sys.argv", ["x", "--chave", str(pem), "--saida", str(tmp_path / "b.vupd"), "--minima", "1.2.0"])
+    with pytest.raises(SystemExit, match="instalador completo"):
+        forn.main()
+    assert not (tmp_path / "b.vupd").exists()
+    monkeypatch.setattr("sys.argv", ["x", "--chave", str(pem), "--saida", str(tmp_path / "c.vupd"), "--minima", "1.2.0",
+                                     "--aceitar-runtime-antigo"])
+    forn.main()
+    assert json.loads(zipfile.ZipFile(tmp_path / "c.vupd").read("manifest.json"))["versao_minima"] == "1.2.0"
 
 
 # ================================================================== API: painel, atualização, backup, suporte
@@ -626,9 +637,12 @@ def test_redacao():
     assert redact("Câmera 3 ficou offline às 10:32 (latência 120 ms)") == "Câmera 3 ficou offline às 10:32 (latência 120 ms)"
 
 
-def test_pacote_de_suporte_nao_vaza_credenciais(app_client, mm):
+def test_pacote_de_suporte_nao_vaza_credenciais(app_client, mm, tmp_path, monkeypatch):
     from app import config, db, manutencao
 
+    manifesto = tmp_path / "MANIFESTO.txt"
+    manifesto.write_text("Vision IA Servidor 9.9.9\r\nPython: 3.13.17\r\n", encoding="utf-8")
+    monkeypatch.setattr(manutencao, "_manifest_path", lambda: manifesto)
     login(app_client, *ADMIN)
     r = app_client.post("/api/cameras", json={"name": "Camera Suporte", "main_url": "rtsp://192.0.2.88/x", "record": False,
                                               "username": "admin", "password": "SuperSenhaDaCamera777"})
@@ -651,6 +665,8 @@ def test_pacote_de_suporte_nao_vaza_credenciais(app_client, mm):
                      "configuracao.json", "atualizacao.json", "logs/vision-ia.log"):
         assert esperado in nomes, nomes
     assert not any(n.endswith((".db", ".key", ".jpg", ".mp4", ".vlic", ".pem")) for n in nomes)
+    assert b"Vision IA Servidor 9.9.9" in z.read("MANIFESTO.txt")              # versões exatas da instalação
+    assert "onnxruntime" in json.loads(z.read("sistema.json"))["pacotes"]
     tudo = b"".join(z.read(n) for n in nomes).decode("utf-8", "replace")
     for s in SEGREDOS:
         assert s not in tudo, f"vazou: {s}"

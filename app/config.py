@@ -12,7 +12,11 @@ from pathlib import Path
 
 os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")  # ONNX Runtime sem telemetria: nada sai do computador
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
+# Primeira versão com o runtime atual (Python 3.13 e as bibliotecas de requirements.lock). Uma atualização
+# offline (.vupd) não troca o Python nem as bibliotecas: só pode ir para instalações a partir desta versão.
+# Ao trocar o Python ou uma biblioteca, subir esta versão junto (as anteriores precisam do instalador completo).
+RUNTIME_DESDE = "1.3.0"
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_FILE = Path(os.environ["VMS_CONFIG"]) if os.environ.get("VMS_CONFIG") else None
 

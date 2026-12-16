@@ -109,10 +109,10 @@ também `mono-mcs` e as bibliotecas Windows Forms do Mono). Só o Cliente: `./in
 
 ## Como rodar no Linux (desenvolvimento)
 
-Requisitos: Python 3.12+ e FFmpeg instalados. Para servidores Linux, prefira o Docker (veja [docs/INSTALACAO.md](docs/INSTALACAO.md)).
+Requisitos: Python 3.13 e FFmpeg instalados. Para servidores Linux, prefira o Docker (veja [docs/INSTALACAO.md](docs/INSTALACAO.md)).
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+python3 -m venv .venv && .venv/bin/pip install --require-hashes -r requirements.lock
 ./scripts/baixar_modelos.sh
 VMS_ADMIN_PASSWORD=defina-uma-senha ./run.sh
 ```
@@ -218,6 +218,7 @@ exportar e excluir os dados de cada titular. Detalhes em [docs/SEGURANCA_LGPD.md
 
 | Documento | Conteúdo |
 |---|---|
+| [docs/NOTAS_DA_VERSAO.md](docs/NOTAS_DA_VERSAO.md) | O que mudou em cada versão e como atualizar |
 | [docs/INSTALACAO.md](docs/INSTALACAO.md) | Windows, Docker, código-fonte, HTTPS, variáveis, dados de demonstração |
 | [docs/ADMINISTRACAO.md](docs/ADMINISTRACAO.md) | Empresas, usuários e perfis, senhas e MFA, licença, backup/restauração, monitoramento, auditoria |
 | [docs/OPERACAO.md](docs/OPERACAO.md) | Dashboard, monitoramento, central de eventos, LPR, Face, Flow, Heatmap, relatórios |
@@ -227,7 +228,9 @@ exportar e excluir os dados de cada titular. Detalhes em [docs/SEGURANCA_LGPD.md
 | [docs/PARECER_COMERCIAL.md](docs/PARECER_COMERCIAL.md) | Revisão geral 1.1.1 e prontidão para venda |
 | [docs/vision_face/](docs/vision_face/README.md) | Reconhecimento facial 1.2: arquitetura, API, manuais, GPU, segurança, licenças, benchmark e avaliação |
 
-Testes: `pip install -r requirements-dev.txt && python -m pytest`.
+Testes: `pip install --require-hashes -r requirements-dev.lock && python -m pytest`.
+Versões: as listas `*.lock` (versão exata e hash de cada pacote) valem para os testes, o Docker e o instalador do
+Windows; geradas por `scripts/atualizar_versoes.sh` a partir de `requirements*.txt` (ver docs/INSTALACAO.md).
 
 ## Estrutura
 

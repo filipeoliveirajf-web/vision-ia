@@ -80,11 +80,19 @@ Para levar uma versão nova a um servidor sem internet, gere um pacote assinado 
 
 ```
 python scripts/fornecedor_gerar_atualizacao.py --chave C:\fornecedor-vision-ia\chave_privada.pem ^
-    --saida VisionIA-1.1.1.vupd --versao 1.1.1 --minima 1.1.0 --notas "o que mudou" [--remover app/antigo.py] [--com-modelos]
+    --saida VisionIA-1.3.1.vupd --versao 1.3.1 --notas "o que mudou" [--remover app/antigo.py] [--com-modelos]
 ```
 
 Sem `--versao` usa a de `app/config.py`. O pacote leva `app/`, `web/`, `docs/`, `scripts/` e os iniciadores (sem este
 manual, sem as ferramentas do fornecedor e sem a chave pública), com o SHA-256 de cada arquivo no manifesto assinado. O
 script imprime o SHA-256 do pacote: envie-o ao cliente por outro canal para ele conferir. Entrega: o cliente envia o
 arquivo em *Manutenção → Atualização*. Mudanças no Python embutido, FFmpeg, executáveis ou na chave pública exigem o
-instalador completo. Teste sempre o pacote num servidor de homologação antes de enviar ao cliente.
+instalador completo.
+
+**Versão mínima.** Sem `--minima`, o pacote só é aceito por instalações a partir de `RUNTIME_DESDE` (em
+`app/config.py`; hoje **1.3.0**): a 1.3 trocou o Python (3.12 → 3.13) e as bibliotecas, que o `.vupd` não leva, então
+servidores 1.2.x ou anteriores precisam do instalador completo. Uma `--minima` menor é recusada, a não ser com
+`--aceitar-runtime-antigo` (só depois de testar o pacote numa instalação daquela versão). Quando uma versão nova trocar
+o Python ou uma biblioteca, suba `RUNTIME_DESDE` junto.
+
+Teste sempre o pacote num servidor de homologação antes de enviar ao cliente.

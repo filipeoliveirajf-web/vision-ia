@@ -3,11 +3,14 @@
 
 Não vai no instalador do cliente. A chave privada é a mesma das licenças (nunca vai para o repositório).
 
-    python scripts/fornecedor_gerar_atualizacao.py --chave /pasta/chave_privada.pem --saida VisionIA-1.2.0.vupd \\
-        [--versao 1.2.0] [--minima 1.0.0] [--notas "o que mudou"] [--remover app/antigo.py] [--com-modelos]
+    python scripts/fornecedor_gerar_atualizacao.py --chave /pasta/chave_privada.pem --saida VisionIA-1.3.1.vupd \\
+        [--versao 1.3.1] [--minima 1.3.0] [--notas "o que mudou"] [--remover app/antigo.py] [--com-modelos]
 
 Sem --versao usa a de app/config.py. O pacote leva os arquivos do programa (app, web, docs, scripts e os dois
 iniciadores) com o SHA-256 de cada um. Para mudar o Python embutido, o FFmpeg ou executáveis, gere o instalador completo.
+Sem --minima usa config.RUNTIME_DESDE: o pacote não troca o Python nem as bibliotecas, então instalações mais
+antigas que o runtime atual (ex.: 1.2.x, com Python 3.12) precisam do instalador completo. Uma --minima menor que
+RUNTIME_DESDE é recusada (a não ser com --aceitar-runtime-antigo, para quem conferiu que o código ainda roda lá).
 """
 from __future__ import annotations
 
@@ -56,12 +59,18 @@ def main():
     ap.add_argument("--chave", required=True, help="chave_privada.pem do fornecedor")
     ap.add_argument("--saida", required=True)
     ap.add_argument("--versao", default=config.VERSION)
-    ap.add_argument("--minima", default="1.0.0", help="versão mínima instalada para aceitar este pacote")
+    ap.add_argument("--minima", default=config.RUNTIME_DESDE,
+                    help=f"versão mínima instalada para aceitar este pacote (padrão {config.RUNTIME_DESDE}: o runtime atual)")
+    ap.add_argument("--aceitar-runtime-antigo", action="store_true",
+                    help="permite --minima abaixo de RUNTIME_DESDE (o código precisa rodar no Python/bibliotecas antigos)")
     ap.add_argument("--notas", default="")
     ap.add_argument("--remover", action="append", default=[], help="arquivo a remover (pode repetir)")
     ap.add_argument("--com-modelos", action="store_true")
     a = ap.parse_args()
     atualizacao.parse_version(a.versao)
+    if atualizacao.parse_version(a.minima) < atualizacao.parse_version(config.RUNTIME_DESDE) and not a.aceitar_runtime_antigo:
+        sys.exit(f"--minima {a.minima} é anterior ao runtime atual ({config.RUNTIME_DESDE}: Python e bibliotecas novos). "
+                 "Essas instalações precisam do instalador completo. Use --aceitar-runtime-antigo só se tiver conferido.")
     key = serialization.load_pem_private_key(Path(a.chave).read_bytes(), password=None)
     files = collect(a.com_modelos)
     manifest = {"formato": atualizacao.FORMAT, "produto": "Vision IA", "versao": a.versao, "versao_minima": a.minima,

@@ -4,20 +4,24 @@
 #   docker build -t vision-ia:gpu --build-arg ORT_PACKAGE="onnxruntime-gpu[cuda,cudnn]" .   (NVIDIA)
 #
 # O banco, as gravações, as chaves e a licença ficam no volume /data.
+# Versões fixas (Etapa 9): imagem base pelo digest (mesmo Python do instalador do Windows) e bibliotecas por
+# requirements.lock (versão exata e hash de cada pacote, as mesmas dos testes). A variante para NVIDIA troca só o
+# ONNX Runtime, que então vem na versão mais nova do pacote pedido (não testada pela CI).
 
 # ---------------------------------------------------------------- modelos de IA
-FROM python:3.13-slim AS modelos
+FROM python:3.13.17-slim-trixie@sha256:d98cc29d3266e535dd9da1099688d9cb3ca4753813571e071763d17725460962 AS modelos
 RUN apt-get update -q && apt-get install -y -q --no-install-recommends curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY scripts/ scripts/
+COPY requirements-dev.lock .
 RUN ./scripts/baixar_modelos.sh \
-    && pip install -q --no-cache-dir onnx onnxruntime numpy \
+    && pip install -q --no-cache-dir --require-hashes -r requirements-dev.lock \
     && python scripts/modelo_em_lote.py
 
 # ---------------------------------------------------------------- aplicação
-FROM python:3.13-slim
-ARG ORT_PACKAGE=onnxruntime
+FROM python:3.13.17-slim-trixie@sha256:d98cc29d3266e535dd9da1099688d9cb3ca4753813571e071763d17725460962
+ARG ORT_PACKAGE=""
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     VMS_DATA_DIR=/data \
@@ -29,9 +33,13 @@ RUN apt-get update -q && apt-get install -y -q --no-install-recommends ffmpeg ti
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-COPY requirements.txt .
-RUN sed -i "s/^onnxruntime.*/${ORT_PACKAGE}/" requirements.txt \
-    && pip install -q --no-cache-dir -r requirements.txt
+COPY requirements.lock .
+RUN if [ -n "$ORT_PACKAGE" ]; then \
+        awk '/^onnxruntime==/{skip=1; next} skip && /^ /{next} {skip=0; print}' requirements.lock > r.lock && mv r.lock requirements.lock; \
+    fi \
+    && pip install -q --no-cache-dir --require-hashes -r requirements.lock \
+    && if [ -n "$ORT_PACKAGE" ]; then pip install -q --no-cache-dir "$ORT_PACKAGE"; fi \
+    && rm requirements.lock
 
 COPY app/ app/
 COPY web/ web/

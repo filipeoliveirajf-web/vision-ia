@@ -728,7 +728,18 @@ def _packages() -> dict:
             out[p] = metadata.version(p)
         except metadata.PackageNotFoundError:
             out[p] = None
+    # No Windows o ONNX Runtime vem como onnxruntime-directml (ou -gpu na versão para NVIDIA)
+    for p in ("onnxruntime-directml", "onnxruntime-gpu"):
+        try:
+            out[p] = metadata.version(p)
+        except metadata.PackageNotFoundError:
+            pass
     return out
+
+
+def _manifest_path() -> Path:
+    """MANIFESTO.txt da instalação (versões e hashes de tudo o que veio no instalador; ver installer/manifesto.py)."""
+    return config.ROOT / "MANIFESTO.txt"
 
 
 def build_support_bundle(by: str = "") -> bytes:
@@ -738,7 +749,7 @@ def build_support_bundle(by: str = "") -> bytes:
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("LEIA-ME.txt",
                    "Pacote de suporte do Vision IA\n\n"
-                   "Contém: versões, estado dos serviços, hardware, resumo do banco (só contagens), câmeras (sem usuário, senha ou "
+                   "Contém: versões (e o MANIFESTO.txt da instalação), estado dos serviços, hardware, resumo do banco (só contagens), câmeras (sem usuário, senha ou "
                    "parâmetros de endereço), configuração (valores sensíveis ocultos) e o final dos logs.\n"
                    "Não contém: banco de dados, gravações, fotos, rostos, chaves de cifragem, senhas, tokens, chave da licença, "
                    "chaves de API nem dados de eventos.\n"
@@ -747,6 +758,10 @@ def build_support_bundle(by: str = "") -> bytes:
                 "so": platform.platform(), "python": sys.version, "pacotes": _packages(), "uptime_s": int(time.time() - STARTED),
                 "servidor": server.public_info(), "supervisionado": os.environ.get("VISIONIA_SUPERVISED") == "1"}
         z.writestr("sistema.json", json.dumps(info, ensure_ascii=False, indent=1, default=str))
+        try:                                   # só versões e hashes: nada de dado do cliente
+            z.writestr("MANIFESTO.txt", _manifest_path().read_bytes())
+        except OSError:
+            pass                               # execução a partir do código-fonte (sem instalador)
         z.writestr("servicos.json", json.dumps(servicos.status(), ensure_ascii=False, indent=1, default=str))
         try:
             z.writestr("hardware.json", json.dumps(hardware.detect(), ensure_ascii=False, indent=1, default=str))
