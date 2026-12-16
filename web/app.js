@@ -476,12 +476,13 @@ routes["sistema"] = async () => {
   $("#ai-motion", el).checked = aiSet.motion_saver;
   $("#ai-carga", el).value = String(aiSet.carga_max);
   if (aiSet.env_model) { $("#ai-model", el).disabled = true; $("#ai-model", el).title = "Definido por VMS_DETECTOR_MODEL no arquivo de configuração"; }
-  // Placas de vídeo: só aparece com placa NVIDIA e acelerador que aceita escolher a placa
+  // Placas de vídeo (NVIDIA, AMD ou Intel): aparece quando o acelerador aceita escolher a placa.
+  // Os números são os do próprio acelerador (ordem do DirectML no Windows; do nvidia-smi com CUDA/TensorRT)
   const gpuOk = aiSet.available_gpus.length && ["CUDAExecutionProvider", "TensorrtExecutionProvider", "DmlExecutionProvider"].includes(aiSet.accelerator);
   if (gpuOk) {
-    const sel = aiSet.gpus.length ? aiSet.gpus : [0];
+    const sel = aiSet.gpus.length ? aiSet.gpus : (aiSet.devices_in_use?.length ? aiSet.devices_in_use : [0]);
     $("#ai-gpu-opts", el).innerHTML = `<fieldset class="ai-gpus" style="border:0;padding:0;margin:0"><legend class="muted" style="font-size:12px">Placas de vídeo da IA</legend>
-      ${aiSet.available_gpus.map((g) => `<label class="inline" title="${g.mem_total_mb ? `${Math.round(g.mem_total_mb)} MB de memória` : ""}"><input type="checkbox" data-gpu="${g.index}" ${sel.includes(g.index) ? "checked" : ""}> ${g.index}: ${esc(g.name)}</label>`).join("")}</fieldset>
+      ${aiSet.available_gpus.map((g) => `<label class="inline" title="${g.mem_total_mb ? `${Math.round(g.mem_total_mb)} MB de memória` : ""}"><input type="checkbox" data-gpu="${g.index}" ${sel.includes(g.index) ? "checked" : ""}> ${g.index}: ${esc(g.name)}${g.mem_total_mb ? ` <small class="muted">(${(g.mem_total_mb / 1024).toFixed(1)} GB)</small>` : ""}</label>`).join("")}</fieldset>
       <label style="min-width:150px" title="Duas sessões por placa: enquanto uma roda, a outra prepara o próximo lote. Mais sessões usam mais memória de vídeo">Sessões por placa<select id="ai-sess">${[1, 2, 3, 4].map((v) => `<option value="${v}">${v}</option>`).join("")}</select></label>`;
     $("#ai-sess", el).value = String(aiSet.sessoes_por_placa);
     if (aiSet.env_gpus) $$("[data-gpu]", el).forEach((i) => { i.disabled = true; i.title = "Definido por VMS_AI_GPUS no arquivo de configuração"; });

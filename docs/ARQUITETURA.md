@@ -102,6 +102,15 @@ facial são **correspondências candidatas** sujeitas a validação humana, nunc
   1.2.0 → teste no Windows real (instala a 1.2.0, cadastra e grava, atualiza por cima, confere dados, gravações e o
   hash de cada arquivo; grava, roda a IA, abre a janela do programa e o Cliente, desinstala).
 
+## Placas de vídeo (qualquer fabricante)
+
+- Windows: ONNX Runtime com **DirectML**, que roda em NVIDIA, AMD e Intel. O `device_id` do DirectML é a posição
+  na lista do DXGI (`IDXGIFactory1::EnumAdapters1`); `app/dxgi.py` lê essa mesma lista (ctypes, sem dependências)
+  para a tela *Desempenho da IA*, para a placa padrão (a de mais memória de vídeo) e para o reconhecimento facial
+  (backends `nvidia`, `amd`, `intel`, `cpu`). Adaptadores da Microsoft (software, Hyper-V) ficam de fora.
+- Docker/Linux: CUDA/TensorRT em NVIDIA, com `CUDA_DEVICE_ORDER=PCI_BUS_ID` (mesma numeração do `nvidia-smi`).
+- Sem lista do DXGI (falha ou outro sistema), volta ao comportamento anterior (lista NVIDIA, placa 0).
+
 ## Versões fixas e montagem (Etapa 9)
 
 - Uma só lista de versões para tudo: `requirements.txt` / `requirements-dev.txt` / `installer/requirements-windows.txt`

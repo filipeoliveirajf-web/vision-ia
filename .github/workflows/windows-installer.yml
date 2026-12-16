@@ -325,6 +325,32 @@ jobs:
           # Nada da 1.2.0 sobrando: nem a tarefa agendada nem FFmpeg antigo
           if (Get-ScheduledTask -TaskName 'Vision IA' -ErrorAction SilentlyContinue) { throw 'Sobrou a tarefa agendada da 1.2.0' }
           Write-Host "OK: atualização 1.2.0 → $($info.version) manteve usuários, senha, câmera e gravações ($($antigos.Count) trecho(s) da 1.2.0)"
+      - name: Listar as placas de vídeo na ordem do DirectML
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $i = 'C:\Program Files\Vision IA'
+          # Mesma chamada do Windows que o DirectML usa para numerar as placas (qualquer fabricante)
+          Push-Location $i
+          $json = & "$i\python\python.exe" -m app.dxgi
+          Pop-Location
+          if ($LASTEXITCODE -ne 0) { throw 'python -m app.dxgi falhou' }
+          $json | Out-Host
+          $ad = @($json | ConvertFrom-Json)
+          if ($ad.Count -lt 1) { throw 'Nenhum adaptador listado pelo DXGI (o Windows sempre tem ao menos o Basic Render)' }
+          if (@($ad | Where-Object { $_.index -ne [array]::IndexOf($ad, $_) }).Count) { throw 'Numeração fora da ordem do DXGI' }
+          $base = 'http://localhost:8080'
+          $s = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+          Invoke-RestMethod "$base/api/login" -Method Post -WebSession $s -ContentType 'application/json' `
+            -Body '{"username":"admin","password":"TesteCI12345"}' | Out-Null
+          $set = Invoke-RestMethod "$base/api/ai/settings" -WebSession $s
+          $set | Select-Object accelerator, devices_in_use, available_gpus | ConvertTo-Json -Depth 4 | Out-Host
+          # Adaptadores da Microsoft (sem placa de vídeo de verdade) não aparecem para a IA
+          $hw = @($ad | Where-Object { -not $_.software })
+          if (@($set.available_gpus).Count -ne $hw.Count -and $set.accelerator -eq 'DmlExecutionProvider') {
+            throw 'Lista de placas da IA diferente da lista do DXGI'
+          }
+          Write-Host "OK: $($ad.Count) adaptador(es) no DXGI, $($hw.Count) placa(s) para a IA"
       - name: Testar o processo de IA e a parada controlada do serviço
         shell: pwsh
         run: |

@@ -604,7 +604,7 @@ FC_VIEWS.config = async (body) => {
 FC_VIEWS.hardware = async (body) => {
   const load = async () => {
     const d = await api("/api/face/hardware");
-    const be = Object.entries(d.backends).map(([k, b]) => `<tr><th>${{ nvidia: "NVIDIA", intel: "Intel", cpu: "CPU" }[k] || esc(k)}</th>
+    const be = Object.entries(d.backends).map(([k, b]) => `<tr><th>${{ nvidia: "NVIDIA", amd: "AMD", intel: "Intel", cpu: "CPU" }[k] || esc(k)}</th>
       <td>${b.ok ? `<span class="badge ok">disponível</span>` : `<span class="badge">indisponível</span>`} ${esc(b.provider || "")}</td><td class="muted">${esc(b.detail || "")}</td></tr>`).join("");
     const svc = d.service || {};
     body.innerHTML = "";

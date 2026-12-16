@@ -54,19 +54,27 @@ câmeras no ar e gravando, ao vivo com pelo menos 80% dos quadros pedidos (JPEG)
 vídeo (direto), análises com pelo menos 80% do pedido em todas as câmeras e memória da placa de vídeo
 abaixo de 90%.
 
-## GTX 1660 e 128 câmeras
+## Dimensionar cada servidor (qualquer placa, qualquer câmera)
 
-Não presuma que uma GTX 1660 (6 GB) processa todos os analíticos em todas as câmeras. Rode o teste com
-`--cenarios analiticos,completo` no servidor com a placa e use a capacidade medida para decidir quantas
-câmeras terão analíticos, a quantos quadros por segundo, e se é preciso uma segunda placa. O relatório
-mostra o uso da placa, do decodificador de vídeo (NVDEC) e da memória de vídeo em cada etapa.
+A capacidade depende da placa de vídeo, do processador e das câmeras de cada instalação; não há um servidor de
+referência. Não presuma que uma placa de 6 GB (por exemplo, uma GTX 1660) processa todos os analíticos em todas as
+câmeras: meça na própria instalação.
+
+1. **Desempenho da IA → Medir capacidade**: imagens/s por lote em cada placa escolhida e memória de vídeo por sessão.
+   Funciona com NVIDIA, AMD e Intel no Windows (DirectML) e com NVIDIA no Docker (CUDA/TensorRT). As placas aparecem
+   com o número que o próprio acelerador usa (ordem do DirectML no Windows; do `nvidia-smi` com CUDA).
+2. `scripts/teste_carga.py --cenarios analiticos,completo` com as câmeras do cliente (qualquer marca: RTSP, ONVIF,
+   gravadores Intelbras/Dahua e Hikvision) para decidir quantas câmeras terão analíticos, a quantos quadros por
+   segundo, e se é preciso uma segunda placa. Com NVIDIA, o relatório mostra o uso da placa, do decodificador de
+   vídeo (NVDEC) e da memória de vídeo em cada etapa; com AMD e Intel, acompanhe pelo Gerenciador de Tarefas.
+3. `scripts/teste_estabilidade.py` pela duração combinada com o cliente, antes de entregar.
 
 ## Resultados registrados
 
 Os relatórios de cada execução ficam nesta pasta. O de 15/12/2026 ([teste_carga_20261215_1424.md](teste_carga_20261215_1424.md))
 foi medido no ambiente de desenvolvimento (4 núcleos, 15 GB, **sem placa de vídeo**), com câmeras simuladas
 (1080p + 360p H.264, 15 q/s). Serve para comparar os caminhos do ao vivo; **não serve para dimensionar**
-um servidor de produção nem a GTX 1660.
+um servidor de produção com placa de vídeo.
 
 | Câmeras | Só gravação | Mosaico em JPEG (antigo) | Mosaico em vídeo direto (novo) |
 |---:|---|---|---|
@@ -124,7 +132,7 @@ comportamento anterior com `VMS_IA_DISTRIBUIR=0`; [com distribuição](teste_car
   hora. A primeira versão desta etapa dividia as análises e ficou **pior** neste teste (1,31 análises/s por
   câmera, porque com análises espaçadas quase toda imagem muda e precisa do detector); o desenho foi
   trocado antes da entrega por causa dessa medição.
-- No servidor com a GTX 1660, repita com `--prioridades 25,50,25` e compare com `--sem-distribuicao`, e use
+- Em cada servidor com placa de vídeo, repita com `--prioridades 25,50,25` e compare com `--sem-distribuicao`, e use
   o botão **Medir capacidade** (Desempenho da IA) para ver imagens/s por lote e a memória de vídeo por sessão.
 
 ## Teste de integração (Etapa 8)
@@ -205,5 +213,5 @@ gravação para). Corrigido; a segunda execução acima segurou o limite. O rela
 reavaliado com a janela de gravação corrigida no próprio teste (o trecho ainda em gravação no fim contava
 como buraco — ver nota no relatório).
 
-Ainda falta medir no servidor real (GTX 1660, câmeras Intelbras): este computador não tem placa de vídeo, e
-a IA rodou no processador.
+Este computador não tem placa de vídeo, e a IA rodou no processador. Com placa de vídeo (de qualquer fabricante)
+e as câmeras do cliente, a medição é feita em cada instalação (ver *Dimensionar cada servidor*, acima).

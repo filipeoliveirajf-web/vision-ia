@@ -91,7 +91,7 @@ def threshold(model: str | None = None) -> float:
 
 def validate(new: dict) -> dict:
     s = _merge(DEFAULTS, new)
-    if s["backend"] not in ("auto", "nvidia", "intel", "cpu"):
+    if s["backend"] not in ("auto", "nvidia", "amd", "intel", "cpu"):
         raise ValueError("Backend inválido")
     for key, kind in (("detector", "detector"), ("recognizer", "reconhecimento")):
         sp = modelos.spec(s[key])

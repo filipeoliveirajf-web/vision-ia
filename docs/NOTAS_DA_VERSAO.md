@@ -27,6 +27,9 @@ Python embutido e as bibliotecas. Atualize também o Vision IA Cliente nas esta�
 ### IA
 - Distribuição da carga entre as câmeras com prioridade por câmera; medição da capacidade do servidor; escolha das
   placas de vídeo usadas pela IA e limites por placa.
+- Placas de vídeo de **qualquer fabricante** (NVIDIA, AMD, Intel) no Windows: a lista do *Desempenho da IA* usa a
+  numeração do próprio DirectML e, sem escolha salva, a IA usa a placa com mais memória de vídeo (antes era a posição 0,
+  que num computador com vídeo integrado podia ser o integrado). Reconhecimento facial também em placas AMD.
 
 ### Licença e segurança
 - Distribuição da licença entre os clientes atendidos (câmeras e câmeras com IA por contrato).
@@ -37,5 +40,6 @@ Python embutido e as bibliotecas. Atualize também o Vision IA Cliente nas esta�
 - Python 3.13, FFmpeg 8.1.4 (versão estável) e bibliotecas em versões fixas, as mesmas testadas.
 - `MANIFESTO.txt` na pasta do programa (versões e hashes de tudo o que foi instalado); o atalho *Diagnóstico* mostra a
   versão e confere os arquivos; o pacote de suporte leva o manifesto.
-- Testado com 128 câmeras por 60 minutos (ver [desempenho](desempenho/README.md)); ainda falta a medição no servidor
-  com placa de vídeo e câmeras reais.
+- Testado com 128 câmeras por 60 minutos (ver [desempenho](desempenho/README.md)). A capacidade de cada servidor
+  (placa de vídeo de qualquer fabricante, câmeras de qualquer marca) é medida na própria instalação com o botão
+  *Medir capacidade*.

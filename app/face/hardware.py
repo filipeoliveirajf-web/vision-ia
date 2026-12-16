@@ -80,6 +80,7 @@ def inventory(force: bool = False) -> dict:
             "gpus": gpus,
             "nvidia": [g for g in gpus if g["vendor"] == "nvidia"],
             "intel": [g for g in gpus if g["vendor"] == "intel"],
+            "amd": [g for g in gpus if g["vendor"] == "amd"],
             "providers": provs,
             "onnxruntime": ort.__version__,
             "openvino_devices": _openvino_devices() if "OpenVINOExecutionProvider" in provs else [],
@@ -121,12 +122,29 @@ def backends() -> dict:
         why = "nenhum dispositivo Intel compatível" if not intel_dev else \
             "dispositivo encontrado, mas falta o runtime (onnxruntime-openvino, ou DirectML no Windows)"
         out["intel"] = {"ok": False, "provider": None, "detail": why}
+    # AMD (Radeon): pelo DirectML no Windows; a placa aparece no Windows ou na lista do DirectML
+    amd = inv.get("amd") or [g for g in inv["gpus"] if g["vendor"] == "amd"]
+    if not amd and DML in provs:
+        from .. import dxgi
+
+        amd = [a for a in dxgi.adapters() if a["vendor"] == "amd"]
+    if amd and DML in provs:
+        out["amd"] = {"ok": True, "provider": DML, "detail": ", ".join(g["name"] for g in amd)}
+    else:
+        why = "nenhuma placa AMD encontrada" if not amd else "placa encontrada, mas falta o DirectML (Windows)"
+        out["amd"] = {"ok": False, "provider": None, "detail": why}
     out["cpu"] = {"ok": True, "provider": "CPUExecutionProvider", "detail": inv["cpu"]}
     return out
 
 
 def _dml_index(vendor: str) -> int:
-    """Posição da placa do fabricante na lista do Windows (DirectML usa a ordem dos adaptadores)."""
+    """Número da placa do fabricante para o DirectML: a ordem do próprio DirectML (DXGI) e, se ela não puder
+    ser lida, a posição na lista do Windows."""
+    from .. import dxgi
+
+    idx = dxgi.index_of(vendor)
+    if idx is not None:
+        return idx
     for i, g in enumerate(inventory()["gpus"]):
         if g["vendor"] == vendor:
             return i
@@ -138,7 +156,7 @@ def choose(settings: dict, failed: set | None = None) -> Choice:
     failed = failed or set()
     req = settings.get("backend", "auto")
     av = backends()
-    order = ["nvidia", "intel", "cpu"] if req == "auto" else [req]
+    order = ["nvidia", "amd", "intel", "cpu"] if req == "auto" else [req]
     for b in order:
         if b in failed or not av[b]["ok"]:
             continue
@@ -158,6 +176,8 @@ def _make(backend: str, provider: str, settings: dict, req: str, fallback: bool,
         devices = settings.get("gpu_devices") or list(range(n))
         if provider == DML:
             devices = [_dml_index("nvidia")]
+    elif backend == "amd":
+        devices = [_dml_index("amd")]
     elif backend == "intel":
         if provider == DML:
             devices = [_dml_index("intel")]

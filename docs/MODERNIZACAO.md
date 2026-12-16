@@ -91,8 +91,9 @@ Evolui, em etapas e com compatibilidade:
 
 ### Pendências desta etapa (para as próximas)
 
-- **Medir no servidor com a GTX 1660** (`scripts/teste_carga.py --cenarios analiticos,completo`): só então
-  dizer quantas câmeras terão analíticos e a quantos quadros por segundo. Também validar ali a
+- ~~Medir no servidor com a GTX 1660~~ → a medição passou a ser feita em cada instalação, com qualquer placa
+  (ver *Placas de vídeo de qualquer fabricante*, no fim). Com `scripts/teste_carga.py --cenarios analiticos,completo`
+  se decide quantas câmeras terão analíticos e a quantos quadros por segundo. Também validar ali a
   decodificação pela placa (NVDEC) e, se compensar, a redução de tamanho na própria placa.
 - H.265 no vídeo direto depende do computador do operador (Edge/WebView2 com decodificação H.265 por
   hardware); sem suporte o quadro usa JPEG, como antes.
@@ -183,8 +184,8 @@ Alterados: `app/ai/engine.py`, `app/ai/detector.py`, `app/ai/plates.py`, `app/ai
 
 ### Pendências desta etapa (para as próximas)
 
-- Medir no servidor com a GTX 1660 (o processo de IA usa a placa como antes; a troca automática para o
-  processador só acontece se a placa derrubar a IA).
+- ~~Medir no servidor com a GTX 1660~~ → medido em cada instalação (ver o fim deste documento). O processo de IA
+  usa a placa como antes; a troca automática para o processador só acontece se a placa derrubar a IA.
 - Um processo de IA por placa de vídeo (hoje um processo com sessões em várias placas): avaliar na Etapa 6
   junto com a distribuição de carga e os limites por placa.
 - O teste de modelo de veículos na instalação do pacote (`_selftest`) ainda roda no servidor (ação rara do
@@ -274,8 +275,8 @@ Alterados: `app/camera.py`, `app/analytics.py`, `app/desempenho.py`, `app/ai/run
 
 ### Pendências desta etapa (para as próximas)
 
-- Medir no servidor com a GTX 1660 (botão Medir capacidade e teste de carga com `--prioridades`): até agora
-  só processador. A medição já mostra a memória de vídeo por sessão para escolher as sessões por placa.
+- ~~Medir no servidor com a GTX 1660~~ → botão Medir capacidade e teste de carga com `--prioridades` em cada
+  instalação, com qualquer placa (ver o fim deste documento). A medição já mostra a memória de vídeo por sessão para escolher as sessões por placa.
 - Um processo de IA por placa de vídeo: não foi necessário para dividir a carga (a fila única já reparte
   entre as placas pela velocidade de cada uma) e fica para quando houver servidor com mais de uma placa.
 - Rostos e placas têm leitores próprios e não entram na divisão do detector (rostos já têm ritmo próprio
@@ -455,8 +456,9 @@ Alterados: `app/recorder.py`, `app/reproducao.py`, `app/winjob.py`, `app/main.py
 
 ### Pendências desta etapa (para as próximas)
 
-- Medir no servidor real (GTX 1660, câmeras Intelbras de verdade): os testes rodaram num computador de
-  desenvolvimento só com processador (4 núcleos), com câmeras simuladas.
+- ~~Medir no servidor real (GTX 1660, câmeras Intelbras)~~ → o Vision IA não fica preso a uma placa nem a uma marca
+  de câmera; a medição é feita em cada instalação (ver o fim deste documento). Os testes desta etapa rodaram num
+  computador de desenvolvimento só com processador (4 núcleos), com câmeras simuladas.
 - Queda de câmera é percebida em ~15 s (tempo para declarar o fluxo parado); dá para reduzir se a operação
   pedir, com risco de falso alarme em rede ruim.
 - O servidor usa ~6–7 threads por câmera (cerca de 870 com 128 câmeras): funciona, mas é o próximo ponto a
@@ -549,4 +551,34 @@ Alterados: `app/config.py`, `app/manutencao.py`, `scripts/fornecedor_gerar_atual
   é trocar por uma compilação de fim de mês (que fica guardada) quando sair uma da série 8.1.
 - O instalador do WebView2 Runtime (Microsoft) não tem versão fixa (só existe o mais recente); o hash fica no manifesto.
 - O FFmpeg do Docker vem do Debian (7.1), não o 8.1.4 do Windows.
-- Medição no servidor real (GTX 1660, câmeras Intelbras) continua pendente da Etapa 8.
+- ~~Medição no servidor real (GTX 1660, câmeras Intelbras)~~ → feita em cada instalação, com qualquer placa e câmera
+  (ver a seção seguinte).
+
+## Placas de vídeo de qualquer fabricante (depois da Etapa 9)
+
+O Vision IA não fica preso a uma placa de vídeo nem a uma marca de câmera. A medição que estava pendente "no servidor
+real com a GTX 1660 e câmeras Intelbras" deixou de ser uma pendência ligada a um equipamento: a capacidade é medida em
+cada instalação (*Desempenho da IA → Medir capacidade*, `scripts/teste_carga.py`, `scripts/teste_estabilidade.py`),
+com a placa e as câmeras daquele cliente. Câmeras já eram de qualquer marca (famílias RTSP de mais de 20 fabricantes,
+ONVIF, gravadores Intelbras/Dahua e Hikvision); nada mudou ali.
+
+Revisando as placas, apareceu um defeito para quem não usa uma única NVIDIA:
+
+| Antes | Problema | Agora |
+|---|---|---|
+| A lista de placas do *Desempenho da IA* vinha do `nvidia-smi` | Com DirectML (Windows), placas AMD e Intel não apareciam; e o número mostrado era o do `nvidia-smi`, não o do DirectML | Lista lida com a mesma chamada do Windows que o DirectML usa (DXGI, `app/dxgi.py`), para qualquer fabricante, com o número que o DirectML entende |
+| Sem escolha salva, a IA usava a placa 0 | Num computador com vídeo integrado + placa dedicada, a 0 pode ser o integrado | Usa a placa com mais memória de vídeo; a tela marca a placa realmente em uso |
+| Reconhecimento facial: NVIDIA, Intel ou processador | Placa AMD caía para o processador | Opção **AMD** (DirectML); ordem automática NVIDIA → AMD → Intel → processador |
+| Número da placa do rosto pela posição na lista do Windows (WMI) | A ordem do WMI não é garantidamente a do DirectML | Número pelo DXGI (com a lista do Windows só se o DXGI não responder) |
+| CUDA numerava "a mais rápida primeiro" | Com duas NVIDIA diferentes, o número podia não bater com o `nvidia-smi` do painel | `CUDA_DEVICE_ORDER=PCI_BUS_ID` (mesma ordem do `nvidia-smi`) |
+
+Os adaptadores da Microsoft (Basic Render, Basic Display, vídeo do Hyper-V) não aparecem para a IA. Diagnóstico no
+servidor: `python\python.exe -m app.dxgi` na pasta do programa lista as placas na ordem do DirectML.
+
+**Testes:** `tests/test_placas.py` (vídeo integrado Intel na posição 0 + Radeon na 1 + adaptador de software: a tela
+lista Intel e AMD com os números do DirectML; sem escolha a IA usa a Radeon; o adaptador de software é recusado; o
+rosto usa a Radeon e, se ela falhar, o integrado; AMD sem DirectML cai para o processador). Na CI do Windows, um passo
+lista os adaptadores pelo DXGI no Python instalado e confere que a lista da IA é a mesma.
+
+**Pendente:** uso e temperatura em tempo real só existem para NVIDIA (`nvidia-smi`); para AMD e Intel o *Desempenho da IA*
+mostra a memória da placa, e o uso fica no Gerenciador de Tarefas do Windows.

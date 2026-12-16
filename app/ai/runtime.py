@@ -24,6 +24,18 @@ _PREFERRED = [
 _DEVICE_ID = {"TensorrtExecutionProvider", "CUDAExecutionProvider", "DmlExecutionProvider"}
 
 
+def default_device(provider: str) -> int:
+    """Placa usada quando ninguém escolheu. No DirectML (Windows), a de mais memória de vídeo na ordem do próprio
+    DirectML: com vídeo integrado + placa dedicada (de qualquer fabricante), a posição 0 pode ser o integrado."""
+    if provider == "DmlExecutionProvider":
+        from .. import dxgi
+
+        best = dxgi.preferred()
+        if best is not None:
+            return best
+    return 0
+
+
 def providers() -> list[str]:
     available = set(ort.get_available_providers())
     return [p for p in _PREFERRED if p in available]
@@ -55,7 +67,7 @@ def plan() -> Plan:
         from .. import desempenho
 
         # Placas: as do arquivo de configuração (VMS_AI_GPUS), senão as escolhidas no Desempenho da IA
-        devices = config.AI_GPUS or desempenho.gpus() or [0]
+        devices = config.AI_GPUS or desempenho.gpus() or [default_device(provs[0])]
         if provs[0] not in _DEVICE_ID:
             devices = [0]
         # Duas sessões por placa (padrão): enquanto uma roda na placa, a outra prepara o próximo lote

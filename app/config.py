@@ -11,6 +11,9 @@ import shutil
 from pathlib import Path
 
 os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")  # ONNX Runtime sem telemetria: nada sai do computador
+# Placas NVIDIA com CUDA numeradas como no nvidia-smi (ordem do barramento), e não "a mais rápida primeiro":
+# assim o número da placa escolhida no Desempenho da IA é o mesmo que o painel mostra
+os.environ.setdefault("CUDA_DEVICE_ORDER", "PCI_BUS_ID")
 
 VERSION = "1.3.0"
 # Primeira versão com o runtime atual (Python 3.13 e as bibliotecas de requirements.lock). Uma atualização

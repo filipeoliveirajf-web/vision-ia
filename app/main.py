@@ -1170,14 +1170,33 @@ class AISettingsIn(BaseModel):
 
 
 def _ai_gpus() -> list[dict]:
-    """Placas NVIDIA do servidor (nome, memória e uso agora) para escolher onde a IA roda."""
+    """Placas de vídeo onde a IA pode rodar (nome, memória e uso agora), numeradas como o acelerador numera.
+
+    DirectML (Windows): todas as placas, de qualquer fabricante, na ordem do próprio DirectML (DXGI).
+    CUDA/TensorRT: placas NVIDIA na ordem do nvidia-smi (CUDA_DEVICE_ORDER=PCI_BUS_ID).
+    """
+    from . import dxgi
     from .face.hardware import gpu_usage, inventory
 
     usage = {g["index"]: g for g in gpu_usage()}
+    if ai_plan().accelerator == "DmlExecutionProvider":
+        found = dxgi.adapters()
+        if found:
+            # uso e temperatura só existem para NVIDIA (nvidia-smi): casa pelo nome quando ele é único nas duas listas
+            names = [a["name"] for a in found]
+            smi = {u.get("name"): u for u in usage.values()}
+            out = []
+            for a in found:
+                u = smi.get(a["name"], {}) if a["vendor"] == "nvidia" and names.count(a["name"]) == 1 and \
+                    sum(1 for x in usage.values() if x.get("name") == a["name"]) == 1 else {}
+                out.append({"index": a["index"], "name": a["name"], "vendor": a["vendor"],
+                            "mem_total_mb": a["vram_mb"] or u.get("mem_total_mb"), "mem_used_mb": u.get("mem_used_mb"),
+                            "util": u.get("util"), "temp_c": u.get("temp_c")})
+            return out
     out = []
     for i, g in enumerate(inventory()["nvidia"]):
         u = usage.get(i, {})
-        out.append({"index": i, "name": u.get("name") or g.get("name", f"Placa {i}"),
+        out.append({"index": i, "name": u.get("name") or g.get("name", f"Placa {i}"), "vendor": "nvidia",
                     "mem_total_mb": u.get("mem_total_mb") or g.get("memory_mb"), "mem_used_mb": u.get("mem_used_mb"),
                     "util": u.get("util"), "temp_c": u.get("temp_c")})
     return out
@@ -1186,10 +1205,11 @@ def _ai_gpus() -> list[dict]:
 @app.get("/api/ai/settings")
 def get_ai_settings(_=need("dashboard.view")):
     env = __import__("os").environ
+    p = ai_plan()
     return {**desempenho.get(), "models": list(desempenho.MODELS),
             "env_model": bool(env.get("VMS_DETECTOR_MODEL")),
             "env_gpus": bool(config.AI_GPUS), "env_workers": bool(config.AI_WORKERS),
-            "accelerator": ai_plan().accelerator, "available_gpus": _ai_gpus()}
+            "accelerator": p.accelerator, "devices_in_use": p.devices, "available_gpus": _ai_gpus()}
 
 
 @app.put("/api/ai/settings")

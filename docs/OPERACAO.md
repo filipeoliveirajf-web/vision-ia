@@ -146,6 +146,9 @@ Tela inicial do ambiente Cliente. Atualiza sozinha (intervalo definido pelo admi
 - **Personalizar** (permissão *Configurações do servidor*): indicadores, ordem, painéis, intervalo de atualização, período padrão e câmeras favoritas. A configuração fica no servidor e vale para todas as estações; é registrada na auditoria.
 - A latência é medida pela própria estação (3 chamadas ao servidor) e o aviso de relógio aparece se a diferença passar de 2 s.
 - Temperatura e GPU só aparecem quando o sistema operacional/placa informam (NVIDIA via `nvidia-smi`); caso contrário mostram "indisponível".
+- **Desempenho da IA → Placas de vídeo da IA** lista as placas de qualquer fabricante (NVIDIA, AMD, Intel) com o número
+  que o acelerador usa. Sem escolha salva, a IA usa a placa com mais memória de vídeo. Para conferir a lista no
+  servidor: na pasta do programa, `python\python.exe -m app.dxgi`.
 
 ## Perfis e permissões personalizados (Usuários)
 
