@@ -106,6 +106,7 @@ if command -v mcs >/dev/null; then
     mcs -target:exe -platform:x64 -codepage:utf8 -optimize+ -nologo -nostdlib -noconfig \
         -r:"$REF/mscorlib.dll" -r:"$REF/System.dll" -r:"$REF/System.ServiceProcess.dll" \
         -win32icon:"$STAGE/vision-ia.ico" -out:"$STAGE/servico/VisionIA-Servico.exe" "$BUILD/ServicoVisionIA.cs"
+    "$ROOT/installer/assinar.sh" "$STAGE/servico/VisionIA-Servico.exe"
 else
     echo "AVISO: mcs (mono-mcs) não encontrado; sem o programa (abre no Edge/Chrome), sem o instalador do Cliente e sem o Serviço do Windows (usa a tarefa agendada)."
 fi
@@ -120,7 +121,9 @@ BOOTSHA=$(sha256sum "$STAGE/programa/MicrosoftEdgeWebview2Setup.exe" 2>/dev/null
 # 8) Instalador
 { printf '\xEF\xBB\xBF'; cat installer/vision-ia.nsi; } > "$BUILD/vision-ia.nsi"
 OUT="$ROOT/dist/VisionIA-Servidor-Setup-$VERSION.exe"
-makensis -V2 -DVERSION="$VERSION" -DSTAGE="$STAGE" -DOUTFILE="$OUT" "$BUILD/vision-ia.nsi"
+SIGNDEF=(); [ -n "${VMS_ASSINATURA_PFX:-}" ] && SIGNDEF=(-DASSINAR="$ROOT/installer/assinar.sh")
+makensis -V2 "${SIGNDEF[@]}" -DVERSION="$VERSION" -DSTAGE="$STAGE" -DOUTFILE="$OUT" "$BUILD/vision-ia.nsi"
+"$ROOT/installer/assinar.sh" "$OUT"
 ls -la "$OUT"
 sha256sum "$OUT" | tee "$OUT.sha256"
 

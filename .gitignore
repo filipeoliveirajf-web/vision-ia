@@ -12,3 +12,8 @@ dist/
 chave_privada.pem
 *.vlic
 fornecedor*/
+
+# Certificado de assinatura de código (nunca no repositório)
+*.pfx
+*.p12
+dist-teste-assinatura/

@@ -79,7 +79,7 @@ Precisa do FFmpeg no sistema (`apt install ffmpeg`).
 ## 4. Montar os instaladores (versões fixas)
 
 ```bash
-sudo apt install nsis unzip mono-mcs libmono-system-windows-forms4.0-cil   # makensis e compilador C#
+sudo apt install nsis unzip osslsigncode mono-mcs libmono-system-windows-forms4.0-cil   # makensis, assinatura e compilador C#
 python3.13 -m venv .venv && .venv/bin/pip install --require-hashes -r requirements-dev.lock
 ./installer/build_windows.sh        # dist/VisionIA-Servidor-Setup-<versão>.exe e VisionIA-Cliente-Setup-<versão>.exe
 ./installer/build_gerador.sh        # Gerador de Licenças (uso do fornecedor)
@@ -105,6 +105,38 @@ A CI (`.github/workflows/windows-installer.yml`) monta tudo a cada envio, public
 junto dos instaladores e testa num Windows de verdade: instala a 1.2.0, cadastra e grava, atualiza por cima com a
 versão nova e confere dados, gravações e o hash de cada arquivo instalado; depois testa gravação, analíticos, placas,
 processo de IA, parada do serviço, Cliente, janela própria, HTTPS e desinstalação.
+
+### Assinatura de código (Authenticode)
+
+Sem assinatura, o Windows mostra "editor desconhecido" ao abrir os instaladores, e alguns antivírus desconfiam deles.
+Com o certificado de assinatura de código da empresa (`.pfx`, emitido por uma autoridade como DigiCert ou Sectigo,
+de preferência do tipo EV), a montagem assina:
+
+- os programas do Vision IA: Cliente, Serviço do Windows e Gerador de Licenças;
+- os instaladores e o desinstalador de cada um.
+
+Os programas de terceiros (Python, FFmpeg) vão como vieram.
+
+```bash
+export VMS_ASSINATURA_PFX=/caminho/certificado.pfx VMS_ASSINATURA_SENHA='...'
+export VMS_ASSINATURA_OBRIGATORIA=1     # versão para clientes: para a montagem se faltar o certificado
+./installer/build_windows.sh
+```
+
+Cada assinatura leva carimbo de tempo (DigiCert, ou o servidor em `VMS_ASSINATURA_CARIMBO`), então continua válida
+depois que o certificado vencer.
+
+**Na CI:** cadastre em *Settings → Secrets and variables → Actions* dois segredos:
+
+- `ASSINATURA_PFX_BASE64`: o `.pfx` em base64, gerado com `base64 -w0 certificado.pfx`;
+- `ASSINATURA_SENHA`: a senha do `.pfx`.
+
+Sem eles, os instaladores saem sem assinatura e a CI avisa. A cada envio, a CI testa o caminho inteiro com um
+certificado temporário, numa cópia que não é publicada: assina um instalador pequeno, instala no Windows e confere a
+assinatura do instalador e do desinstalador.
+
+A chave do certificado **nunca** vai para o repositório. `installer/assinar.sh` só lê o caminho e a senha das
+variáveis acima.
 
 ## HTTPS
 

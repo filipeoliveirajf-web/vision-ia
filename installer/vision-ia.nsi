@@ -31,6 +31,11 @@ SetCompressorDictSize 64
 
 Name "${PRODUCT}"
 OutFile "${OUTFILE}"
+
+; Assinatura do desinstalador (installer/assinar.sh, só com o certificado da empresa: -DASSINAR=...)
+!ifdef ASSINAR
+  !uninstfinalize '"${ASSINAR}" "%1"' = 0
+!endif
 InstallDir "$PROGRAMFILES64\${APP}"
 InstallDirRegKey HKLM "${UNINST_KEY}" "InstallLocation"
 RequestExecutionLevel admin

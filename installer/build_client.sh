@@ -36,6 +36,7 @@ mcs -target:winexe -platform:x64 -codepage:utf8 -optimize+ -nologo -nostdlib -no
     -r:"$REF/System.Drawing.dll" \
     -r:"$WV2/lib/net462/Microsoft.Web.WebView2.Core.dll" -r:"$WV2/lib/net462/Microsoft.Web.WebView2.WinForms.dll" \
     -win32icon:"$STAGE/vision-ia.ico" -resource:"$BUILD/logo.png",logo.png -out:"$STAGE/VisionIA-Cliente.exe" "$BUILD/VisionIACliente.cs" "$BUILD/JanelaApp.cs" "$BUILD/Certificado.cs"
+"$ROOT/installer/assinar.sh" "$STAGE/VisionIA-Cliente.exe"
 cp "$WV2/lib/net462/Microsoft.Web.WebView2.Core.dll" "$WV2/lib/net462/Microsoft.Web.WebView2.WinForms.dll" \
    "$WV2/runtimes/win-x64/native/WebView2Loader.dll" "$STAGE/"
 # Instalador do WebView2 Runtime (só roda se o Windows ainda não tiver; o Windows 11 já vem com ele)
@@ -52,6 +53,8 @@ BOOTSHA=$(sha256sum "$STAGE/MicrosoftEdgeWebview2Setup.exe" 2>/dev/null | cut -d
 { printf '\xEF\xBB\xBF'; cat client/vision-ia-cliente.nsi; } > "$BUILD/vision-ia-cliente.nsi"
 OUT="$ROOT/dist/VisionIA-Cliente-Setup-$VERSION.exe"
 BOOTDEF=""; [ -s "$STAGE/MicrosoftEdgeWebview2Setup.exe" ] && BOOTDEF="-DWV2BOOT"
-makensis -V2 $BOOTDEF -DVERSION="$VERSION" -DSTAGE="$STAGE" -DOUTFILE="$OUT" "$BUILD/vision-ia-cliente.nsi"
+SIGNDEF=(); [ -n "${VMS_ASSINATURA_PFX:-}" ] && SIGNDEF=(-DASSINAR="$ROOT/installer/assinar.sh")
+makensis -V2 $BOOTDEF "${SIGNDEF[@]}" -DVERSION="$VERSION" -DSTAGE="$STAGE" -DOUTFILE="$OUT" "$BUILD/vision-ia-cliente.nsi"
+"$ROOT/installer/assinar.sh" "$OUT"
 ls -la "$OUT"
 sha256sum "$OUT" | tee "$OUT.sha256"

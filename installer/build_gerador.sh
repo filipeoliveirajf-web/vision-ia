@@ -29,6 +29,7 @@ mcs -target:winexe -platform:anycpu -codepage:utf8 -optimize+ -nologo -nostdlib 
     -r:"$REF/mscorlib.dll" -r:"$REF/System.dll" -r:"$REF/System.Core.dll" -r:"$REF/System.Numerics.dll" \
     -r:"$REF/System.Windows.Forms.dll" -r:"$REF/System.Drawing.dll" \
     -win32icon:"$BUILD/gerador.ico" -resource:"$BUILD/logo.png",logo.png -out:"$EXE" "$BUILD/GeradorLicencas.cs"
+"$ROOT/installer/assinar.sh" "$EXE"
 { printf '\xEF\xBB\xBF'; sed 's/$/\r/' gerador/LEIA-ME.txt; } > "$STAGE/LEIA-ME.txt"
 
 OUT="$ROOT/dist/VisionIA-Gerador-de-Licencas.zip"
