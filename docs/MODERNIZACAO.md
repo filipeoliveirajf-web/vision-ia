@@ -630,3 +630,13 @@ para o FFmpeg LGPL de Linux, gera a amostra, exporta e converte de verdade — p
 do Windows, um passo novo roda o *Testar aceleração* (a amostra precisa ser gerada), exporta 6 s com data e hora
 (conferindo H.264 com o `ffprobe`) e pede a versão compatível de um trecho; no Docker, confere a versão do FFmpeg e
 gera a amostra sem libx264.
+
+**Resultado na CI (16/12/2026):**
+
+- Windows, com o FFmpeg do instalador: *Testar aceleração* gerou a amostra com `libopenh264` (antes não gerava).
+  CUDA, Quick Sync, D3D11 e DXVA2 foram testados e reprovados, como esperado numa máquina sem placa de vídeo, com o
+  motivo do FFmpeg. A exportação de 6 s com data e hora saiu em H.264 (130 KB) e a versão compatível de um trecho
+  saiu com 72 KB.
+- Contadores de placa de vídeo: a consulta PDH abriu os três contadores. Foram lidas 45 instâncias de motor, e o LUID
+  casou com o adaptador listado pelo DXGI.
+- Docker: FFmpeg `n8.1.4-24-ge1b5b997de` dentro da imagem; a amostra H.264 foi gerada com `libopenh264`, sem libx264.
