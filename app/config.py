@@ -63,6 +63,10 @@ PORT = int(os.environ.get("VMS_PORT", "8080"))
 # HTTPS (Etapa 7): por padrão o servidor atende HTTP na PORT (clientes antigos) e HTTPS nesta porta. Veja app/tls.py.
 HTTPS_PORT = int(os.environ.get("VMS_HTTPS_PORT", "8443"))
 
+# Câmeras: segundos sem resposta da câmera até o FFmpeg desistir da conexão (a queda aparece ~5 s depois).
+# Menos = queda percebida antes, com risco de falso alarme em rede ruim; entre 3 e 60.
+CAMERA_TIMEOUT_S = min(60.0, max(3.0, float(os.environ.get("VMS_CAMERA_TIMEOUT_S", "10"))))
+
 # Gravação
 SEGMENT_SECONDS = int(os.environ.get("VMS_SEGMENT_SECONDS", "300"))
 RETENTION_DAYS = int(os.environ.get("VMS_RETENTION_DAYS", "15"))

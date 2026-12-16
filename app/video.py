@@ -15,7 +15,7 @@ import cv2
 import numpy as np
 
 from . import config, hardware, vigia
-from .recorder import NO_WINDOW, _ffmpeg_input_args
+from .recorder import NO_WINDOW, _ffmpeg_input_args, timeout_args
 from .winjob import kill_on_close_job
 
 log = logging.getLogger("vms.video")
@@ -32,11 +32,7 @@ _HW_FAILED: set[str] = set()
 def _probe_args(url: str) -> list[str]:
     args = [config.FFPROBE, "-v", "error", "-select_streams", "v:0",
             "-show_entries", "stream=width,height,codec_name", "-of", "json"]
-    if url.startswith("rtsp"):
-        args += ["-rtsp_transport", "tcp", "-timeout", "10000000"]
-    elif url.startswith(("http", "rtmp")):
-        args += ["-rw_timeout", "10000000"]
-    return args + [url]
+    return args + timeout_args(url) + [url]
 
 
 def probe(url: str) -> tuple[dict | None, str]:

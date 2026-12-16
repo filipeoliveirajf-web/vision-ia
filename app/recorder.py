@@ -20,12 +20,20 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _assign_to_job = kill_on_close_job()
 
 
+def timeout_args(url: str) -> list[str]:
+    """Tempo sem resposta da câmera até o FFmpeg desistir (VMS_CAMERA_TIMEOUT_S), em microssegundos."""
+    us = str(int(config.CAMERA_TIMEOUT_S * 1_000_000))
+    if url.startswith("rtsp"):
+        return ["-rtsp_transport", "tcp", "-timeout", us]
+    if url.startswith(("http", "rtmp")):
+        return ["-rw_timeout", us]
+    return []
+
+
 def _ffmpeg_input_args(url: str) -> list[str]:
     args = ["-hide_banner", "-loglevel", "error"]
-    if url.startswith("rtsp"):
-        args += ["-rtsp_transport", "tcp", "-timeout", "10000000"]
-    elif url.startswith(("http", "rtmp")):
-        args += ["-rw_timeout", "10000000"]
+    if url.startswith(("rtsp", "http", "rtmp")):
+        args += timeout_args(url)
     else:  # arquivo local (útil para demonstrações)
         args += ["-re", "-stream_loop", "-1"]
     return args + ["-fflags", "+genpts", "-i", url]

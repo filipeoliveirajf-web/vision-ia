@@ -135,6 +135,7 @@ menor, e a gravação usa o principal. Isso economiza muito processamento.
 | `VMS_RETENTION_DAYS` | 15 | Dias de gravação guardados |
 | `VMS_MAX_STORAGE_GB` | 0 (sem limite) | Apaga as gravações mais antigas ao passar do limite |
 | `VMS_SEGMENT_SECONDS` | 300 | Duração de cada arquivo de gravação |
+| `VMS_CAMERA_TIMEOUT_S` | 10 | Segundos sem resposta da câmera até desistir da conexão (3 a 60). A queda aparece no painel ~5 s depois: menos é mais rápido, com risco de falso alarme em rede ruim |
 | `VMS_EVENT_RETENTION_DAYS` | 180 | Dias de eventos, imagens e passagens de placas (cada empresa pode ter o próprio prazo) |
 | `VMS_COUNT_RETENTION_DAYS` | 400 | Dias de contagens de fluxo |
 | `VMS_AUDIT_RETENTION_DAYS` | 730 | Dias da trilha de auditoria |

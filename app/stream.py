@@ -281,7 +281,7 @@ class MainStream:
                     (self.folder / day).mkdir(parents=True, exist_ok=True)
                     state["day"] = day
             ref = self.last_data if self.last_data > self.started else self.started
-            if time.time() - ref > 25:
+            if time.time() - ref > config.CAMERA_TIMEOUT_S + 15:  # conexão aberta, mas sem vídeo (padrão 25 s)
                 self._stderr.append("a câmera parou de enviar vídeo")
                 vigia.em_segundo_plano(self._end_process)
                 return False

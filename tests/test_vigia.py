@@ -151,3 +151,36 @@ def test_threads_por_fluxo_de_gravacao(monkeypatch, tmp_path):
     finally:
         for s in ss:
             s.stop()
+
+
+def test_tempo_sem_resposta_da_camera_configuravel(monkeypatch):
+    """VMS_CAMERA_TIMEOUT_S: o FFmpeg desiste de uma câmera que não responde nesse tempo (queda percebida antes)."""
+    import socket
+    import subprocess
+    import time
+
+    from app import config, recorder, video
+
+    assert config.CAMERA_TIMEOUT_S == 10.0  # padrão: o mesmo de antes
+    assert recorder.timeout_args("rtsp://x/1") == ["-rtsp_transport", "tcp", "-timeout", "10000000"]
+    monkeypatch.setattr(config, "CAMERA_TIMEOUT_S", 3.0)
+    assert recorder.timeout_args("http://x/1") == ["-rw_timeout", "3000000"]
+    assert "3000000" in video._probe_args("rtsp://x/1")
+    assert recorder.timeout_args("/arquivo.mp4") == []
+    args = recorder._ffmpeg_input_args("rtsp://127.0.0.1:1/x")
+    assert args[args.index("-timeout") + 1] == "3000000"
+
+    # Câmera que aceita a conexão e nunca responde: o FFmpeg desiste em ~3 s (antes, 10 s fixos)
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    port = srv.getsockname()[1]
+    try:
+        t0 = time.monotonic()
+        p = subprocess.run([config.FFMPEG, *recorder._ffmpeg_input_args(f"rtsp://127.0.0.1:{port}/x"), "-f", "null", "-"],
+                           capture_output=True, timeout=30)
+        took = time.monotonic() - t0
+    finally:
+        srv.close()
+    assert p.returncode != 0
+    assert 2.0 <= took < 8.0, took
