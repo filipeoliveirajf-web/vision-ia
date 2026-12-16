@@ -229,6 +229,9 @@ def extract_frame(cid: int, ts: float, width: int = 0, stamp: bool = False, cam_
         _frame_slots.release()
         if stamp:
             _cleanup_stamp(job)
+    if r.returncode == 0 and not r.stdout:
+        # o instante pedido fica depois do fim real do arquivo (trecho mais curto que o registrado)
+        raise HTTPException(404, "Sem gravação neste horário")
     if r.returncode != 0 or not r.stdout:
         raise HTTPException(500, "Não foi possível tirar a imagem da gravação: "
                             + (r.stderr.decode(errors="ignore").strip().splitlines() or ["sem imagem"])[-1][:200])
@@ -265,10 +268,27 @@ class ExportIn(BaseModel):
     source: str = "local"     # local (Vision IA) / dvr (gravador)
 
 
+def _duration(path: Path) -> float | None:
+    """Duração real de um arquivo gravado (ffprobe); None se não deu para ler."""
+    try:
+        r = subprocess.run([config.FFPROBE, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
+                            str(path)], capture_output=True, text=True, timeout=15, creationflags=NO_WINDOW)
+        return float(r.stdout.strip())
+    except (subprocess.TimeoutExpired, ValueError, OSError):
+        return None
+
+
 def _local_clip(cid: int, start: float, end: float, out: Path, stamp: bool, h264: bool, cam_name: str):
     segs = db.query("SELECT * FROM recordings WHERE camera_id = ? AND COALESCE(end_ts, start_ts + ?) > ? "
                     "AND start_ts < ? ORDER BY start_ts", (cid, config.SEGMENT_SECONDS, start, end))
     segs = [s for s in segs if (config.RECORDINGS_DIR / s["path"]).exists()]
+    # O fim registrado vem da data do arquivo; se o corte começa no meio do primeiro trecho, confere a duração
+    # real (cópia sem preservar datas): senão a cópia direta sairia com imagens de outro horário.
+    while segs and start > segs[0]["start_ts"]:
+        real = _duration(config.RECORDINGS_DIR / segs[0]["path"])
+        if real is None or segs[0]["start_ts"] + real > start:
+            break
+        segs.pop(0)
     if not segs:
         raise HTTPException(404, f"{cam_name}: sem gravação nesse intervalo")
     offset = max(0.0, start - segs[0]["start_ts"])
@@ -301,6 +321,9 @@ def _local_clip(cid: int, start: float, end: float, out: Path, stamp: bool, h264
     finally:
         lst.unlink(missing_ok=True)
         _cleanup_stamp(job)
+    if r.returncode == 0 and (not out.exists() or out.stat().st_size < 2048):
+        out.unlink(missing_ok=True)       # o intervalo fica depois do fim real dos arquivos
+        raise HTTPException(404, f"{cam_name}: sem gravação nesse intervalo")
     if r.returncode != 0 or not out.exists() or out.stat().st_size < 2048:
         out.unlink(missing_ok=True)
         raise HTTPException(500, f"{cam_name}: falha ao exportar ({(r.stderr or 'arquivo sem vídeo').strip()[-200:]})")

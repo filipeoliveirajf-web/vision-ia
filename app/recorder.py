@@ -43,24 +43,41 @@ def _index_cam_dir(cam_dir, full: bool = False):
     current: dict[str, tuple[float, int]] = {}
     rows = []
     for day in (d for d in cam_dir.iterdir() if d.is_dir() and (full or d.name in recent)):
+        files = []
         for f in day.glob("*.mp4"):
             try:
-                start = datetime.strptime(f.parent.name + f.stem, "%Y%m%d%H%M%S").timestamp()
-                st = f.stat()
+                files.append((datetime.strptime(f.parent.name + f.stem, "%Y%m%d%H%M%S").timestamp(), f, f.stat()))
             except (ValueError, FileNotFoundError):
                 continue
+        files.sort(key=lambda x: x[0])
+        for i, (start, f, st) in enumerate(files):
             rel = f.relative_to(config.RECORDINGS_DIR).as_posix()
             sig = (st.st_mtime, st.st_size)
             if day.name in recent:
                 current[rel] = sig
             if full or known.get(rel) != sig:
-                rows.append((cam_id, rel, start, st.st_mtime, st.st_size))
+                nxt = files[i + 1][0] if i + 1 < len(files) else None
+                rows.append((cam_id, rel, start, segment_end(start, st.st_mtime, nxt), st.st_size))
     _indexed[cam_id] = current   # o que saiu de "hoje/ontem" deixa de ocupar memória
     if rows:
         with db.transaction() as c:
             c.executemany(
                 """INSERT INTO recordings (camera_id, path, start_ts, end_ts, size) VALUES (?,?,?,?,?)
                    ON CONFLICT(path) DO UPDATE SET end_ts=excluded.end_ts, size=excluded.size""", rows)
+
+
+def segment_end(start: float, mtime: float, next_start: float | None = None) -> float:
+    """Fim de um trecho gravado: a data de modificação do arquivo, limitada ao que o gravador produz.
+
+    A data de modificação deixa de ser o fim real quando a pasta de gravações é copiada para outro disco
+    sem preservar as datas (ou o relógio do computador mudou): um trecho de 5 minutos passaria a "durar"
+    horas na linha do tempo e um pedido de imagem nesse intervalo cairia depois do fim do arquivo. O
+    trecho nunca passa do início do seguinte nem do dobro do tamanho configurado.
+    """
+    end = min(max(mtime, start), start + 2 * config.SEGMENT_SECONDS)
+    if next_start is not None and next_start > start:
+        end = min(end, next_start)
+    return end
 
 
 def index_recordings(full: bool = False):

@@ -158,3 +158,34 @@ def test_export_validation(app_client, pb):
     rows = audit if isinstance(audit, list) else audit.get("rows", audit.get("items", []))
     assert any(a.get("action") == "captura_exportada" for a in rows)
     assert json.dumps(rows)  # serializável
+
+
+def test_data_do_arquivo_nao_estica_o_trecho(app_client, pb):
+    """Arquivo copiado sem preservar a data (data de modificação = agora): o índice não estica o trecho de
+    12 s até agora e um instante depois do fim real responde 404, não 500 (antes: falha intermitente)."""
+    from app import config, db, recorder
+
+    login(app_client, *ADMIN)
+    c1 = pb["cams"][1]
+    recorder._last_cam_index.pop(c1, None)
+    recorder.index_camera(c1, 0)                    # o índice de fundo roda a qualquer momento
+    seg = db.one("SELECT start_ts, end_ts FROM recordings WHERE camera_id = ?", (c1,))
+    assert seg["end_ts"] - seg["start_ts"] <= 2 * config.SEGMENT_SECONDS
+    r = app_client.get("/api/playback/frame", params={"camera_id": c1, "ts": pb["start"] + 200})
+    assert r.status_code == 404, r.text             # dentro do trecho registrado, depois do fim do arquivo
+    r = app_client.post("/api/playback/export", json={"cameras": [c1], "start": pb["start"] + 200,
+                                                      "end": pb["start"] + 210, "stamp": False})
+    assert r.status_code == 404, r.text
+    r = app_client.get("/api/playback/frame", params={"camera_id": c1, "ts": pb["start"] + 3})
+    assert r.status_code == 200
+
+
+def test_fim_do_trecho_limitado():
+    from app import config
+    from app.recorder import segment_end
+
+    s = 1_000_000.0
+    assert segment_end(s, s + 300) == s + 300                          # caso normal: a data do arquivo
+    assert segment_end(s, s + 86400) == s + 2 * config.SEGMENT_SECONDS  # cópia sem preservar a data
+    assert segment_end(s, s + 86400, s + 300) == s + 300              # nunca passa do trecho seguinte
+    assert segment_end(s, s - 50) == s                                 # relógio para trás
