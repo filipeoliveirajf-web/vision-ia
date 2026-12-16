@@ -91,8 +91,14 @@ facial são **correspondências candidatas** sujeitas a validação humana, nunc
   isolamento entre empresas e setores, cifra das senhas das câmeras, licença (adulteração, outra
   instalação, módulos, vencimento, limites), central de eventos, LPR, política LGPD, relatórios
   PDF/Excel/CSV, métricas, backup/restauração, HTTPS.
-- GitHub Actions: testes → imagem Docker (sobe o contêiner e confere login, licença, métricas e
-  healthcheck) → instaladores Windows → teste no Windows real (instala, grava, roda a IA, abre a
+- `scripts/teste_integracao.py`: o sistema inteiro de ponta a ponta (supervisor, servidor, processo de IA, FFmpeg,
+  câmeras simuladas) com falhas provocadas — câmera cai, FFmpeg da gravação morre, processo de IA morre, servidor
+  morre — medindo a recuperação e os buracos na gravação. Roda na CI a cada envio.
+- `scripts/teste_estabilidade.py`: muitas câmeras por horas (gravação com limite de espaço, mosaicos, analíticos,
+  telas) medindo vazamentos, buracos na gravação e tempo de resposta. `scripts/teste_carga.py`: até quantas câmeras
+  o servidor aguenta. Resultados em [desempenho/README.md](desempenho/README.md).
+- GitHub Actions: testes e teste de integração → imagem Docker (sobe o contêiner e confere login, licença,
+  métricas e healthcheck) → instaladores Windows → teste no Windows real (instala, grava, roda a IA, abre a
   janela do programa e o Cliente, desinstala).
 
 
@@ -104,6 +110,12 @@ facial são **correspondências candidatas** sujeitas a validação humana, nunc
 - Código de saída **75** = "reinicie-me": o servidor sai com ele depois de um reinício pedido pelo painel; o supervisor
   (`vision_ia.py`) sobe de novo sem aumentar a espera e sem contar como falha. Código 0 encerra o supervisor.
 - O supervisor define `VISIONIA_SUPERVISED=1` para o servidor, que assim sabe que o reinício será atendido.
+- Queda do servidor: o supervisor sobe de novo em 1 s na primeira queda; quedas seguidas esperam 5, 10, 20... até
+  5 min (`restart_delay`). Os filhos (FFmpeg, processo de IA) levam a marca do servidor que os criou
+  (`VISIONIA_PROCESSO_DONO`, número e início do processo); ao subir, o servidor encerra os que são de um servidor
+  que não existe mais (`app/winjob.py`). No Windows, o job do processo já encerra os filhos junto.
+- Parada: as atualizações em tempo real (central de eventos) são encerradas assim que a parada começa e o servidor
+  espera no máximo 5 s pelos pedidos em andamento (`GRACEFUL_SHUTDOWN`); depois fecha câmeras, banco e IA em ordem.
 - `auto_rollback` (em `vision_ia.py`) restaura a versão anterior depois de 2 quedas seguidas de uma atualização ainda não
   confirmada (confirmação = 2 minutos no ar).
 

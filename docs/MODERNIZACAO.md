@@ -34,7 +34,7 @@ Evolui, em etapas e com compatibilidade:
 4. **Etapa 7 — licenciamento e segurança**: distribuição de câmeras/módulos dentro da licença pelo
    administrador (o total continua exigindo arquivo assinado pelo fornecedor), HTTPS por padrão com
    fixação do certificado no Cliente, revisão LGPD, teste de restauração.
-5. **Etapas 8 e 9**: testes de integração e carga, instaladores.
+5. **Etapas 8 e 9**: testes de integração e carga (Etapa 8 concluída), instaladores.
 
 ## Etapa 4 — Motor de vídeo (concluída)
 
@@ -378,4 +378,91 @@ testes e `docs/`.
   mapa de dados).
 - "Fazer backup agora" não roda o teste de restauração sozinho (o botão fica ao lado).
 - O segundo servidor (HTTPS) usa uma função interna do uvicorn: fixar a versão na Etapa 9.
-- Etapa 8: investigar `test_reproducao` (500 em vez de 404, visto uma vez).
+- Etapa 8: investigar `test_reproducao` (500 em vez de 404, visto uma vez) — resolvido na Etapa 8.
+
+## Etapa 8 — Testes de integração e desempenho (concluída)
+
+### O que mudou
+
+- **Teste de integração do sistema inteiro** (`scripts/teste_integracao.py`). Sobe o Vision IA como na
+  instalação (supervisor → servidor → processo de IA e FFmpeg) com câmeras simuladas, confere o que o
+  operador usa (HTTP e HTTPS com o certificado anunciado, cadastro, ao vivo, analítico com evento e imagem,
+  atualização em tempo real, gravação, imagem da gravação, exportação, marcador, backup com teste de
+  restauração, parada sem processos órfãos) e **provoca falhas** medindo a recuperação: câmera cai e volta,
+  FFmpeg da gravação morre, processo de IA morre, servidor morre sem aviso. Os buracos na gravação são
+  medidos pela duração real dos arquivos. Roda na CI a cada envio (passo novo no Linux, relatório anexado).
+- **Teste de estabilidade** (`scripts/teste_estabilidade.py`): 128 câmeras por 60 minutos com limite de
+  espaço, mosaicos ao vivo, analíticos e as telas consultando a API; mede memória, threads, arquivos
+  abertos, processador, buracos na gravação, tempo de resposta e o espaço contra o limite.
+- **Defeitos encontrados pelos testes e corrigidos**:
+  - **Limpeza por espaço nunca rodava** sem marcadores *manter* (desde a 0.13.0): a consulta tinha um erro
+    de SQL que a manutenção engolia. Com limite de espaço ou disco quase cheio, as gravações cresciam até o
+    disco encher e a gravação parar (no teste de 128 câmeras: 22 GB com limite de 12 GB em 25 minutos).
+    Agora apaga as mais antigas (as protegidas por último) e o painel mostra *limpeza das gravações com
+    erro* ou *gravações acima do limite* se algo assim voltar a acontecer.
+  - **Gravadores órfãos depois de uma queda do servidor** (Linux/Docker): o FFmpeg continuava rodando e o
+    servidor novo abria outro, ficando dois gravadores por câmera. Cada processo filho leva a marca do
+    servidor que o criou (`VISIONIA_PROCESSO_DONO`); ao subir, o servidor encerra os de servidores que já não
+    existem (FFmpeg recebe o pedido de parada antes, para fechar o segmento). No Windows o *job* do sistema
+    já fazia isso; a limpeza fica como segunda proteção.
+  - **Supervisor demorava** 5 a 10 s para subir o servidor depois da primeira queda: agora 1 s, e espera
+    crescente (5 s, 10 s… até 5 min) só para quedas seguidas. Servidor de volta em 3,8 s (antes 12,6 s);
+    câmeras gravando 6,8 s depois da queda (antes 15,6 s).
+  - **Parada do serviço travava** enquanto uma estação tinha a central de eventos aberta (a conexão em tempo
+    real nunca terminava). Agora as notificações em tempo real são fechadas na hora e conexões em andamento
+    têm até 5 s.
+  - **Reprodução com falha intermitente** (`test_reproducao`, 500 em vez de 404): o fim de cada trecho
+    gravado vinha da data do arquivo, que podia "esticar" o trecho por horas e apontar a imagem e a
+    exportação para o arquivo errado. Agora o fim é limitado pelo início do trecho seguinte e pela duração
+    máxima de um segmento, e a exportação descarta trechos que terminam antes do início pedido.
+
+### Arquivos
+
+Novos: `scripts/teste_integracao.py`, `scripts/teste_estabilidade.py`, `tests/test_resiliencia.py`,
+`docs/desempenho/teste_integracao_*.{md,json}`, `docs/desempenho/teste_estabilidade_*.{md,json}`.
+Alterados: `app/recorder.py`, `app/reproducao.py`, `app/winjob.py`, `app/main.py`, `app/events.py`,
+`app/manutencao.py`, `vision_ia.py`, `tests/test_reproducao.py`, `.github/workflows/windows-installer.yml`,
+`docs/desempenho/README.md`, `docs/ARQUITETURA.md`, `docs/OPERACAO.md`.
+
+### Compatibilidade
+
+- Nada muda no banco, na configuração, nas licenças nem na interface. Gravações já indexadas com o fim
+  "esticado" são corrigidas na próxima reindexação; as novas já entram certas.
+- A limpeza por espaço passa a funcionar: em instalações com `VMS_MAX_STORAGE_GB` ou disco quase cheio, a
+  primeira manutenção depois da atualização pode apagar de uma vez as gravações acima do limite (as mais
+  antigas primeiro, as protegidas por último), que é o comportamento configurado.
+- A marca nos processos filhos é só uma variável de ambiente; FFmpeg e o processo de IA não mudam.
+
+### Testes realizados
+
+- `pytest`: suíte completa, **313 testes passando**, com 9 novos: fim do trecho gravado limitado (data do
+  arquivo não estica o trecho; limite pelo trecho seguinte), gravador de um servidor que caiu é encerrado ao
+  subir, marca herdada pelos processos filhos, supervisor volta em 1 s na primeira queda e espera crescente
+  depois, **parada com 3 estações na central de eventos** (servidor real, < 15 s e sem estouro do tempo de
+  parada), limite de espaço apaga as mais antigas (com e sem marcador *manter*; falha sem a correção) e erro
+  da limpeza aparecendo no painel.
+- **Teste de integração** (`scripts/teste_integracao.py`, 4 câmeras, [relatório](desempenho/teste_integracao_20261216_0113.md)):
+  13 verificações passando. Câmera caída percebida em 14,6 s e gravando 4,6 s depois da volta; gravador
+  novo em 2 s; processo de IA novo em 1,5 s sem interromper ao vivo e gravação; servidor de volta em 3,8 s,
+  câmeras gravando 6,8 s depois da queda, sessão do operador mantida e um gravador por câmera; parada em
+  0,7 s sem órfãos. Passa a rodar na CI.
+- **Teste de estabilidade** (`scripts/teste_estabilidade.py`, [relatório](desempenho/teste_estabilidade_20261216_0253.md)):
+  128 câmeras por 60 minutos, todas as verificações passando: 128 no ar e gravando o tempo todo, um gravador
+  por câmera, nenhum buraco na gravação, limite de espaço de 12 GB respeitado (máximo 12,3 GB), memória do
+  servidor 629 → 652 MB (+27 MB/h), IA estável em 231 MB, threads e arquivos abertos estáveis, API com p95
+  entre 47 e 305 ms e nenhum erro, parada em 1 s. Detalhes em [desempenho](desempenho/README.md).
+- Computador de desenvolvimento: 4 núcleos, 15,7 GB, sem placa de vídeo; câmeras simuladas pelo mediamtx.
+
+### Pendências desta etapa (para as próximas)
+
+- Medir no servidor real (GTX 1660, câmeras Intelbras de verdade): os testes rodaram num computador de
+  desenvolvimento só com processador (4 núcleos), com câmeras simuladas.
+- Queda de câmera é percebida em ~15 s (tempo para declarar o fluxo parado); dá para reduzir se a operação
+  pedir, com risco de falso alarme em rede ruim.
+- O servidor usa ~6–7 threads por câmera (cerca de 870 com 128 câmeras): funciona, mas é o próximo ponto a
+  enxugar se for passar muito de 128 câmeras por servidor.
+- Cliente WebView2 testado só na CI do Windows (não entra no teste de integração no Linux).
+- Fixar a versão do uvicorn na Etapa 9 (o servidor HTTPS usa uma função interna dele).
+- Das etapas anteriores: aviso de certificado no Edge/Chrome sem o Cliente, certificado da empresa fora do
+  backup, apagamento automático de `face_requests`, um processo de IA por placa, autoteste do módulo de
+  veículos.

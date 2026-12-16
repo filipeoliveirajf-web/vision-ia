@@ -234,7 +234,20 @@ busca na rede) e verificações (banco, espaço em disco, leitores de câmera, m
 Se um laço morrer por erro, é **religado sozinho** com espera crescente (5 s, 10 s, 20 s… até 2 min); depois de 5
 falhas seguidas desiste por 10 minutos e gera o alerta técnico *Serviço interno com problema* (e *recuperado* quando
 volta). Um laço **travado** (vivo, sem sinal de vida) só é sinalizado: uma thread do Python não pode ser encerrada à
-força com segurança. Quem reinicia o servidor inteiro quando ele cai é o supervisor do Windows (`vision_ia.py`).
+força com segurança. Quem reinicia o servidor inteiro quando ele cai é o supervisor do Windows (`vision_ia.py`):
+na primeira queda ele sobe o servidor de novo em **1 s** (no teste de integração, as câmeras voltaram a gravar ~7 s
+depois da queda); quedas seguidas esperam 5 s, 10 s, 20 s… até 5 minutos, e a contagem zera depois de 5 minutos no
+ar. Ao subir, o servidor **encerra gravadores FFmpeg e o processo de IA que sobraram da queda anterior** (cada
+processo filho leva a marca do servidor que o criou; só os de um servidor que já não existe são encerrados, e o
+FFmpeg recebe primeiro o pedido de parada para fechar o segmento). No Windows o *job* do sistema já faz isso; a
+limpeza cobre Linux/Docker e qualquer caso em que o *job* falhe. A **parada** do serviço não espera estações com a
+tela aberta: conexões em andamento têm até 5 s para terminar e as notificações em tempo real são fechadas na hora.
+
+**Limite de espaço das gravações.** A manutenção apaga as gravações mais antigas quando o total passa de
+`VMS_MAX_STORAGE_GB` ou quando o disco fica abaixo do mínimo livre (as protegidas por marcador *manter* vão por
+último). Se essa limpeza falhar, o painel mostra *limpeza das gravações com erro* e, se o total passar 15 % do
+limite, *gravações acima do limite* — sinal de que o disco pode encher. (Versões 0.13.0 até esta tinham um erro que
+impedia a limpeza quando não havia marcador *manter*; corrigido na Etapa 8.)
 O painel mostra, para cada serviço: estado, detalhe, religações e tempo ligado; também as **estações conectadas**
 (programa, usuário, endereço), a **rede** (endereços, HTTP/HTTPS, tráfego, tempo da API) e os **alertas técnicos** dos
 últimos 7 dias.

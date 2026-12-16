@@ -1,4 +1,16 @@
-# Teste de carga e dimensionamento
+# Testes de carga, integração e estabilidade
+
+Três testes, cada um com um objetivo (todos sobem uma instância própria do Vision IA, com pasta de dados
+temporária e portas livres, e câmeras simuladas pelo [mediamtx](https://github.com/bluenviron/mediamtx/releases),
+licença MIT):
+
+| Teste | Pergunta que responde | Script |
+|---|---|---|
+| Carga | Até quantas câmeras este servidor aguenta em cada cenário? | `scripts/teste_carga.py` |
+| Integração | O sistema inteiro funciona de ponta a ponta e se recupera sozinho das falhas? | `scripts/teste_integracao.py` |
+| Estabilidade | Com muitas câmeras por horas, algo cresce, vaza, atrasa ou para? | `scripts/teste_estabilidade.py` |
+
+## Teste de carga e dimensionamento
 
 `scripts/teste_carga.py` mede o servidor com quantidades crescentes de câmeras e diz até quantas cada
 cenário aguenta dentro dos limites. **O dimensionamento de uma instalação deve vir desta medição, feita
@@ -114,3 +126,84 @@ comportamento anterior com `VMS_IA_DISTRIBUIR=0`; [com distribuição](teste_car
   trocado antes da entrega por causa dessa medição.
 - No servidor com a GTX 1660, repita com `--prioridades 25,50,25` e compare com `--sem-distribuicao`, e use
   o botão **Medir capacidade** (Desempenho da IA) para ver imagens/s por lote e a memória de vídeo por sessão.
+
+## Teste de integração (Etapa 8)
+
+```
+python scripts/teste_integracao.py --mediamtx C:\ferramentas\mediamtx.exe
+```
+
+Sobe o Vision IA como na instalação (supervisor → servidor → processo de IA e FFmpeg), com 4 câmeras
+simuladas (uma por caminho no mediamtx, para derrubar uma sozinha) e trechos de gravação de 30 s, e
+confere o que o operador usa: servidor em HTTP e HTTPS (certificado igual ao anunciado), cadastro, ao vivo
+direto em todas as câmeras, analítico gerando evento (também pela atualização em tempo real) com a imagem,
+gravação, imagem da gravação e exportação (duração e hash), marcador, backup com teste de restauração e
+parada sem processos órfãos. Depois provoca as falhas de operação e mede a recuperação:
+
+| Falha provocada | O que precisa acontecer |
+|---|---|
+| Câmera cai e volta | queda percebida, evento de câmera fora do ar, volta e grava sozinha |
+| FFmpeg da gravação morre | gravador novo, sem duplicado, gravação continua |
+| Processo de IA morre | ao vivo e gravação sem interrupção; IA nova e detector rodando de novo |
+| Servidor morre sem aviso | supervisor sobe de novo, sessão do operador mantida, um gravador por câmera, ao vivo volta sozinho |
+
+Os buracos na gravação são medidos pela **duração real de cada arquivo** (ffprobe), não pela linha do tempo,
+e só podem aparecer em volta das falhas provocadas. Roda também na CI a cada envio (Linux).
+
+Resultado de 16/12/2026 ([relatório](teste_integracao_20261216_0113.md)), mesmo computador de desenvolvimento:
+
+| Falha | Recuperação |
+|---|---|
+| Câmera cai e volta | queda percebida em 14,6 s (com evento); gravando de novo 4,6 s depois que o sinal voltou |
+| FFmpeg da gravação morre | gravador novo em 2 s; 3,5 s sem gravar |
+| Processo de IA morre | processo novo em 1,5 s; ao vivo e gravação sem interrupção |
+| Servidor morre | de volta em 3,8 s; câmeras gravando 6,8 s depois da queda; 3,5 s sem gravar |
+
+O teste encontrou três defeitos, corrigidos nesta etapa (o servidor que caía deixava os gravadores rodando
+e cada câmera passava a ter dois; o supervisor esperava 5 a 10 s para subir de novo; a parada esperava as
+estações fecharem a central de eventos) — ver [MODERNIZACAO.md](../MODERNIZACAO.md#etapa-8--testes-de-integração-e-desempenho-concluída).
+
+## Teste de estabilidade (Etapa 8)
+
+```
+python scripts/teste_estabilidade.py --mediamtx C:\ferramentas\mediamtx.exe --cameras 128 --minutos 60
+```
+
+Muitas câmeras por muito tempo, como num dia de operação: todas gravando com **limite de espaço** (a
+limpeza automática apaga as mais antigas sob carga), duas estações com mosaico de 16 câmeras (ao vivo
+direto), analíticos em algumas câmeras e as telas pedindo o que pedem (painel, central de eventos e tempo
+real, linha do tempo, imagem da gravação). Mede memória, threads e arquivos abertos ao longo do tempo
+(tendência por hora depois do aquecimento), processador, câmeras no ar e gravando, um gravador por câmera,
+buracos na gravação de cada câmera (duração real dos arquivos, lidos antes da limpeza), tempo de resposta da
+API e o espaço usado contra o limite. Opções: `--minutos`, `--aquecimento`, `--limite-gb`, `--kbps` (taxa do
+fluxo principal simulado), `--mosaico`, `--analiticos`, `--limite-crescimento-mb`, `--limite-p95-ms`.
+
+Resultado de 16/12/2026 ([relatório](teste_estabilidade_20261216_0253.md)): **128 câmeras por 60 minutos**
+no computador de desenvolvimento (4 núcleos, 15,7 GB, **sem placa de vídeo**), câmeras simuladas 1080p a
+1000 kbit/s + 360p, trechos de 60 s, limite de 12 GB, 2 estações × 16 câmeras ao vivo, analíticos em 4
+câmeras. Todas as verificações passaram:
+
+| Medida | Resultado |
+|---|---|
+| Câmeras no ar e gravando | 128 de 128 em todas as amostras; todas gravando 5 s depois do cadastro |
+| Gravadores | sempre 128 (um por câmera) |
+| Buracos na gravação | nenhum (60 trechos por câmera, duração real) |
+| Limite de espaço (12 GB) | máximo 12,3 GB; a limpeza apagou as mais antigas o teste inteiro |
+| Memória do servidor | 629 → 652 MB depois do aquecimento (+27 MB/h, abaixo do limite de 60 MB/h) |
+| Memória do processo de IA | 231 MB, estável |
+| Threads / arquivos abertos do servidor | 866 / 829, estáveis |
+| Processador | servidor 45 % de um núcleo, FFmpeg 54 %, IA 105 % (sem placa de vídeo); máquina 69 % |
+| Tempo de resposta da API (p95) | painel 62 ms, eventos 47 ms, câmeras 112 ms, linha do tempo 49 ms, imagem da gravação 305 ms; nenhum erro |
+| Parada | 1,0 s, nenhum processo sobrando |
+
+Os FFmpeg somam ~8,2 GB de memória residente (~64 MB por gravador, contando as bibliotecas compartilhadas
+em cada processo, então o uso real é menor): para 128 câmeras, prever **16 GB de RAM** no servidor.
+
+A primeira execução encontrou o defeito mais grave da etapa: **a limpeza por espaço nunca rodava** sem
+marcadores *manter* (22 GB com limite de 12 GB em 25 minutos; numa instalação real, o disco enche e a
+gravação para). Corrigido; a segunda execução acima segurou o limite. O relatório da segunda execução foi
+reavaliado com a janela de gravação corrigida no próprio teste (o trecho ainda em gravação no fim contava
+como buraco — ver nota no relatório).
+
+Ainda falta medir no servidor real (GTX 1660, câmeras Intelbras): este computador não tem placa de vídeo, e
+a IA rodou no processador.

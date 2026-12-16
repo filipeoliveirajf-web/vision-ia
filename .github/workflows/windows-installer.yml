@@ -24,6 +24,21 @@ jobs:
           python -m pytest -q
       - name: Avaliação FAR/FRR (amostra de vídeo, só conferência)
         run: python scripts/face_avaliacao.py video testdata/face-demographics-walking-and-pause.mp4 --saida avaliacao.md && cat avaliacao.md | head -40
+      - name: Teste de integração (sistema inteiro com falhas provocadas, Etapa 8)
+        run: |
+          # câmeras simuladas: mediamtx (licença MIT), versão e hash fixos
+          V=v1.15.5
+          curl -sSfL -o /tmp/mediamtx.tgz "https://github.com/bluenviron/mediamtx/releases/download/$V/mediamtx_${V}_linux_amd64.tar.gz"
+          echo "158ebff59739d723a5bb60a7c6c42d908d378609f6237a94e583edd5456f7322  /tmp/mediamtx.tgz" | sha256sum -c -
+          mkdir -p /tmp/mediamtx && tar -xzf /tmp/mediamtx.tgz -C /tmp/mediamtx
+          python scripts/teste_integracao.py --mediamtx /tmp/mediamtx/mediamtx --saida relatorio-integracao
+          cat relatorio-integracao/*.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: relatorio-integracao
+          path: relatorio-integracao
+          if-no-files-found: ignore
 
   docker:
     needs: testes
