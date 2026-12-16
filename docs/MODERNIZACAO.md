@@ -466,3 +466,87 @@ Alterados: `app/recorder.py`, `app/reproducao.py`, `app/winjob.py`, `app/main.py
 - Das etapas anteriores: aviso de certificado no Edge/Chrome sem o Cliente, certificado da empresa fora do
   backup, apagamento automático de `face_requests`, um processo de IA por placa, autoteste do módulo de
   veículos.
+
+## Etapa 9 — Compilação e versão instalável (concluída)
+
+### O que mudou
+
+- **Uma só lista de versões, a mesma dos testes.** Antes, cada lugar instalava versões diferentes: os testes usavam
+  as mais novas que o pip achasse (ex.: FastAPI 0.168, uvicorn 0.57), o instalador do Windows tinha outras fixadas à
+  mão (FastAPI 0.162, uvicorn 0.54) e várias soltas (ONNX Runtime DirectML, dependências indiretas), e o Docker
+  pegava as mais novas no dia da montagem. Agora `scripts/atualizar_versoes.sh` gera, a partir das fontes
+  (`requirements*.txt`), três listas com a **versão exata e o hash de cada pacote**: `requirements-dev.lock`
+  (testes e montagem), `requirements.lock` (Linux/Docker) e `installer/requirements-windows.lock`, esta resolvida com
+  as versões dos testes como limite. Tudo instala com `pip --require-hashes`; a CI confere que as listas batem com as
+  fontes. Única diferença inevitável: no Windows o ONNX Runtime é o pacote DirectML (1.24.4; o comum, 1.32.0).
+- **Python 3.13 em todo lugar.** O Windows usava o 3.12.10, que não recebe mais versões binárias com correções, e os
+  testes rodavam no 3.13. Agora o instalador leva o **3.13.17** (NuGet da Python Software Foundation) e o Docker usa
+  `python:3.13.17-slim` fixado pelo digest.
+- **Downloads da montagem com versão e hash** (`installer/versoes.env`, conferidos por `installer/comum.sh`): Python,
+  **FFmpeg 8.1.4** (versão estável; antes era a "master" do dia, que mudava a cada montagem), runtime do Visual C++,
+  WebView2 SDK e referências do .NET. Os modelos de IA passam a ter todos o hash conferido (antes só os faciais).
+  Arquivo trocado na origem para a montagem; a CI guarda os downloads em cache.
+- **Manifesto em cada instalador**: `MANIFESTO.txt` (versão, commit, componentes, 39 bibliotecas, modelos e
+  programas com hash) e `arquivos.sha256` (hash de cada um dos ~4.200 arquivos). O atalho *Diagnóstico* mostra a
+  versão e lista arquivos faltando ou alterados; o pacote de suporte leva o manifesto. A CI publica `SHA256SUMS.txt`
+  e os manifestos junto dos instaladores.
+- **Versão 1.3.0** e [notas da versão](NOTAS_DA_VERSAO.md).
+- **Atualização offline protegida**: `config.RUNTIME_DESDE` (1.3.0) é a primeira versão com o runtime atual. O gerador
+  de `.vupd` usa essa versão como mínima e recusa uma menor (uma 1.2.x aceitaria um pacote da 1.3, que não leva o
+  Python nem as bibliotecas novos, e quebraria até a reversão automática).
+- **Teste de atualização 1.2.0 → 1.3.0 num Windows de verdade** (CI): monta o instalador da 1.2.0 (branch
+  `backup/v1.2.0`), instala, cadastra câmera e usuário e grava; instala a 1.3.0 por cima e confere tarefa agendada
+  trocada pelo Serviço do Windows, senha do administrador, usuário criado na 1.2.0 entrando, câmera, gravações feitas
+  na 1.2.0 na linha do tempo e abrindo, e o hash de cada arquivo instalado. Depois seguem os testes que já existiam.
+- **Correções**: a atualização apaga a pasta do FFmpeg antes de copiar (DLLs de outra versão não sobram); o pacote de
+  suporte mostrava o ONNX Runtime como ausente no Windows (o nome do pacote lá é outro).
+
+### Arquivos
+
+Novos: `requirements.lock`, `requirements-dev.lock`, `installer/requirements-windows.lock`, `installer/versoes.env`,
+`installer/comum.sh`, `installer/manifesto.py`, `scripts/atualizar_versoes.sh`, `docs/NOTAS_DA_VERSAO.md`.
+Alterados: `app/config.py`, `app/manutencao.py`, `scripts/fornecedor_gerar_atualizacao.py`, `scripts/baixar_modelos.sh`,
+`installer/build_windows.sh`, `installer/build_client.sh`, `installer/build_gerador.sh`, `installer/vision-ia.nsi`,
+`installer/cmd/diagnostico.cmd`, `installer/requirements-windows.txt`, `client/vision-ia-cliente.nsi`,
+`requirements-dev.txt`, `Dockerfile`, `.github/workflows/windows-installer.yml`, `tests/test_manutencao.py`, `README.md`,
+`docs/INSTALACAO.md`, `docs/LICENCIAMENTO_FORNECEDOR.md`, `docs/ARQUITETURA.md`.
+
+### Compatibilidade
+
+- Banco, configuração, licenças, interface e pasta de dados não mudam. A atualização para a 1.3 é pelo instalador
+  completo por cima (testado a partir da 1.2.0); o `.vupd` fica para as versões 1.3.x.
+- O Python embutido muda de 3.12 para 3.13 e o FFmpeg de "master" para 8.1.4: conferido pela CI no Windows
+  (gravação, ao vivo, analíticos, placas, processo de IA, parada, Cliente, janela própria, HTTPS).
+- `requirements.txt` continua sendo a fonte (com faixas de versão); quem instalava por ele continua podendo, mas o
+  recomendado passa a ser o `.lock`.
+
+### Testes realizados
+
+- `pytest`: suíte completa, **313 testes passando**, instalada pela lista com hash (`requirements-dev.lock`); testes
+  ampliados: gerador de `.vupd` usa `RUNTIME_DESDE` como versão mínima, recusa uma menor e aceita só com
+  `--aceitar-runtime-antigo`; pacote de suporte com o `MANIFESTO.txt` e o ONNX Runtime listado.
+- Montagem local completa (Linux → instaladores Windows) com tudo fixado: 4.160 arquivos, `arquivos.sha256` conferido;
+  a lista do Windows instalada com `pip --require-hashes --platform win_amd64` como na montagem.
+- Os 6 modelos que não tinham hash baixados de novo da origem: hashes iguais aos dos arquivos em uso.
+- CI (GitHub Actions), todos os passos passando:
+  - listas de versões em dia com as fontes; testes e teste de integração com as listas com hash;
+  - imagem Docker com a base fixada pelo digest e `requirements.lock` (contêiner sobe, login, licença, métricas,
+    healthcheck);
+  - instaladores 1.3.0 com `MANIFESTO.txt` (Python 3.13.17, FFmpeg 8.1.4, 39 bibliotecas) e `SHA256SUMS.txt`;
+  - instalador da 1.2.0 montado a partir do `backup/v1.2.0`;
+  - Windows Server 2022: **1.2.0 instalada** (tarefa agendada), câmera gravando e usuário criado → **1.3.0 instalada
+    por cima**: versão 1.3.0, tarefa agendada trocada pelo Serviço do Windows, senha do administrador e usuário da
+    1.2.0 entrando, câmera mantida, gravação feita na 1.2.0 na linha do tempo e abrindo, **4.162 arquivos conferidos,
+    nenhum diferente**; depois, ao vivo, gravação, analíticos (detector com lote, placas), queda e volta do processo de
+    IA, parada e reinício do serviço, Cliente, janela própria, HTTPS com certificado fixado, Gerador de Licenças e
+    desinstalação.
+
+### Pendências desta etapa (para as próximas)
+
+- **Assinatura de código** (Authenticode) dos instaladores e programas: precisa do certificado de assinatura da empresa;
+  sem ele o Windows mostra "editor desconhecido" (SmartScreen).
+- O FFmpeg fixado vem de uma compilação diária, que sai do ar em semanas; a CI guarda o arquivo em cache, mas o ideal
+  é trocar por uma compilação de fim de mês (que fica guardada) quando sair uma da série 8.1.
+- O instalador do WebView2 Runtime (Microsoft) não tem versão fixa (só existe o mais recente); o hash fica no manifesto.
+- O FFmpeg do Docker vem do Debian (7.1), não o 8.1.4 do Windows.
+- Medição no servidor real (GTX 1660, câmeras Intelbras) continua pendente da Etapa 8.
