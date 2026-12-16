@@ -130,6 +130,11 @@ routes["manutencao"] = async () => {
   };
 
   // ---------------- backup
+  const drillView = (r) => {
+    const mark = (ok) => (ok === true ? '<span class="badge ok">ok</span>' : ok === false ? '<span class="badge danger">falhou</span>' : '<span class="badge">aviso</span>');
+    return `${r.ok ? '<span class="badge ok">Restaurou inteiro</span>' : '<span class="badge danger">Restauração com problema</span>'} ${esc(r.arquivo)} em ${r.duracao_s} s${r.erro ? `: ${esc(r.erro)}` : ""}
+      <ul style="margin:6px 0 0;padding-left:18px">${(r.verificacoes || []).map((c) => `<li>${mark(c.ok)} <b>${esc(c.nome)}</b> ${esc(c.detalhe || "")}</li>`).join("")}</ul>`;
+  };
   let drillHtml = "";   // resultado do último "Testar restauração" (continua visível depois de recarregar o painel)
   const loadBackup = async () => {
     const [b, list] = await Promise.all([api("/api/backup/config"), api("/api/backups")]);
@@ -150,7 +155,8 @@ routes["manutencao"] = async () => {
         ${c.com_senha ? `<label class="inline"><input type="checkbox" name="sem_senha"> Remover a senha</label>` : ""}
         <button class="btn">Salvar</button>
       </form>
-      <div class="row-actions" style="margin:10px 0"><button class="primary" id="mt-bnow">Fazer backup agora</button></div>
+      <div class="row-actions" style="margin:10px 0"><button class="primary" id="mt-bnow">Fazer backup agora</button>
+        <label class="inline" title="Restaura o backup recém-feito numa pasta temporária e confere tudo (leva mais tempo)"><input type="checkbox" id="mt-btest" checked> Testar a restauração em seguida</label></div>
       ${table([["name", "Arquivo"], ["ts", "Data", (v) => mtWhen(v)], ["size", "Tamanho", fmtBytes],
         ["name", "", (n) => `<button class="btn" data-ver="${esc(n)}">Verificar</button> <button class="btn" data-drill="${esc(n)}">Testar restauração</button> <a href="/api/backups/${encodeURIComponent(n)}" download>Baixar</a>`]], list.slice(0, 8), "Nenhum backup ainda.")}
       <div id="mt-vr" class="muted" style="font-size:12px;margin-top:8px">${drillHtml}</div>`);
@@ -166,8 +172,15 @@ routes["manutencao"] = async () => {
       await loadBackup();
     });
     $("#mt-bnow", p).addEventListener("click", async (e) => {
-      e.target.disabled = true; e.target.textContent = "Fazendo e conferindo…";
-      try { await api("/api/backup/agora", { method: "POST" }); toast("Backup feito e verificado"); } catch (err) { showError(err); }
+      const testar = $("#mt-btest", p).checked;
+      e.target.disabled = true; e.target.textContent = testar ? "Fazendo, conferindo e restaurando em teste…" : "Fazendo e conferindo…";
+      try {
+        const r = await api(`/api/backup/agora${testar ? "?testar=1" : ""}`, { method: "POST" });
+        if (r.teste_restauracao) {
+          drillHtml = drillView(r.teste_restauracao);
+          toast(r.teste_restauracao.ok ? "Backup feito, verificado e restaurado em teste" : "Backup feito, mas o teste de restauração encontrou problemas");
+        } else toast("Backup feito e verificado");
+      } catch (err) { showError(err); }
       await loadBackup();
     });
     p.addEventListener("click", async (e) => {
@@ -176,9 +189,7 @@ routes["manutencao"] = async () => {
         d.disabled = true; d.textContent = "Restaurando em teste…";
         try {
           const r = await api(`/api/backups/${encodeURIComponent(d.dataset.drill)}/testar-restauracao`, { method: "POST" });
-          const mark = (ok) => (ok === true ? '<span class="badge ok">ok</span>' : ok === false ? '<span class="badge danger">falhou</span>' : '<span class="badge">aviso</span>');
-          drillHtml = `${r.ok ? '<span class="badge ok">Restaurou inteiro</span>' : '<span class="badge danger">Restauração com problema</span>'} ${esc(r.arquivo)} em ${r.duracao_s} s${r.erro ? `: ${esc(r.erro)}` : ""}
-            <ul style="margin:6px 0 0;padding-left:18px">${(r.verificacoes || []).map((c) => `<li>${mark(c.ok)} <b>${esc(c.nome)}</b> ${esc(c.detalhe || "")}</li>`).join("")}</ul>`;
+          drillHtml = drillView(r);
           toast(r.ok ? "Teste de restauração concluído" : "O teste de restauração encontrou problemas");
           await loadBackup();          // atualiza o aviso e o "Último teste de restauração"
           return;

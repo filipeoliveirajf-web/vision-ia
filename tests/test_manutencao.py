@@ -730,6 +730,14 @@ def test_teste_de_restauracao_ponta_a_ponta(app_client, mm):
         assert not list(config.DATA_DIR.glob(".restauracao-teste-*"))
         st = app_client.get("/api/backup/config").json()
         assert st["restauracao_teste"]["ok"] and st["restauracao_problema"] is None
+        # "Fazer backup agora" com o teste de restauração em seguida (o mesmo backup recém-feito)
+        r = app_client.post("/api/backup/agora?testar=1")
+        assert r.status_code == 200, r.text
+        d = r.json()
+        assert d["teste_restauracao"]["ok"] and d["teste_restauracao"]["arquivo"] == d["ultimo"]["name"]
+        assert d["ultimo"]["restauracao_teste"] is True
+        assert app_client.get("/api/backup/config").json()["restauracao_teste"]["ok"]
+        st = app_client.get("/api/backup/config").json()
         # sem teste bem-sucedido há mais de 35 dias: aviso
         manutencao._set(manutencao.DRILL_KEY, {**st["restauracao_teste"], "ultimo_ok_ts": time.time() - 40 * 86400})
         assert "40 dias" in app_client.get("/api/backup/config").json()["restauracao_problema"]

@@ -209,7 +209,9 @@ Menu **Cercas e analíticos**. Em cima, as categorias: *Cercas virtuais*, *Linha
 FFmpeg, discos (com aviso se gravações e dados dividem o mesmo volume) e rede. **Testar aceleração agora** decodifica
 um vídeo de amostra (720p, H.264) com cada recurso disponível — NVIDIA CUDA, Intel Quick Sync, Direct3D 11/DXVA —
 e gera um vídeo com cada codificador (NVENC, Quick Sync, AMF). Cada item mostra *Aprovado* ou *Reprovado* com o
-motivo que o FFmpeg deu. **Regra:** com `VMS_HWACCEL=auto` (padrão no Windows) a placa de vídeo só é usada se o recurso
+motivo que o FFmpeg deu. A linha do FFmpeg mostra também o codificador H.264 usado no processador quando nenhuma placa
+foi aprovada (conversão de câmeras H.265 e exportação com data e hora): o FFmpeg do instalador usa o **OpenH264**
+(o libx264 só existe em compilações GPL). **Regra:** com `VMS_HWACCEL=auto` (padrão no Windows) a placa de vídeo só é usada se o recurso
 passou no teste deste computador; sem aprovação, o servidor decodifica no processador. O teste roda sozinho na
 primeira partida e de novo quando o FFmpeg ou a placa de vídeo mudam. `VMS_HWACCEL=none` desliga a aceleração e um
 valor explícito (ex.: `cuda`) fica como escolha do administrador. **Medir velocidade do disco** grava e lê um arquivo
@@ -259,7 +261,9 @@ O painel mostra, para cada serviço: estado, detalhe, religações e tempo ligad
 configuráveis. Todo backup é **conferido** logo depois (zip íntegro e `PRAGMA integrity_check` no banco). Se falhar, ou
 passar de 36 h sem backup, o painel avisa e o evento *Backup não concluído* é gerado. O botão *Verificar* confere
 qualquer backup guardado; o botão *Testar restauração* restaura o backup numa pasta temporária (sem tocar nos dados em
-uso) e confere banco, linhas de cada tabela, migrações, chave de cifragem, contratos, licença e certificado HTTPS. O
+uso) e confere banco, linhas de cada tabela, migrações, chave de cifragem, contratos, licença e certificado HTTPS.
+*Fazer backup agora* já vem com *Testar a restauração em seguida* marcado: o backup recém-feito é restaurado em teste e
+o resultado aparece na mesma tela (desmarque para só fazer e conferir o backup, mais rápido). O
 backup automático faz esse teste sozinho uma vez por semana; se o teste falhar, ou passar de 35 dias sem um teste
 bem-sucedido, o painel avisa e o evento *Teste de restauração do backup falhou* é gerado. A restauração de verdade continua pelo
 terminal com o serviço parado (`vision_ia.py --restaurar`).

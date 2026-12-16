@@ -6,7 +6,7 @@ converte para H.264 a partir do instante pedido e entrega em fluxo (MP4 fragment
 um ou dois segundos. A gravação original nunca é alterada e nada é gravado em disco.
 
 Usa o codificador da placa de vídeo quando ele passou no teste de hardware (NVENC, Quick Sync, AMF); senão, o
-processador (libx264, perfil rápido).
+processador (libx264 se o FFmpeg tiver; senão o OpenH264 que vem no FFmpeg do instalador, ou o Media Foundation).
 """
 from __future__ import annotations
 
@@ -23,8 +23,6 @@ log = logging.getLogger("vms.compat")
 MAX_WIDTH = 1920
 MAX_STREAMS = 6                      # conversões simultâneas (cada uma ocupa núcleos do processador)
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-CPU_ENCODER = ["-c:v", "libx264", "-preset", "superfast", "-tune", "zerolatency", "-crf", "25",
-               "-maxrate", "4M", "-bufsize", "8M"]
 
 _slots = threading.BoundedSemaphore(MAX_STREAMS)
 
@@ -41,13 +39,13 @@ def encoder() -> list[str]:
                        ("h264_amf", ["-usage", "lowlatency", "-quality", "speed"])):
         if tested.get(enc, {}).get("ok"):
             return ["-c:v", enc, *extra]
-    return CPU_ENCODER
+    return hardware.cpu_h264_args("fluxo")
 
 
 def export_args() -> list[str]:
     """Opções de saída para exportar um trecho em H.264 (arquivo, não fluxo: qualidade acima da latência)."""
     tested = (hardware.last_result() or {}).get("codificadores", {})
-    enc = ["-c:v", "libx264", "-preset", "faster", "-crf", "23"]
+    enc = hardware.cpu_h264_args("arquivo")
     for name, extra in (("h264_nvenc", ["-preset", "p5", "-cq", "23"]),
                         ("h264_qsv", ["-preset", "medium", "-global_quality", "23"]),
                         ("h264_amf", ["-quality", "balanced"])):

@@ -59,7 +59,8 @@ até 16 câmeras e 10 usuários).
 ## Backup e restauração
 
 - Automático todos os dias às 03:30, guardando os 14 mais recentes em `<dados>/backups/`.
-- Manual: Configurações → Backup → "Fazer backup agora", ou `vision_ia.py --backup`.
+- Manual: Configurações → Backup → "Fazer backup agora" (com "Testar a restauração em seguida", marcado por padrão),
+  ou `vision_ia.py --backup`.
 - O backup contém o banco, a chave de cifra (`secret.key`), a licença, as configurações e os cadastros
   faciais e o certificado HTTPS próprio (a chave dele vai cifrada). **Não contém as gravações** (copie a
   pasta `recordings` à parte, se precisar).

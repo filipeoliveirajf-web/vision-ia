@@ -377,7 +377,8 @@ testes e `docs/`.
 - Certificado da empresa (`VMS_TLS_CERT`/`VMS_TLS_KEY`) não entra no backup (fica com a empresa).
 - ~~Pedidos do titular (`face_requests`) e os donos das listas de placas não têm apagamento automático~~ → resolvido
   depois da Etapa 9 (ver *Pendências resolvidas depois da Etapa 9*).
-- "Fazer backup agora" não roda o teste de restauração sozinho (o botão fica ao lado).
+- ~~"Fazer backup agora" não roda o teste de restauração sozinho~~ → resolvido depois da Etapa 9 (opção *Testar a
+  restauração em seguida*, marcada por padrão).
 - O segundo servidor (HTTPS) usa uma função interna do uvicorn: fixar a versão na Etapa 9.
 - Etapa 8: investigar `test_reproducao` (500 em vez de 404, visto uma vez) — resolvido na Etapa 8.
 
@@ -550,7 +551,8 @@ Alterados: `app/config.py`, `app/manutencao.py`, `scripts/fornecedor_gerar_atual
 - O FFmpeg fixado vem de uma compilação diária, que sai do ar em semanas; a CI guarda o arquivo em cache, mas o ideal
   é trocar por uma compilação de fim de mês (que fica guardada) quando sair uma da série 8.1.
 - O instalador do WebView2 Runtime (Microsoft) não tem versão fixa (só existe o mais recente); o hash fica no manifesto.
-- O FFmpeg do Docker vem do Debian (7.1), não o 8.1.4 do Windows.
+- ~~O FFmpeg do Docker vem do Debian (7.1), não o 8.1.4 do Windows~~ → resolvido depois da Etapa 9 (mesma
+  compilação 8.1.4 LGPL, pelo `installer/versoes.env`).
 - ~~Medição no servidor real (GTX 1660, câmeras Intelbras)~~ → feita em cada instalação, com qualquer placa e câmera
   (ver a seção seguinte).
 
@@ -603,3 +605,28 @@ apagar:
 
 A auditoria registra só a quantidade apagada, por empresa, sem placa nem nome. Valor `0` desliga cada item. Teste:
 `tests/test_auditoria.py::test_retencao_lgpd_placas_vencidas_e_pedidos_encerrados`.
+
+**Backup agora com teste de restauração.** *Fazer backup agora* ganhou a opção *Testar a restauração em seguida*
+(marcada por padrão; `POST /api/backup/agora?testar=1`): o backup recém-feito é restaurado numa pasta temporária, com as
+mesmas conferências do botão *Testar restauração*, e o resultado aparece na tela e na auditoria. Teste:
+`tests/test_manutencao.py` (restauração do backup recém-feito).
+
+**Defeito encontrado: H.264 no processador no Windows (existia desde antes da modernização).** O FFmpeg do instalador
+do Windows é a compilação LGPL (`--disable-libx264`), mas o servidor chamava o `libx264` em três lugares:
+
+| Onde | Efeito no Windows |
+|---|---|
+| Amostra do *Testar aceleração* (`hardware._make_sample`) | a amostra não era gerada, nenhum decodificador era testado e, com `VMS_HWACCEL=auto`, a decodificação pela placa de vídeo **nunca** era aprovada |
+| Versão compatível das gravações H.265 (`compat.encoder`) | sem codificador de placa aprovado (por causa da linha acima, quase sempre), a conversão falhava |
+| Exportação com data e hora ou em H.264 (`compat.export_args`) | idem |
+
+Agora `hardware.cpu_h264()` lê os codificadores do FFmpeg instalado e usa, nesta ordem, `libx264` (compilações GPL,
+como a do Debian), `libopenh264` (vem dentro do FFmpeg do instalador) ou `h264_mf` (Media Foundation do Windows). O
+painel mostra qual está em uso. A imagem Docker passou a usar a mesma compilação 8.1.4 LGPL do Windows
+(`FFMPEG_LINUX_URL`/`FFMPEG_LINUX_SHA256` em `installer/versoes.env`), então o Docker exercita o mesmo caminho.
+
+**Testes:** `tests/test_infra.py` (escolha do codificador conforme o FFmpeg; com `VMS_TEST_FFMPEG_LGPL` apontando
+para o FFmpeg LGPL de Linux, gera a amostra, exporta e converte de verdade — passou aqui com a compilação 8.1.4). Na CI
+do Windows, um passo novo roda o *Testar aceleração* (a amostra precisa ser gerada), exporta 6 s com data e hora
+(conferindo H.264 com o `ffprobe`) e pede a versão compatível de um trecho; no Docker, confere a versão do FFmpeg e
+gera a amostra sem libx264.

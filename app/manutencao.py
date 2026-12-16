@@ -592,13 +592,23 @@ def run_scheduled_backup(note: str = "automático") -> dict:
 
 
 @router.post("/api/backup/agora")
-def backup_now(ctx=need("settings.manage")):
+def backup_now(testar: bool = False, ctx=need("settings.manage")):
+    """Backup manual. Com testar=1, o backup recém-feito também é restaurado em teste (pasta temporária)."""
+    from . import api_operacao
+
     _superadmin(ctx)
     last = run_scheduled_backup(f"manual por {ctx.username}")
     auditoria.log_action(ctx, "backup", last.get("name", "-"), {"manual": True, "ok": last["ok"]})
     if not last["ok"]:
         raise HTTPException(500, f"Backup falhou: {last.get('erro')}")
-    return backup_status()
+    out = backup_status()
+    if testar:
+        r = restore_drill(api_operacao.BACKUP_DIR / last["name"])
+        auditoria.log_action(ctx, "backup", last["name"], {"acao": "teste_restauracao", "ok": r["ok"]}, ok=r["ok"])
+        last["restauracao_teste"] = r["ok"]
+        _set(BACKUP_LAST, last)
+        out = {**backup_status(), "teste_restauracao": r}
+    return out
 
 
 # ------------------------------------------------------------------ atualização

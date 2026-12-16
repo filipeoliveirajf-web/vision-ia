@@ -530,7 +530,7 @@ routes["servidores"] = async () => {
         <b>Processador:</b> ${esc(hw.cpu.modelo)} · ${hw.cpu.nucleos_fisicos ?? "?"} núcleos / ${hw.cpu.threads} threads<br>
         <b>Memória:</b> ${hw.ram.total_gb} GB (${hw.ram.livre_gb} GB livres)<br>
         <b>Placa(s) de vídeo:</b> ${gpus}<br>
-        <b>FFmpeg:</b> ${esc(hw.ffmpeg.version || "não encontrado")}<br>
+        <b>FFmpeg:</b> ${esc(hw.ffmpeg.version || "não encontrado")}${t?.codificador_processador != null ? ` · H.264 no processador: ${t.codificador_processador ? esc(t.codificador_processador) : '<span class="badge st-descartado">nenhum</span>'}` : ""}${t?.amostra ? `<br><span class="badge st-descartado">Amostra do teste não gerada</span> ${esc(t.amostra)}` : ""}<br>
         <b>Rede:</b> ${nets}<br>
         <b>Decodificação em uso:</b> <span class="badge">${hw.hwaccel_em_uso === "none" ? "Processador" : esc(ACCEL[hw.hwaccel_em_uso] || hw.hwaccel_em_uso)}</span>
         <span class="muted">(configuração: ${esc(hw.configurado)})</span>

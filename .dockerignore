@@ -8,6 +8,7 @@ build
 dist
 client
 installer
+!installer/versoes.env
 testdata
 tests
 models

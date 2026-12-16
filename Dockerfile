@@ -6,7 +6,8 @@
 # O banco, as gravações, as chaves e a licença ficam no volume /data.
 # Versões fixas (Etapa 9): imagem base pelo digest (mesmo Python do instalador do Windows) e bibliotecas por
 # requirements.lock (versão exata e hash de cada pacote, as mesmas dos testes). A variante para NVIDIA troca só o
-# ONNX Runtime, que então vem na versão mais nova do pacote pedido (não testada pela CI).
+# ONNX Runtime, que então vem na versão mais nova do pacote pedido (não testada pela CI). O FFmpeg é o mesmo 8.1.4
+# do Windows (installer/versoes.env), com NVDEC/NVENC, VAAPI e Quick Sync.
 
 # ---------------------------------------------------------------- modelos de IA
 FROM python:3.13.17-slim-trixie@sha256:d98cc29d3266e535dd9da1099688d9cb3ca4753813571e071763d17725460962 AS modelos
@@ -19,6 +20,21 @@ RUN ./scripts/baixar_modelos.sh \
     && pip install -q --no-cache-dir --require-hashes -r requirements-dev.lock \
     && python scripts/modelo_em_lote.py
 
+# ---------------------------------------------------------------- FFmpeg (o mesmo 8.1.4 LGPL do instalador do Windows)
+FROM python:3.13.17-slim-trixie@sha256:d98cc29d3266e535dd9da1099688d9cb3ca4753813571e071763d17725460962 AS ffmpeg
+RUN apt-get update -q && apt-get install -y -q --no-install-recommends curl ca-certificates xz-utils \
+    && rm -rf /var/lib/apt/lists/*
+COPY installer/versoes.env /tmp/versoes.env
+# Versão, endereço e SHA-256 vêm de installer/versoes.env (a mesma lista do instalador do Windows)
+RUN set -e; . /tmp/versoes.env; \
+    curl -sSfL --retry 3 -o /tmp/ff.tar.xz "$FFMPEG_LINUX_URL"; \
+    echo "$FFMPEG_LINUX_SHA256  /tmp/ff.tar.xz" | sha256sum -c -; \
+    mkdir -p /opt/ffmpeg; \
+    tar -xJf /tmp/ff.tar.xz -C /opt/ffmpeg --strip-components=1 --wildcards \
+        '*/bin/ffmpeg' '*/bin/ffprobe' '*/lib/*.so*' '*/LICENSE.txt'; \
+    rm /tmp/ff.tar.xz; \
+    /opt/ffmpeg/bin/ffmpeg -hide_banner -version | head -1
+
 # ---------------------------------------------------------------- aplicação
 FROM python:3.13.17-slim-trixie@sha256:d98cc29d3266e535dd9da1099688d9cb3ca4753813571e071763d17725460962
 ARG ORT_PACKAGE=""
@@ -29,8 +45,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     VMS_PORT=8080 \
     ORT_DISABLE_TELEMETRY=1
 
-RUN apt-get update -q && apt-get install -y -q --no-install-recommends ffmpeg tini libglib2.0-0 libgomp1 \
+RUN apt-get update -q && apt-get install -y -q --no-install-recommends tini libglib2.0-0 libgomp1 \
     && rm -rf /var/lib/apt/lists/*
+COPY --from=ffmpeg /opt/ffmpeg/ /opt/ffmpeg/
+ENV PATH=/opt/ffmpeg/bin:$PATH
 
 WORKDIR /app
 COPY requirements.lock .

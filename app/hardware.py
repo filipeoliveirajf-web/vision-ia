@@ -8,6 +8,7 @@ O resultado fica em `data/hardware.json` e é refeito sozinho quando muda o FFmp
 from __future__ import annotations
 
 import json
+import logging
 import os
 import platform
 import re
@@ -20,6 +21,8 @@ from pathlib import Path
 
 from . import config
 
+log = logging.getLogger("vision-ia")
+
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 FILE = config.DATA_DIR / "hardware.json"
 
@@ -27,6 +30,21 @@ FILE = config.DATA_DIR / "hardware.json"
 DECODE_ORDER_WIN = ["cuda", "qsv", "d3d11va", "dxva2"]
 DECODE_ORDER_LINUX = ["cuda", "qsv", "vaapi"]
 ENCODERS = ["h264_nvenc", "hevc_nvenc", "h264_qsv", "hevc_qsv", "h264_amf", "h264_vaapi"]
+# H.264 no processador, na ordem de preferência. O FFmpeg do instalador do Windows (e o do Docker) é a compilação
+# LGPL, que NÃO tem o libx264: usa o OpenH264 (Cisco, BSD) que vem dentro dele; o h264_mf (Media Foundation do
+# Windows) fica de reserva. O libx264 só existe em compilações GPL (ex.: o FFmpeg do Debian).
+CPU_H264 = ("libx264", "libopenh264", "h264_mf")
+CPU_H264_ARGS = {
+    # tipo de uso -> opções: "fluxo" (conversão ao vivo, latência baixa), "arquivo" (exportação), "amostra" (teste)
+    "libx264": {"fluxo": ["-preset", "superfast", "-tune", "zerolatency", "-crf", "25", "-maxrate", "4M",
+                          "-bufsize", "8M"],
+                "arquivo": ["-preset", "faster", "-crf", "23"], "amostra": ["-preset", "ultrafast"]},
+    "libopenh264": {"fluxo": ["-b:v", "3M", "-maxrate", "4M", "-allow_skip_frames", "1"],
+                    "arquivo": ["-b:v", "6M", "-maxrate", "8M"], "amostra": ["-b:v", "2M"]},
+    "h264_mf": {"fluxo": ["-b:v", "3M", "-scenario", "live_streaming"], "arquivo": ["-b:v", "6M"],
+                "amostra": ["-b:v", "2M"]},
+}
+_cpu_h264: list = []          # [nome] depois da primeira consulta ao FFmpeg ("" = nenhum)
 # Mensagens do FFmpeg que indicam que a aceleração não foi aplicada, mesmo com código de saída 0
 _FALLBACK_MARKS = ("device creation failed", "failed setup for format", "no device available",
                    "hardware is lacking", "failed to create", "cannot load", "not supported by", "no such device",
@@ -139,6 +157,22 @@ def _ffmpeg_info() -> dict:
     return {"ok": True, "version": version, "hwaccels": accels, "encoders": enc}
 
 
+def cpu_h264() -> str | None:
+    """Codificador H.264 por software disponível neste FFmpeg (consulta uma vez)."""
+    if not _cpu_h264:
+        rc, out, _ = _run([config.FFMPEG, "-hide_banner", "-encoders"], 15)
+        found = [e for e in CPU_H264 if rc == 0 and re.search(rf"\b{e}\b", out)]
+        _cpu_h264.append(found[0] if found else "")
+        log.info("codificador H.264 no processador: %s", found[0] if found else "nenhum")
+    return _cpu_h264[0] or None
+
+
+def cpu_h264_args(kind: str) -> list[str]:
+    """-c:v e opções do codificador H.264 por software para o uso pedido (fluxo, arquivo ou amostra)."""
+    name = cpu_h264() or "libx264"   # sem nenhum, o FFmpeg dá o erro claro de codificador ausente
+    return ["-c:v", name, *CPU_H264_ARGS[name][kind]]
+
+
 def disks() -> list[dict]:
     import psutil
 
@@ -191,8 +225,8 @@ def detect() -> dict:
 def _make_sample(path: str) -> str:
     """Vídeo H.264 de 2 s (720p) gerado pelo próprio FFmpeg. Devolve o erro, se houver."""
     rc, _, err = _run([config.FFMPEG, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
-                       "testsrc2=size=1280x720:rate=15", "-t", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p",
-                       "-g", "15", path], 30)
+                       "testsrc2=size=1280x720:rate=15", "-t", "2", *cpu_h264_args("amostra"),
+                       "-pix_fmt", "yuv420p", "-g", "15", path], 30)
     return "" if rc == 0 and os.path.exists(path) else (err.strip().splitlines() or ["não gerou a amostra"])[-1]
 
 
@@ -254,6 +288,7 @@ def run_tests() -> dict:
                 for e in ff["encoders"]:
                     result["codificadores"][e] = test_encoder(e)
             result["recomendado"] = next((a for a, r in result["decodificadores"].items() if r["ok"]), "none")
+            result["codificador_processador"] = cpu_h264() or ""
             result["hardware"] = hw
             try:
                 FILE.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")

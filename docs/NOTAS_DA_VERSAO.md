@@ -14,6 +14,12 @@ Python embutido e as bibliotecas. Atualize também o Vision IA Cliente nas esta�
 - Uma conexão só por fluxo de cada câmera (o fluxo extra também), menos carga na câmera e na rede.
 - Queda de câmera percebida mais rápido; o ao vivo não trava mais ao conectar no meio do fluxo.
 - Imagem e exportação de gravação sempre do horário pedido (antes, em casos raros, vinham de outro trecho).
+- **Correção importante (Windows):** o FFmpeg do instalador não tem o codificador libx264, que o servidor usava no
+  processador. Por isso, em servidores sem codificador de placa de vídeo aprovado, a conversão de câmeras H.265 para
+  H.264 e a exportação com data e hora falhavam, e o teste de aceleração não gerava a amostra (a decodificação pela
+  placa de vídeo nunca era aprovada). Agora o servidor usa o OpenH264 que vem no FFmpeg. Ao atualizar, rode
+  *Testar aceleração agora* no Painel do servidor (ou espere o teste automático da primeira partida).
+- A imagem Docker usa o mesmo FFmpeg 8.1.4 do Windows (antes, o 7.1 do Debian).
 
 ### Servidor
 - Roda como **Serviço do Windows** (no lugar da tarefa agendada): inicia com o Windows, para em ordem e volta
