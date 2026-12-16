@@ -77,6 +77,15 @@ def _probe_storage():
     except OSError as e:
         return False, f"disco inacessível: {e}"
     free_pct = u.free / u.total * 100
+    from . import recorder
+
+    err = recorder.last_error
+    if err and time.time() - err.get("ts", 0) < 300:
+        return False, f"limpeza das gravações com erro: {err.get('erro')} ({free_pct:.0f}% livre)"
+    if config.MAX_STORAGE_GB > 0:
+        used = recorder.storage_info()["recordings_bytes"] / 2**30
+        if used > config.MAX_STORAGE_GB * 1.15:
+            return False, f"gravações com {used:.0f} GB, acima do limite de {config.MAX_STORAGE_GB:g} GB"
     return free_pct >= 2, f"{free_pct:.0f}% livre ({u.free // 2**30} GB)"
 
 

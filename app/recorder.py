@@ -121,6 +121,11 @@ def _has_protected() -> bool:
     return bool(db.one("SELECT 1 AS x FROM markers WHERE keep = 1 LIMIT 1"))
 
 
+# Último erro da manutenção (limpeza por espaço e por dias): o painel de serviços mostra e avisa. O laço continua
+# vivo depois de um erro, então só o sinal de vida não basta.
+last_error: dict = {}
+
+
 def enforce_space():
     """Limite de espaço e disco quase cheio: apaga as gravações mais antigas (conferido a cada 30 s).
 
@@ -137,7 +142,10 @@ def enforce_space():
     deleted = 0
     protect = _has_protected()
     while True:
-        batch = db.query(f"SELECT id, path, size FROM recordings ORDER BY {PROTECTED_SQL if protect else '0'}, start_ts LIMIT 200")
+        # protegidas por último (só se houver marcador com "manter"). Atenção: número no ORDER BY é o número da
+        # coluna no SQLite ("ORDER BY 0" dava erro e a limpeza por espaço nunca rodava sem marcadores).
+        order = f"{PROTECTED_SQL}, start_ts" if protect else "start_ts"
+        batch = db.query(f"SELECT id, path, size FROM recordings ORDER BY {order} LIMIT 200")
         if not batch:
             break
         for rec in batch:
@@ -208,8 +216,10 @@ def maintenance_loop(stop: threading.Event):
                 last_retention = time.time()
             else:
                 enforce_space()
-        except Exception:
+            last_error.clear()
+        except Exception as e:
             log.exception("erro na manutenção das gravações")
+            last_error.update(ts=time.time(), erro=f"{type(e).__name__}: {e}"[:200])
         stop.wait(30)
 
 

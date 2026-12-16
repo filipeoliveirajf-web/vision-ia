@@ -124,3 +124,69 @@ def test_parada_nao_espera_a_estacao_fechar_a_tela(tmp_path):
         if proc.poll() is None:
             proc.kill()
             proc.wait()
+
+
+def _old_recordings(cid: int, n: int, size: int) -> list[str]:
+    """Trechos antigos (de 2001: os primeiros da fila da limpeza), com o arquivo no disco."""
+    from app import config, db
+
+    paths = []
+    for i in range(n):
+        rel = f"{cid}/20010101/00{i:02d}00.mp4"
+        f = config.RECORDINGS_DIR / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(b"x" * 16)
+        ts = 978307200 + i * 300
+        db.execute("INSERT INTO recordings (camera_id, path, start_ts, end_ts, size) VALUES (?,?,?,?,?)",
+                   (cid, rel, ts, ts + 300, size))
+        paths.append(rel)
+    return paths
+
+
+@pytest.mark.parametrize("protegido", [False, True])
+def test_limite_de_espaco_apaga_as_mais_antigas(app_client, full_license, monkeypatch, protegido):
+    """Disco no limite: apaga as gravações mais antigas. Sem nenhum marcador "manter" a limpeza dava erro de SQL a
+    cada 30 s e o disco enchia até a gravação parar (visto no teste de estabilidade com 128 câmeras)."""
+    from conftest import ADMIN, login
+    from app import config, db, recorder
+
+    login(app_client, *ADMIN)
+    cid = app_client.post("/api/cameras", json={"name": f"Disco {protegido}", "main_url": "rtsp://192.0.2.77/x",
+                                                "record": False, "enabled": False}).json()["id"]
+    size = 50_000_000
+    before = db.one("SELECT COALESCE(SUM(size),0) AS s FROM recordings")["s"]
+    paths = _old_recordings(cid, 3, size)
+    if protegido:
+        db.execute("INSERT INTO markers (id, camera_id, camera_name, ts, username, title, keep, created_at) "
+                   "VALUES ('disco01', ?, 'Disco', ?, 'admin', 'Evidência', 1, ?)", (cid, 978307200 + 60, time.time()))
+    monkeypatch.setattr(config, "MAX_STORAGE_GB", (before + 1.5 * size) / 1024 ** 3)
+    try:
+        recorder.enforce_space()
+        left = {r["path"] for r in db.query("SELECT path FROM recordings WHERE camera_id = ?", (cid,))}
+        if protegido:
+            assert left == {paths[0]}               # a marcada fica; as outras duas saem primeiro
+        else:
+            assert left == {paths[2]}               # as duas mais antigas saem, a mais nova fica
+        for rel in paths:
+            assert (config.RECORDINGS_DIR / rel).exists() == (rel in left)
+        assert db.one("SELECT COALESCE(SUM(size),0) AS s FROM recordings")["s"] <= config.MAX_STORAGE_GB * 1024 ** 3
+    finally:
+        db.execute("DELETE FROM markers WHERE id = 'disco01'")
+        db.execute("DELETE FROM recordings WHERE camera_id = ?", (cid,))
+        app_client.delete(f"/api/cameras/{cid}")
+
+
+def test_erro_na_limpeza_aparece_no_painel(app_client, monkeypatch):
+    """O laço da manutenção continua vivo depois de um erro: o painel precisa mostrar o problema (antes: "ok")."""
+    from app import config, manutencao, recorder
+
+    monkeypatch.setattr(recorder, "last_error", {"ts": time.time(), "erro": "OperationalError: teste"})
+    ok, detail = manutencao._probe_storage()
+    assert not ok and "limpeza das gravações com erro" in detail
+    monkeypatch.setattr(recorder, "last_error", {})
+    monkeypatch.setattr(config, "MAX_STORAGE_GB", 1e-9)
+    monkeypatch.setattr(recorder, "storage_info", lambda: {"recordings_bytes": 10 * 2**30})
+    ok, detail = manutencao._probe_storage()
+    assert not ok and "acima do limite" in detail
+    monkeypatch.setattr(config, "MAX_STORAGE_GB", 0)
+    assert manutencao._probe_storage()[0]
