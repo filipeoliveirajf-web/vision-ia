@@ -13,7 +13,8 @@
 param(
     [Parameter(Mandatory = $true)][string]$InstallDir,
     [Parameter(Mandatory = $true)][string]$DataDir,
-    [Parameter(Mandatory = $true)][int]$Port
+    [Parameter(Mandatory = $true)][int]$Port,
+    [int]$HttpsPort = 8443
 )
 $ErrorActionPreference = 'Stop'
 $TaskName = 'Vision IA'
@@ -162,16 +163,17 @@ if (-not $registered) {
 }
 if (-not $mode) { $mode = 'tarefa' }
 
-# 4) Firewall: libera a porta na rede local (falha aqui não impede o funcionamento)
+# 4) Firewall: libera as portas na rede local (HTTP para estações antigas e HTTPS, padrão desde a Etapa 7)
+#    Falha aqui não impede o funcionamento.
 try {
     Get-NetFirewallRule -DisplayName $TaskName -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
-    New-NetFirewallRule -DisplayName $TaskName -Direction Inbound -Protocol TCP -LocalPort $Port `
+    New-NetFirewallRule -DisplayName $TaskName -Direction Inbound -Protocol TCP -LocalPort $Port, $HttpsPort `
         -Action Allow -Profile Domain, Private | Out-Null
-    Log "Regra de firewall criada (porta $Port, redes privadas e de domínio)."
+    Log "Regra de firewall criada (portas $Port e $HttpsPort, redes privadas e de domínio)."
 } catch {
     Log "Aviso: regra de firewall não criada ($($_.Exception.Message)). Tentando netsh..."
     Run 'netsh.exe' @('advfirewall', 'firewall', 'add', 'rule', "name=$TaskName", 'dir=in', 'action=allow',
-        'protocol=TCP', "localport=$Port", 'profile=private,domain') | Out-Null
+        'protocol=TCP', "localport=$Port,$HttpsPort", 'profile=private,domain') | Out-Null
 }
 # Busca automática pelo Vision IA Cliente (UDP 37020)
 $DiscoveryRule = "$TaskName (busca na rede)"

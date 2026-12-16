@@ -96,6 +96,9 @@ from .face.ajustes import get as _face_settings  # noqa: E402
 from . import saude as _saude  # noqa: E402
 
 _saude.install_middleware(app)
+from . import tls as _tls  # noqa: E402
+
+app.add_middleware(_tls.RequireHttps)
 
 
 @app.get("/api/info")

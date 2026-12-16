@@ -41,13 +41,27 @@ namespace VisionIA
         public int Port = 8080;
         public bool Auto;
         public string Id = "";
+        public int HttpsPort;          // porta HTTPS confirmada (0 = conexão sem criptografia)
+        public string Pin = "";        // SHA-256 do certificado confirmado (fixado) — ver Certificado.cs
         // situação (não é salva)
         public bool Online;
         public string Version = "";
         public string Error = "";
         public DateTime Checked = DateTime.MinValue;
+        public int OfferPort;          // o que o servidor anuncia em /api/info
+        public string OfferPin = "";
+        public bool PinMismatch, Declined;
+        public string SeenPin = "";
 
-        public string Url { get { return "http://" + (Host.Contains(":") && !Host.StartsWith("[") ? "[" + Host + "]" : Host) + ":" + Port + "/"; } }
+        public bool Secure { get { return HttpsPort > 0 && Pin != ""; } }
+        public bool IsLocal
+        {
+            get { var h = Host.Trim('[', ']').ToLowerInvariant(); return h == "localhost" || h == "127.0.0.1" || h == "::1"; }
+        }
+        string HostPart { get { return Host.Contains(":") && !Host.StartsWith("[") ? "[" + Host + "]" : Host; } }
+        public string PlainUrl { get { return "http://" + HostPart + ":" + Port + "/"; } }
+        public string HttpsUrl(int port) { return "https://" + HostPart + ":" + port + "/"; }
+        public string Url { get { return Secure ? HttpsUrl(HttpsPort) : PlainUrl; } }
         public string Key { get { return (Host + "_" + Port).ToLowerInvariant(); } }
         public string Title { get { return string.IsNullOrEmpty(Name) ? Host : Name; } }
     }
@@ -77,7 +91,11 @@ namespace VisionIA
                     if (p.Length < 3 || line.StartsWith("#")) continue;
                     int port;
                     if (!int.TryParse(p[2], out port)) port = 8080;
-                    list.Add(new Server { Name = p[0], Host = p[1], Port = port, Auto = p.Length > 3 && p[3] == "1", Id = p.Length > 4 ? p[4] : "" });
+                    var srv = new Server { Name = p[0], Host = p[1], Port = port, Auto = p.Length > 3 && p[3] == "1", Id = p.Length > 4 ? p[4] : "" };
+                    int hp;
+                    var pin = p.Length > 6 ? p[6].Trim().ToUpperInvariant() : "";
+                    if (p.Length > 6 && int.TryParse(p[5], out hp) && hp > 0 && hp < 65536 && Tls.ValidPin(pin)) { srv.HttpsPort = hp; srv.Pin = pin; }
+                    list.Add(srv);
                 }
             }
             catch (Exception) { }
@@ -87,16 +105,32 @@ namespace VisionIA
         public static void Save(IEnumerable<Server> servers)
         {
             Directory.CreateDirectory(Dir);
-            var sb = new StringBuilder("# nome\tendereço\tporta\tabrir ao iniciar\tcódigo do servidor\r\n");
+            var sb = new StringBuilder("# nome\tendereço\tporta\tabrir ao iniciar\tcódigo do servidor\tporta HTTPS\tcertificado confirmado (SHA-256)\r\n");
             foreach (var s in servers)
                 sb.Append(Clean(s.Name)).Append('\t').Append(Clean(s.Host)).Append('\t').Append(s.Port).Append('\t')
-                  .Append(s.Auto ? "1" : "0").Append('\t').Append(Clean(s.Id)).Append("\r\n");
+                  .Append(s.Auto ? "1" : "0").Append('\t').Append(Clean(s.Id)).Append('\t')
+                  .Append(s.Secure ? s.HttpsPort.ToString() : "").Append('\t').Append(s.Secure ? s.Pin : "").Append("\r\n");
             var utf8 = new UTF8Encoding(false);
             File.WriteAllText(ServersFile, sb.ToString(), utf8);
             File.WriteAllText(OptionsFile, "telacheia=" + (FullScreen ? "1" : "0") + "\r\n", utf8);
         }
 
         static string Clean(string s) { return (s ?? "").Replace("\t", " ").Replace("\r", "").Replace("\n", ""); }
+
+        // Guarda o certificado confirmado de um servidor aberto fora da lista (ao entrar no Windows, atalho)
+        public static void Remember(Server s)
+        {
+            try
+            {
+                var all = Load();
+                var known = all.FirstOrDefault(x => (s.Id != "" && x.Id == s.Id) || x.Key == s.Key);
+                if (known == null) return;
+                known.HttpsPort = s.HttpsPort;
+                known.Pin = s.Pin;
+                Save(all);
+            }
+            catch (Exception) { }
+        }
     }
 
     public static class Net
@@ -104,39 +138,85 @@ namespace VisionIA
         public const int DiscoveryPort = 37020;
         static readonly byte[] Magic = Encoding.ASCII.GetBytes("VISIONIA-DESCOBRIR");
 
-        // Consulta /api/info do servidor (rápido; não precisa de login)
+        // Consulta /api/info do servidor (rápido; não precisa de login). Com certificado confirmado, só por HTTPS.
         public static void Check(Server s)
         {
+            s.PinMismatch = false;
+            s.SeenPin = "";
             try
             {
-                var req = (HttpWebRequest)WebRequest.Create(s.Url + "api/info");
-                req.Timeout = 3000;
-                req.ReadWriteTimeout = 3000;
-                req.Proxy = null;
-                using (var resp = (HttpWebResponse)req.GetResponse())
-                using (var r = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                Tls.Reply r;
+                if (s.Secure)
                 {
-                    var info = Json.Parse(r.ReadToEnd());
-                    s.Online = true;
-                    s.Error = "";
-                    s.Version = Str(info, "version");
-                    var id = Str(info, "server_id");
-                    if (id != "") s.Id = id;
-                    var name = Str(info, "server_name");
-                    if (s.Name == "" && name != "") s.Name = name;
+                    r = Tls.Get(s.Url + "api/info", s.Pin, 3000);
+                    if (r.Error != null && r.Seen != "" && r.Seen != s.Pin) { Block(s, r.Seen); return; }
+                    var we = r.Error as WebException;
+                    if (we != null && we.Status == WebExceptionStatus.ConnectFailure)
+                    {
+                        // A porta HTTPS pode ter mudado: pergunta pelo HTTP qual é. O certificado continua tendo de ser o
+                        // confirmado, e a conexão nunca volta sozinha para HTTP.
+                        var p = Tls.Get(s.PlainUrl + "api/info", null, 3000);
+                        if (p.Error == null)
+                        {
+                            var pi = Json.Parse(p.Body);
+                            var pin = Str(pi, "tls_sha256");
+                            int np;
+                            if (pin == "")
+                            {
+                                Fail(s, "o servidor não oferece mais HTTPS; sem criptografia a conexão fica bloqueada (fale com o administrador)");
+                                return;
+                            }
+                            if (pin != s.Pin) { Block(s, pin); return; }
+                            if (int.TryParse(Str(pi, "https_port"), out np) && np != s.HttpsPort)
+                            {
+                                s.HttpsPort = np;
+                                r = Tls.Get(s.Url + "api/info", s.Pin, 3000);
+                                if (r.Error != null && r.Seen != "" && r.Seen != s.Pin) { Block(s, r.Seen); return; }
+                            }
+                        }
+                    }
                 }
+                else r = Tls.Get(s.PlainUrl + "api/info", null, 3000);
+                if (r.Error != null) throw r.Error;
+                var info = Json.Parse(r.Body);
+                s.Online = true;
+                s.Error = "";
+                s.Version = Str(info, "version");
+                var id = Str(info, "server_id");
+                if (id != "") s.Id = id;
+                var name = Str(info, "server_name");
+                if (s.Name == "" && name != "") s.Name = name;
+                int hp;
+                s.OfferPort = int.TryParse(Str(info, "https_port"), out hp) ? hp : 0;
+                s.OfferPin = Str(info, "tls_sha256").ToUpperInvariant();
             }
             catch (WebException e)
             {
                 s.Online = false;
                 s.Error = e.Status == WebExceptionStatus.Timeout ? "sem resposta" :
-                          e.Status == WebExceptionStatus.ConnectFailure ? "fora do ar ou porta bloqueada" : "não respondeu";
+                          e.Status == WebExceptionStatus.ConnectFailure ? "fora do ar ou porta bloqueada" :
+                          e.Status == WebExceptionStatus.TrustFailure || e.Status == WebExceptionStatus.SecureChannelFailure ?
+                              "falha na conexão criptografada" : "não respondeu";
             }
             catch (Exception)
             {
                 s.Online = false;
                 s.Error = "resposta inválida (não é um servidor Vision IA?)";
             }
+            s.Checked = DateTime.Now;
+        }
+
+        static void Block(Server s, string seen)
+        {
+            s.PinMismatch = true;
+            s.SeenPin = seen;
+            Fail(s, "certificado diferente do confirmado: conexão bloqueada");
+        }
+
+        static void Fail(Server s, string why)
+        {
+            s.Online = false;
+            s.Error = why;
             s.Checked = DateTime.Now;
         }
 
@@ -182,6 +262,8 @@ namespace VisionIA
                         int port;
                         if (!int.TryParse(Str(info, "port"), out port)) port = 8080;
                         var s = new Server { Name = Str(info, "server_name"), Host = from.Address.ToString(), Port = port, Id = Str(info, "server_id"), Version = Str(info, "version"), Online = true };
+                        int hp;
+                        if (int.TryParse(Str(info, "https_port"), out hp)) { s.OfferPort = hp; s.OfferPin = Str(info, "tls_sha256").ToUpperInvariant(); }
                         found[s.Id != "" ? s.Id : s.Key] = s;
                     }
                     catch (SocketException) { break; }
@@ -592,7 +674,8 @@ namespace VisionIA
             foreach (var s in servers)
             {
                 var state = s.Checked == DateTime.MinValue ? "verificando…" : s.Online ? "● no ar" : "● " + s.Error;
-                var it = new ListViewItem(new[] { s.Title, s.Host + ":" + s.Port, state, s.Version }) { Tag = s, Checked = s.Auto };
+                var addr = s.Host + ":" + s.Port + (s.Secure ? " · HTTPS " + s.HttpsPort : "");
+                var it = new ListViewItem(new[] { s.Title, addr, state, s.Version }) { Tag = s, Checked = s.Auto };
                 it.UseItemStyleForSubItems = false;
                 for (int i = 0; i < 4; i++) { it.SubItems[i].BackColor = Theme.Panel; it.SubItems[i].ForeColor = Theme.Text; }
                 it.SubItems[2].ForeColor = s.Checked == DateTime.MinValue ? Theme.Muted : s.Online ? Theme.Ok : Theme.Bad;
@@ -634,10 +717,25 @@ namespace VisionIA
 
         void Connect(Server s)
         {
-            if (s.Checked != DateTime.MinValue && !s.Online)
+            if (s.Checked == DateTime.MinValue || !s.Online || s.PinMismatch || (!s.Secure && s.OfferPin != ""))
             {
                 Net.Check(s);
                 Fill();
+            }
+            if (s.PinMismatch)
+            {
+                if (!Tls.Mismatch(this, s, Save)) { status.Text = "Conexão com " + s.Title + " bloqueada: certificado diferente do confirmado."; return; }
+                Net.Check(s);
+                Fill();
+            }
+            if (!s.Secure && s.Online)
+            {
+                Tls.Offer(this, s, Save);
+                if (s.Secure) { Net.Check(s); Fill(); }
+            }
+            if (s.Checked != DateTime.MinValue && !s.Online)
+            {
+                if (s.PinMismatch) { status.Text = "Conexão com " + s.Title + " bloqueada: certificado diferente do confirmado."; return; }
                 if (!s.Online)
                 {
                     var r = MessageBox.Show(this, s.Title + " (" + s.Host + ":" + s.Port + ") não respondeu: " + s.Error +
@@ -784,6 +882,18 @@ namespace VisionIA
             else Launcher.Open(s, fullScreen);
         }
 
+        // Fora da lista (ao entrar no Windows, testes): confere o servidor e, se ele oferecer HTTPS, pede a confirmação
+        static void PrepareTls(Server s)
+        {
+            try
+            {
+                Net.Check(s);
+                if (s.PinMismatch && Tls.Mismatch(null, s, () => Store.Remember(s))) Net.Check(s);
+                if (!s.Secure && s.Online) Tls.Offer(null, s, () => Store.Remember(s));
+            }
+            catch (Exception) { }
+        }
+
         static Server ParseServer(string hostPort, string name)
         {
             var hp = hostPort.Trim();
@@ -812,7 +922,9 @@ namespace VisionIA
                 {
                     Net.Check(s);
                     sb.Append("salvo\t").Append(s.Host).Append(':').Append(s.Port).Append('\t')
-                      .Append(s.Online ? "no ar" : "erro: " + s.Error).Append('\t').Append(s.Title).Append('\t').Append(s.Version).Append("\r\n");
+                      .Append(s.Online ? "no ar" : "erro: " + s.Error).Append('\t').Append(s.Title).Append('\t').Append(s.Version).Append('\t')
+                      .Append(s.Secure ? "https " + s.HttpsPort : s.OfferPin != "" ? "http (https disponível)" : "http")
+                      .Append(s.PinMismatch ? " certificado-bloqueado" : "").Append("\r\n");
                 }
                 foreach (var s in Net.Discover(2500))
                     sb.Append("encontrado\t").Append(s.Host).Append(':').Append(s.Port).Append('\t').Append(s.Title).Append('\t').Append(s.Version).Append("\r\n");
@@ -836,14 +948,16 @@ namespace VisionIA
             if (direct != null)
             {
                 // Atalho do computador servidor: abre direto a tela deste servidor, sem a lista
-                OpenServer(ParseServer(direct, Arg(args, "--nome") ?? "Este computador"), full);
+                var ds = ParseServer(direct, Arg(args, "--nome") ?? "Este computador");
+                if (!ds.IsLocal) PrepareTls(ds);
+                OpenServer(ds, full);
                 if (ctx.Count > 0) Application.Run(ctx);
                 return;
             }
             if (args.Contains("--auto"))
             {
                 // Ao entrar no Windows: abre os servidores marcados (cada janela espera o seu servidor ligar)
-                foreach (var s in Store.Load().Where(s => s.Auto)) OpenServer(s, full);
+                foreach (var s in Store.Load().Where(s => s.Auto)) { PrepareTls(s); OpenServer(s, full); }
                 if (ctx.Count > 0) { Application.Run(ctx); return; }
             }
             var main = new MainForm();
@@ -860,6 +974,8 @@ namespace VisionIA
             Action finish = () => { File.WriteAllText(output + ".txt", log.ToString(), new UTF8Encoding(false)); Application.ExitThread(); };
             say("WebView2: " + (AppWindow.RuntimeVersion ?? "não instalado"));
             if (!AppWindow.Available) { finish(); return; }
+            PrepareTls(s);   // nos testes, o certificado anunciado é aceito sozinho (endereço de rede; localhost fica em HTTP)
+            say("conexao: " + (s.Secure ? "https " + s.HttpsPort + " certificado " + s.Pin.Substring(0, 16) : s.PinMismatch ? "bloqueada (certificado diferente)" : "http"));
             var f = new ViewerForm(s, false, null, null);
             var step = 0;
             var timeout = new System.Windows.Forms.Timer { Interval = 90000 };

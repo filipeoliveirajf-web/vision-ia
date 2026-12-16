@@ -298,6 +298,45 @@ jobs:
           $st | Format-Table | Out-Host
           if (-not ($st | Where-Object { $_.client -eq 'Vision IA (programa)' })) { throw 'Servidor não identificou o programa' }
           Write-Host 'OK: janela própria abre, entra no sistema e mostra o monitoramento'
+      - name: Testar o HTTPS com certificado fixado (Etapa 7)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $info = Invoke-RestMethod 'http://localhost:8080/api/info'
+          $info | Out-Host
+          if (-not $info.https_port -or -not $info.tls_sha256) { throw 'Servidor não anunciou o HTTPS' }
+          $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } | Select-Object -First 1).IPAddress
+          Write-Host "Endereço de rede: $ip"
+          $exe = 'C:\Program Files\Vision IA Cliente\VisionIA-Cliente.exe'
+          $env:VISIONIA_CLIENTE_TESTE = '1'
+          $env:VISIONIA_TESTE_USUARIO = 'admin'
+          $env:VISIONIA_TESTE_SENHA = 'TesteCI12345'
+          # Pelo endereço de rede o Cliente confere o certificado anunciado, fixa e abre por HTTPS
+          $saida = 'C:\janela-https'
+          $p = Start-Process -FilePath $exe -ArgumentList '--testar-janela', "$($ip):8080", '--saida', $saida -PassThru
+          if (-not $p.WaitForExit(150000)) { Stop-Process -Id $p.Id -Force; throw 'Janela (HTTPS) não terminou o teste' }
+          Get-Content "$saida.txt" | Out-Host
+          $txt = Get-Content "$saida.txt" -Raw
+          if ($txt -notmatch "conexao: https $($info.https_port) certificado $($info.tls_sha256.Substring(0, 16))") { throw 'Cliente não fixou o certificado anunciado' }
+          if ($txt -notmatch 'entrou: true') { throw 'Janela (HTTPS) não entrou no sistema' }
+          # Certificado fixado diferente do servidor: conexão bloqueada (nunca volta sozinha para HTTP)
+          $dir = Join-Path $env:APPDATA 'Vision IA Cliente'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $lista = Join-Path $dir 'servidores.txt'
+          $antes = if (Test-Path $lista) { Get-Content $lista -Raw } else { $null }
+          $falso = 'A' * 64
+          Set-Content -Path $lista -Encoding utf8 -Value "Falso`t$ip`t8080`t0`t`t$($info.https_port)`t$falso"
+          $out = Join-Path $env:TEMP 'cliente-https.txt'
+          Start-Process -Wait -FilePath $exe -ArgumentList '--verificar', $out
+          Get-Content $out | Out-Host
+          $v = Get-Content $out -Raw
+          if ($v -notmatch 'certificado-bloqueado') { throw 'Certificado diferente não foi bloqueado' }
+          Set-Content -Path $lista -Encoding utf8 -Value "Certo`t$ip`t8080`t0`t`t$($info.https_port)`t$($info.tls_sha256)"
+          Start-Process -Wait -FilePath $exe -ArgumentList '--verificar', $out
+          Get-Content $out | Out-Host
+          if ((Get-Content $out -Raw) -notmatch "no ar\t.*\thttps $($info.https_port)") { throw 'Cliente não conectou pelo HTTPS fixado' }
+          if ($null -ne $antes) { Set-Content -Path $lista -Value $antes -NoNewline } else { Remove-Item $lista }
+          Write-Host 'OK: HTTPS anunciado, certificado fixado na primeira conexão e certificado diferente bloqueado'
       - uses: actions/upload-artifact@v4
         if: always()
         with:

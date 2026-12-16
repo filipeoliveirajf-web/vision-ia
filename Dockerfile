@@ -44,7 +44,7 @@ RUN useradd --system --uid 10001 --home-dir /data visionia \
     && mkdir -p /data && chown visionia /data
 USER visionia
 VOLUME ["/data"]
-EXPOSE 8080
+EXPOSE 8080 8443
 # 37020/udp: descoberta do servidor pelo Vision IA Cliente (só funciona com network_mode: host)
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \

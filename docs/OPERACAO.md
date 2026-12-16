@@ -242,7 +242,16 @@ O painel mostra, para cada serviço: estado, detalhe, religações e tempo ligad
 **Backup.** Horário, quantidade guardada e uma **segunda cópia** (disco externo ou pasta de rede, caminho completo) são
 configuráveis. Todo backup é **conferido** logo depois (zip íntegro e `PRAGMA integrity_check` no banco). Se falhar, ou
 passar de 36 h sem backup, o painel avisa e o evento *Backup não concluído* é gerado. O botão *Verificar* confere
-qualquer backup guardado. A restauração continua pelo terminal com o serviço parado (`vision_ia.py --restaurar`).
+qualquer backup guardado; o botão *Testar restauração* restaura o backup numa pasta temporária (sem tocar nos dados em
+uso) e confere banco, linhas de cada tabela, migrações, chave de cifragem, contratos, licença e certificado HTTPS. O
+backup automático faz esse teste sozinho uma vez por semana; se o teste falhar, ou passar de 35 dias sem um teste
+bem-sucedido, o painel avisa e o evento *Teste de restauração do backup falhou* é gerado. A restauração de verdade continua pelo
+terminal com o serviço parado (`vision_ia.py --restaurar`).
+
+**HTTPS.** O painel de rede mostra a porta HTTPS (padrão 8443), a impressão digital do certificado (a mesma que o Cliente
+mostra na primeira conexão) e a opção **Exigir HTTPS**: ligada, o HTTP passa a redirecionar a interface para o HTTPS e
+recusa a API e o vídeo ao vivo (a própria máquina do servidor continua podendo usar HTTP). Ligue depois de atualizar os
+Clientes.
 
 **Atualização offline assinada.** O fornecedor gera um pacote `.vupd` (ver `LICENCIAMENTO_FORNECEDOR.md`). Em *Manutenção*
 o superadministrador envia o arquivo; o servidor confere a **assinatura Ed25519** (a mesma chave das licenças, com

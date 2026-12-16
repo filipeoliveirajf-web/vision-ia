@@ -283,3 +283,99 @@ Alterados: `app/camera.py`, `app/analytics.py`, `app/desempenho.py`, `app/ai/run
 - Visto em 1 de 6 rodadas da suíte completa (não se repetiu): `test_reproducao` (quadro de gravação em
   horário sem gravação) respondeu 500 em vez de 404; código de gravações não alterado nesta etapa. Investigar
   na Etapa 8 (provável número de câmera reaproveitado com gravações da câmera apagada).
+
+## Etapa 7 — Licenciamento e segurança (concluída)
+
+### O que mudou
+
+- **Distribuição da licença entre os clientes** (empresas atendidas por uma central). Antes, cada contrato
+  podia liberar qualquer número de câmeras: a soma dos contratos passava da licença sem aviso e o limite só
+  aparecia ao ligar a câmera. Agora:
+  - a soma das câmeras contratadas pelos clientes não passa do que a licença libera; ao salvar um contrato
+    que estouraria, a mensagem diz quanto ainda está disponível para aquele cliente. Só **aumentos** que
+    estourariam são recusados: contratos antigos continuam valendo como estão;
+  - campo novo **câmeras com IA contratadas** por cliente (limite próprio de câmeras com analíticos,
+    conferido ao ligar regras de análise numa câmera), também somado contra a licença;
+  - módulos que a licença não libera não podem ser contratados (aparecem desmarcados e travados);
+  - painel **Distribuição entre os clientes** na página da licença: licença, distribuídas e livres, para
+    câmeras e câmeras com IA, cliente por cliente (`GET /api/license/distribuicao`).
+- **HTTPS por padrão com certificado fixado no Cliente**. Antes, o HTTPS era só uma opção do arquivo de
+  configuração que trocava a porta principal (e o Cliente não sabia conferir o certificado próprio). Agora:
+  - o servidor atende **HTTP na 8080 e HTTPS na 8443 ao mesmo tempo** (mesmo processo, certificado próprio
+    gerado na primeira subida); se o HTTPS não subir, o servidor continua em HTTP e avisa no painel;
+  - `/api/info` e a descoberta pela rede anunciam a porta HTTPS e a **impressão digital SHA-256** do
+    certificado;
+  - o **Vision IA Cliente** passa a usar HTTPS sozinho: na primeira conexão mostra a impressão digital e
+    guarda (confiança no primeiro uso). Na própria máquina do servidor o Cliente continua em HTTP. Depois só aceita **aquele**
+    certificado: se mudar, a conexão é bloqueada com aviso (o padrão do aviso é "Não") e **nunca volta para
+    HTTP sozinho**. Se só a porta HTTPS mudou e o certificado é o mesmo, o Cliente se corrige;
+  - **Exigir HTTPS** no painel de rede (Manutenção): HTTP passa a redirecionar a interface para o HTTPS e
+    recusa a API e o vídeo ao vivo por HTTP; a própria máquina do servidor continua podendo usar HTTP;
+  - o certificado próprio entra no **backup** (a chave privada vai cifrada com a chave da instalação) e
+    volta na restauração: os Clientes não precisam aceitar certificado novo depois de restaurar;
+  - instalador abre a 8443 no firewall; Docker publica a 8443. `VMS_HTTPS=1` mantém o comportamento antigo
+    (porta principal em HTTPS, com HSTS); `VMS_HTTPS=0` desliga o HTTPS.
+- **Teste de restauração do backup**. Antes, o backup era conferido (arquivo íntegro, banco abrindo), mas
+  nunca restaurado de verdade. Agora o botão **Testar restauração** (e o backup automático, uma vez por
+  semana) restaura numa pasta temporária, sem tocar nos dados em uso, e confere: integridade completa do
+  banco, linhas de cada tabela contra o manifesto gravado no backup, migrações desta versão, chave de
+  cifragem abrindo os dados cifrados, chaves do cadastro facial, assinaturas dos contratos, licença,
+  certificado HTTPS e fotos do cadastro facial. Alerta no painel e evento "restauração falhou" se o
+  último teste falhou, se nunca houve teste ou se passou de 35 dias sem sucesso.
+- **LGPD**: marcadores de vídeo (não protegidos) e exportações passam a seguir os prazos de retenção (antes
+  ficavam para sempre); cache de consultas de veículos apagado depois do prazo configurado. Novo
+  [mapa dos dados pessoais](LGPD_MAPA_DE_DADOS.md): o que é guardado, onde, por quanto tempo, quem vê e
+  como é apagado.
+
+### Arquivos
+
+Novos: `client/Certificado.cs`, `docs/LGPD_MAPA_DE_DADOS.md`, `tests/test_https.py`.
+Alterados: `app/contratos.py`, `app/cercas.py`, `app/db.py`, `app/tls.py`, `app/config.py`, `app/server.py`,
+`app/main.py`, `app/saude.py`, `app/manutencao.py`, `app/api_operacao.py`, `app/seguranca.py`,
+`app/face/cripto.py`, `app/veiculos.py`, `app/events.py`, `vision_ia.py`, `client/VisionIACliente.cs`,
+`client/JanelaApp.cs`, `web/plataforma.js`, `web/manutencao.js`, `installer/build_client.sh`,
+`installer/instalar_servico.ps1`, `Dockerfile`, `docker-compose.yml`, `.github/workflows/windows-installer.yml`,
+testes e `docs/`.
+
+### Compatibilidade
+
+- Banco: uma coluna nova (`companies.max_cameras_ia`), adicionada pela migração automática; vazia = sem
+  limite próprio. Assinaturas de contratos antigos continuam válidas (o campo novo só entra na assinatura
+  quando preenchido).
+- A porta 8080 continua em HTTP: navegadores, integrações e Clientes antigos seguem funcionando. Clientes
+  novos passam para HTTPS sozinhos. "Exigir HTTPS" fica desligado até o administrador ligar (depois de
+  atualizar os Clientes).
+- `servidores.txt` do Cliente ganhou duas colunas no fim (porta HTTPS e certificado); arquivos antigos são
+  lidos normalmente e Clientes antigos ignoram as colunas novas.
+- Backups antigos (sem manifesto de tabelas, sem certificado) continuam restaurando; o teste de restauração
+  avisa o que não dá para conferir neles. A restauração pelo atalho funciona igual.
+
+### Testes realizados
+
+- `pytest`: suíte completa, 304 testes passando, com 22 testes novos e 2 ampliados: distribuição da licença (soma,
+  câmeras com IA, módulo fora da licença, assinatura antiga), teste de restauração de ponta a ponta, chave
+  trocada e linhas faltando, teste semanal depois do backup automático, restauração pelo terminal igual a
+  antes, retenção de marcadores, exportações e cache de veículos, e 15 de HTTPS (modos, impressão digital,
+  par certificado/chave, anúncio no `/api/info`, Exigir HTTPS para HTTP/HTTPS/WebSocket/máquina local,
+  API de administração, certificado no backup e na restauração, **servidor real com HTTP e HTTPS juntos e
+  parada controlada**, HSTS só no modo antigo).
+- Cliente compilado e testado contra o servidor real (Linux/mono): leitura do anúncio por HTTP, conexão
+  HTTPS com a impressão digital, certificado errado bloqueado, porta HTTPS trocada corrigida sozinha,
+  servidor sem HTTPS deixando o Cliente fixado bloqueado (sem voltar para HTTP), Cliente sem fixação.
+- CI do Windows: passo novo abre a janela do Cliente por HTTPS com o certificado fixado e confere que um
+  certificado errado no `servidores.txt` bloqueia a conexão.
+- Telas conferidas no navegador: distribuição da licença, campo de câmeras com IA no contrato, teste de
+  restauração, HTTPS e Exigir HTTPS no painel de rede.
+- Correção de teste: `test_painel_indicadores_reais` falhava nos primeiros minutos depois da meia-noite
+  (também no código antigo); o teste agora desloca o relógio nesse horário.
+
+### Pendências desta etapa (para as próximas)
+
+- Sem o WebView2 (abrindo no Edge/Chrome), o navegador mostra o aviso de certificado próprio; a janela do
+  Cliente não mostra.
+- Certificado da empresa (`VMS_TLS_CERT`/`VMS_TLS_KEY`) não entra no backup (fica com a empresa).
+- Pedidos do titular (`face_requests`) e os donos das listas de placas não têm apagamento automático (ver o
+  mapa de dados).
+- "Fazer backup agora" não roda o teste de restauração sozinho (o botão fica ao lado).
+- O segundo servidor (HTTPS) usa uma função interna do uvicorn: fixar a versão na Etapa 9.
+- Etapa 8: investigar `test_reproducao` (500 em vez de 404, visto uma vez).

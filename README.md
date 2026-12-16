@@ -33,7 +33,7 @@ genéricas ONVIF…), mesmo câmeras simples sem inteligência embarcada.
 | Vision Flow / Heatmap | Fluxo por hora, dia, semana e mês; mapa de circulação e de permanência com comparação de períodos |
 | Relatórios | PDF, Excel e CSV (eventos, placas, entradas/saídas, fluxo, disponibilidade, resumo, auditoria) |
 | Servidores e dispositivos | CPU, memória, disco, GPU, fila da IA, latência e disponibilidade das câmeras, alertas de infraestrutura, `/metrics` para Prometheus |
-| Operação | Backup diário automático e restauração, HTTPS opcional, Docker com Prometheus/Grafana, API documentada em `/api/docs` |
+| Operação | Backup diário automático com teste semanal de restauração, HTTPS por padrão com certificado fixado no Cliente, Docker com Prometheus/Grafana, API documentada em `/api/docs` |
 
 ## Servidor e Cliente
 

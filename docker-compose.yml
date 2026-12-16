@@ -20,6 +20,7 @@ services:
       VMS_PORT: "8080"
     ports:
       - "${VISIONIA_PORTA:-8080}:8080"
+      - "${VISIONIA_PORTA_HTTPS:-8443}:8443"     # HTTPS (padrão desde a Etapa 7; VMS_HTTPS=0 desliga)
     volumes:
       - vision-ia-dados:/data
       # Gravações em outro disco: - /mnt/gravacoes:/data/recordings

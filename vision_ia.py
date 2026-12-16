@@ -44,14 +44,22 @@ def run_worker():
 
     from app import tls
 
+    log = logging.getLogger("vms")
     ssl = tls.uvicorn_options()
-    logging.getLogger("vms").info("Vision IA %s iniciando em %s://%s:%s", config.VERSION,
-                                  "https" if ssl else "http", config.HOST, config.PORT)
+    if ssl:
+        tls.activate(config.PORT, ssl["ssl_certfile"])
+    log.info("Vision IA %s iniciando em %s://%s:%s", config.VERSION, "https" if ssl else "http", config.HOST, config.PORT)
     server = uvicorn.Server(uvicorn.Config(app, host=config.HOST, port=config.PORT, log_config=None,
                                            access_log=False, **ssl))
+    extra = _https_listener(app, log) if tls.mode() == "duplo" else None
     _watch_stop_file(server)
     try:
-        server.run()
+        if extra:
+            import asyncio
+
+            asyncio.run(_serve_both(server, *extra))
+        else:
+            server.run()
     except KeyboardInterrupt:  # desligamento pedido (o uvicorn repete o sinal depois de encerrar)
         pass
     from app import atualizacao
@@ -60,6 +68,56 @@ def run_worker():
         logging.getLogger("vms").info("reiniciando a pedido do painel")
         logging.shutdown()
         sys.exit(atualizacao.RESTART_CODE)
+
+
+def _https_listener(app, log):
+    """Segunda porta, com HTTPS, no mesmo processo (padrão desde a Etapa 7). Qualquer problema (porta ocupada,
+    certificado ilegível) vira aviso no log e o servidor segue só com HTTP, como antes."""
+    import uvicorn
+
+    from app import config, tls
+
+    try:
+        cert, key = tls.files()
+        tls.check_pair(cert, key)
+        sock = tls.bind(config.HOST, config.HTTPS_PORT)
+    except Exception as e:  # noqa: BLE001
+        log.warning("HTTPS indisponível (porta %s): %s; seguindo só com HTTP", config.HTTPS_PORT, e)
+        return None
+    info = tls.activate(config.HTTPS_PORT, cert)
+    log.info("HTTPS em https://%s:%s (certificado SHA-256 %s)", config.HOST, config.HTTPS_PORT, tls.pretty(info["sha256"]))
+    server = uvicorn.Server(uvicorn.Config(app, host=config.HOST, port=config.HTTPS_PORT, log_config=None,
+                                           access_log=False, lifespan="off", ssl_certfile=cert, ssl_keyfile=key))
+    return server, sock
+
+
+async def _serve_both(main, https, sock):
+    """Sobe a porta principal (com o ciclo de vida do app) e, depois que ela está pronta, a porta HTTPS.
+    Ao desligar, a porta HTTPS fecha primeiro, antes de o app encerrar câmeras e banco."""
+    import asyncio
+
+    log = logging.getLogger("vms")
+    with main.capture_signals():
+        main_task = asyncio.create_task(main._serve())
+        while not main.started and not main_task.done():
+            await asyncio.sleep(0.05)
+        extra_task = None
+        if main.started:
+            async def run_https():
+                try:
+                    await https._serve(sockets=[sock])
+                except (Exception, SystemExit) as e:  # noqa: BLE001 — a porta HTTPS nunca derruba a principal
+                    log.error("porta HTTPS parou: %s", e)
+            extra_task = asyncio.create_task(run_https())
+        while not main_task.done():
+            if main.should_exit:
+                https.should_exit = True
+            await asyncio.wait({main_task}, timeout=0.2)
+        https.should_exit = True
+        if extra_task:
+            await extra_task
+        await main_task
+    sock.close()
 
 
 STOP_FILE_ENV = "VISIONIA_ARQUIVO_PARAR"   # definido pelo Serviço do Windows (servico/ServicoVisionIA.cs)

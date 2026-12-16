@@ -43,14 +43,23 @@ function mtStationsPanel(d) {
 }
 function mtNetworkPanel(d) {
   const r = d.rede;
-  return panel("Rede", "pulse", `<div class="muted" style="font-size:13px;line-height:1.8">
-    <b>Endereços:</b> ${r.enderecos.map((a) => `<code>${esc(a)}:${r.porta}</code>`).join(" · ") || "—"}<br>
-    <b>Comunicação:</b> ${r.https ? '<span class="badge ok">HTTPS (criptografada)</span>' : '<span class="badge warn">HTTP (sem criptografia)</span>'}
+  const p = panel("Rede", "pulse", `<div class="muted" style="font-size:13px;line-height:1.8">
+    <b>Endereços:</b> ${r.enderecos.map((a) => `<code>${esc(a)}:${r.porta}</code>`).join(" · ") || "—"}${r.https && !r.porta_principal_https ? ` · HTTPS na porta <code>${r.https_porta}</code>` : ""}<br>
+    <b>Comunicação:</b> ${r.https ? `<span class="badge ok">HTTPS (criptografada)</span>${r.porta_principal_https ? "" : r.exigir_https ? ' <span class="badge ok">HTTP recusado</span>' : ' <span class="badge warn">HTTP também aberto</span>'}` : '<span class="badge warn">HTTP (sem criptografia)</span>'}
+    ${r.https ? `<br><b>Certificado (SHA-256):</b> <code style="font-size:11px;word-break:break-all">${esc(r.certificado_sha256)}</code> <span class="muted">${r.certificado_proprio ? "certificado da empresa" : "autoassinado"} · confira com o que o Vision IA Cliente mostra na primeira conexão</span>` : ""}
+    ${r.https && !r.porta_principal_https && can("settings.manage") && state.user?.superadmin ? `<br><label class="inline"><input type="checkbox" id="mt-req-https" ${r.exigir_https ? "checked" : ""}> Exigir HTTPS (recusa HTTP vindo da rede; o próprio servidor continua acessando)</label>` : ""}
     <br><b>Busca automática pelas estações:</b> UDP ${r.descoberta_udp || "desligada"}<br>
     <b>Painéis abertos em tempo real:</b> ${r.painel_em_tempo_real}<br>
     <b>Tráfego agora:</b> ↑ ${mtBps(r.taxa?.enviado_bps)} · ↓ ${mtBps(r.taxa?.recebido_bps)} <span class="muted">(total desde que o Windows ligou: ↑ ${fmtBytes(r.total_enviado)} · ↓ ${fmtBytes(r.total_recebido)})</span><br>
     <b>API:</b> ${r.api.avg_ms} ms em média · ${fmtNum(r.api.requests)} requisições · ${r.api.errors} erro(s)</div>
     ${r.aviso ? `<p style="color:var(--warn);font-size:12px;margin-top:8px">${esc(r.aviso)}</p>` : ""}`);
+  p.querySelector("#mt-req-https")?.addEventListener("change", async (e) => {
+    const on = e.target.checked;
+    if (on && !confirm(`Exigir HTTPS?\n\nEstações com o Vision IA Cliente antigo (sem HTTPS) e navegadores em http:// deixam de conectar e são levados para a porta ${r.https_porta}. Atualize o Cliente nas estações antes.`)) { e.target.checked = false; return; }
+    try { await api("/api/servidor/https", { method: "PUT", body: { exigir: on } }); toast(on ? "HTTPS exigido" : "HTTP liberado de novo"); }
+    catch (err) { e.target.checked = !on; showError(err); }
+  });
+  return p;
 }
 function mtAlertsPanel(d) {
   const b = d.backup;
@@ -121,6 +130,7 @@ routes["manutencao"] = async () => {
   };
 
   // ---------------- backup
+  let drillHtml = "";   // resultado do último "Testar restauração" (continua visível depois de recarregar o painel)
   const loadBackup = async () => {
     const [b, list] = await Promise.all([api("/api/backup/config"), api("/api/backups")]);
     const c = b.config, u = b.ultimo;
@@ -143,7 +153,7 @@ routes["manutencao"] = async () => {
       <div class="row-actions" style="margin:10px 0"><button class="primary" id="mt-bnow">Fazer backup agora</button></div>
       ${table([["name", "Arquivo"], ["ts", "Data", (v) => mtWhen(v)], ["size", "Tamanho", fmtBytes],
         ["name", "", (n) => `<button class="btn" data-ver="${esc(n)}">Verificar</button> <button class="btn" data-drill="${esc(n)}">Testar restauração</button> <a href="/api/backups/${encodeURIComponent(n)}" download>Baixar</a>`]], list.slice(0, 8), "Nenhum backup ainda.")}
-      <div id="mt-vr" class="muted" style="font-size:12px;margin-top:8px"></div>`);
+      <div id="mt-vr" class="muted" style="font-size:12px;margin-top:8px">${drillHtml}</div>`);
     $("#mt-bk", el).replaceChildren(p);
     paintIcons(p);
     $("#mt-bf", p).addEventListener("submit", async (e) => {
@@ -167,9 +177,11 @@ routes["manutencao"] = async () => {
         try {
           const r = await api(`/api/backups/${encodeURIComponent(d.dataset.drill)}/testar-restauracao`, { method: "POST" });
           const mark = (ok) => (ok === true ? '<span class="badge ok">ok</span>' : ok === false ? '<span class="badge danger">falhou</span>' : '<span class="badge">aviso</span>');
-          $("#mt-vr", p).innerHTML = `${r.ok ? '<span class="badge ok">Restaurou inteiro</span>' : '<span class="badge danger">Restauração com problema</span>'} ${esc(r.arquivo)} em ${r.duracao_s} s${r.erro ? `: ${esc(r.erro)}` : ""}
+          drillHtml = `${r.ok ? '<span class="badge ok">Restaurou inteiro</span>' : '<span class="badge danger">Restauração com problema</span>'} ${esc(r.arquivo)} em ${r.duracao_s} s${r.erro ? `: ${esc(r.erro)}` : ""}
             <ul style="margin:6px 0 0;padding-left:18px">${(r.verificacoes || []).map((c) => `<li>${mark(c.ok)} <b>${esc(c.nome)}</b> ${esc(c.detalhe || "")}</li>`).join("")}</ul>`;
           toast(r.ok ? "Teste de restauração concluído" : "O teste de restauração encontrou problemas");
+          await loadBackup();          // atualiza o aviso e o "Último teste de restauração"
+          return;
         } catch (err) { showError(err); }
         d.disabled = false; d.textContent = "Testar restauração";
         return;

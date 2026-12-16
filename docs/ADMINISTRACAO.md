@@ -61,7 +61,10 @@ até 16 câmeras e 10 usuários).
 - Automático todos os dias às 03:30, guardando os 14 mais recentes em `<dados>/backups/`.
 - Manual: Configurações → Backup → "Fazer backup agora", ou `vision_ia.py --backup`.
 - O backup contém o banco, a chave de cifra (`secret.key`), a licença, as configurações e os cadastros
-  faciais. **Não contém as gravações** (copie a pasta `recordings` à parte, se precisar).
+  faciais e o certificado HTTPS próprio (a chave dele vai cifrada). **Não contém as gravações** (copie a
+  pasta `recordings` à parte, se precisar).
+- **Testar restauração** (ao lado de cada backup) restaura numa pasta temporária e confere se o backup
+  volta inteiro; o backup automático faz esse teste uma vez por semana.
 - **Guarde os backups fora do servidor**: sem o `secret.key`, as senhas das câmeras gravadas no banco
   não podem ser lidas.
 - Restaurar: no Windows, atalho **Restaurar backup do Vision IA** (para o serviço, restaura e inicia de
@@ -99,7 +102,10 @@ no servidor.
 contratadas, servidores autorizados, limite de armazenamento, retenção, módulos de IA, responsável e contato.
 Ampliar de 32 para 64 câmeras ou contratar um módulo novo é abrir o contrato, alterar e salvar: vale na hora, sem
 reinstalar, e fica no histórico do cliente (quem, quando, valores antes e depois). Os limites do contrato nunca passam do
-que a **licença da instalação** (arquivo .vlic assinado pelo fornecedor) permite; se passarem, a tela avisa e o
+que a **licença da instalação** (arquivo .vlic assinado pelo fornecedor) permite: a **soma** das câmeras (e das câmeras
+com IA) contratadas por todos os clientes também não passa da licença, e módulos fora da licença não podem ser
+contratados. Ao salvar um contrato que estouraria, a tela diz quanto ainda está disponível para aquele cliente; o
+painel *Distribuição entre os clientes* (Licenciamento) mostra licença, distribuídas e livres. Para ir além, o
 fornecedor emite uma licença ampliada, que se instala em Licenciamento também sem reinstalar.
 
 **Situações.** *Ativo*; *carência* (7 dias após o vencimento); *vencido* (cadastros bloqueados até renovar; gravação e

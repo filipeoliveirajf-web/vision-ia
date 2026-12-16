@@ -10,15 +10,27 @@ PASSWORD = "Senha2026ok"
 
 @pytest.fixture(scope="module")
 def pn(app_client, full_license):
-    from app import atividade, db, events
+    import types
 
+    from app import atividade, db, events, painel
+
+    # Os movimentos ficam "10 minutos atrás": logo depois da meia-noite isso cairia no dia anterior e o indicador
+    # de hoje daria zero. Nos primeiros 15 minutos do dia, o "agora" do painel avança só neste teste.
+    real = time.time()
+    early = real - painel._day_start(real)
+    offset = 900 - early if early < 900 else 0.0
+    mp = pytest.MonkeyPatch()
+    if offset:
+        fake = {k: getattr(time, k) for k in dir(time) if not k.startswith("_")}
+        fake["time"] = lambda: time.time() + offset
+        mp.setattr(painel, "time", types.SimpleNamespace(**fake))
     login(app_client, *ADMIN)
     cams = []
     for i in range(3):
         r = app_client.post("/api/cameras", json={"name": f"Painel {i + 1}", "main_url": f"rtsp://192.0.2.7{i}/x",
                                                   "record": False, "building": "Bloco A", "floor": "Térreo"})
         cams.append(r.json()["id"])
-    now = time.time()
+    now = time.time() + offset
     events.record(cams[0], "intrusao", "Intrusão na doca")           # alarme (prioridade alta)
     events.record(cams[0], "placa", "Placa ABC1D23")
     events.record(cams[1], "rosto_desconhecido", "Rosto não cadastrado")
@@ -31,7 +43,8 @@ def pn(app_client, full_license):
     atividade.flush()
     new_user(app_client, "op_painel", "operador")
     new_user(app_client, "sup_painel", "supervisor")
-    return {"cams": cams, "base": base}
+    yield {"cams": cams, "base": base}
+    mp.undo()
 
 
 def test_painel_indicadores_reais(app_client, pn):
@@ -101,5 +114,7 @@ def test_configuracao_no_servidor(app_client, pn):
 
 def test_ping(app_client, pn):
     login(app_client, "op_painel", PASSWORD)
+    from app import painel
+
     t = app_client.get("/api/painel/ping").json()["t"]
-    assert abs(t - time.time()) < 5
+    assert abs(t - painel.time.time()) < 5          # relógio do servidor (deslocado só perto da meia-noite, ver pn)

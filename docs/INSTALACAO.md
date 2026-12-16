@@ -62,16 +62,54 @@ Precisa do FFmpeg no sistema (`apt install ffmpeg`).
 
 ## HTTPS
 
-`VMS_HTTPS=1` liga o HTTPS na própria porta do servidor.
+Desde a Etapa 7, o servidor atende em duas portas:
 
-- Com `VMS_TLS_CERT` e `VMS_TLS_KEY` (arquivos PEM), usa o certificado da empresa: é o recomendado.
-- Sem eles, cria um certificado autoassinado em `<dados>/tls/` (válido por 5 anos, com o nome do
-  computador e os IPs locais). Os navegadores mostram um aviso até o certificado ser marcado como
-  confiável em cada estação.
-- Alternativa: deixe o Vision IA em HTTP numa rede interna e publique-o por um proxy reverso (IIS, nginx,
-  Caddy) com o certificado da empresa.
+- **HTTP na `VMS_PORT` (8080)**, para estações com o Vision IA Cliente antigo e para o próprio computador do servidor.
+- **HTTPS na `VMS_HTTPS_PORT` (8443)**, que o Vision IA Cliente novo passa a usar sozinho.
 
-Com HTTPS ligado, o cookie de sessão passa a ser `Secure` e o servidor envia HSTS.
+O certificado:
+
+- Com `VMS_TLS_CERT` e `VMS_TLS_KEY` (arquivos PEM), usa o certificado da empresa.
+- Sem eles, cria um certificado autoassinado em `<dados>/tls/` (válido por 5 anos, com o nome do computador e os
+  IPs locais). Esse certificado entra no backup, com a chave privada cifrada. Restaurado o backup, as estações
+  continuam reconhecendo o servidor.
+
+Como o Cliente confia no certificado:
+
+- O servidor anuncia a porta HTTPS e a impressão digital (SHA-256) do certificado em `/api/info` e na busca na rede.
+- Na primeira conexão, o Cliente mostra a impressão digital. Confira com a que aparece em **Manutenção → Rede**, no
+  servidor.
+- Confirmada, ela fica fixada: daí em diante o Cliente só aceita esse certificado.
+- Se outro computador se passar pelo servidor, ou se o servidor for reinstalado sem restaurar o backup, a conexão
+  é bloqueada com um aviso. O Cliente nunca volta sozinho para HTTP.
+- O próprio computador do servidor (`localhost`) continua em HTTP.
+
+Depois de atualizar o Cliente em todas as estações, ligue **Exigir HTTPS** em Manutenção → Rede (superadministrador).
+Com isso:
+
+- HTTP vindo da rede é recusado;
+- páginas pedidas por HTTP são levadas para o endereço HTTPS;
+- o próprio servidor e a consulta `/api/info` continuam liberados.
+
+Modos de `VMS_HTTPS`:
+
+| Valor | Comportamento |
+|---|---|
+| (vazio) | HTTP na 8080 + HTTPS na 8443 (padrão) |
+| `1` | Só HTTPS, na própria `VMS_PORT` (como nas versões anteriores) |
+| `0` | Só HTTP (desliga o HTTPS) |
+
+Se a porta HTTPS estiver ocupada ou o certificado não abrir, o servidor registra o motivo no log, segue só com HTTP
+e mostra o aviso em Manutenção → Rede.
+
+O instalador libera as duas portas no firewall (redes privadas e de domínio). No Docker, publique também a 8443
+(`VISIONIA_PORTA_HTTPS`).
+
+Navegadores mostram um aviso com o certificado autoassinado até ele ser marcado como confiável em cada estação. O
+Vision IA Cliente não mostra esse aviso, porque confere a impressão digital.
+
+O cookie de sessão obtido por HTTPS é `Secure`. O cabeçalho HSTS só é enviado quando o servidor é só HTTPS
+(`VMS_HTTPS=1`): ele vale para o host em todas as portas e, no modo duplo, quebraria o HTTP da 8080 no navegador.
 
 ## Configuração (variáveis)
 
@@ -83,7 +121,9 @@ As variáveis ficam no `vision-ia.env` (Windows), no `.env` (Docker) ou no ambie
 | `VMS_DATA_DIR` | `data/` | Pasta de dados |
 | `VMS_ADMIN_PASSWORD` | (vazio: senha aleatória mostrada uma vez no log) | Senha do primeiro `admin` |
 | `VMS_RETENTION_DAYS` / `VMS_MAX_STORAGE_GB` | 15 / 0 | Retenção das gravações |
-| `VMS_HTTPS`, `VMS_TLS_CERT`, `VMS_TLS_KEY` | desligado | HTTPS |
+| `VMS_HTTPS` | (vazio: HTTP + HTTPS) | `1` só HTTPS na `VMS_PORT`; `0` só HTTP |
+| `VMS_HTTPS_PORT` | 8443 | Porta HTTPS do modo padrão |
+| `VMS_TLS_CERT`, `VMS_TLS_KEY` | (vazio: autoassinado) | Certificado da empresa (PEM) |
 | `VISIONIA_METRICS_TOKEN` | (vazio) | Token Bearer para o Prometheus ler `/metrics` |
 | `VISIONIA_LIMITE_LOGIN` | 20 | Tentativas de login por minuto por IP |
 | `VISIONIA_LIMITE_REQUISICOES` | 900 | Requisições à API por minuto por IP (vídeo não conta) |

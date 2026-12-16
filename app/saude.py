@@ -12,6 +12,7 @@ import time
 from collections import defaultdict, deque
 from urllib.parse import urlsplit
 
+from . import tls as _tls
 from . import config, db, events
 
 log = logging.getLogger("vms.saude")
@@ -79,7 +80,9 @@ def install_middleware(app):
             resp.headers.setdefault("X-Content-Type-Options", "nosniff")
             resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
             resp.headers.setdefault("Referrer-Policy", "same-origin")
-            if request.url.scheme == "https":
+            # HSTS vale para o host em todas as portas: só quando o servidor é só HTTPS (VMS_HTTPS=1). No modo
+            # duplo (HTTP 8080 + HTTPS 8443) o navegador passaria a pedir https://host:8080 e quebraria o HTTP.
+            if request.url.scheme == "https" and _tls.mode() == "https":
                 resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
             return resp
 

@@ -182,14 +182,51 @@ def _network() -> dict:
         dt = now - prev[0]
         rate = {"enviado_bps": int((io_.bytes_sent - prev[1]) / dt), "recebido_bps": int((io_.bytes_recv - prev[2]) / dt)}
     _net_last["io"] = (now, io_.bytes_sent, io_.bytes_recv)
-    https = tls.enabled()
-    return {"enderecos": server.addresses(), "porta": config.PORT, "https": https,
-            "escuta": config.HOST, "descoberta_udp": server.DISCOVERY_PORT,
+    return {"enderecos": server.addresses(), "porta": config.PORT, "escuta": config.HOST,
+            "descoberta_udp": server.DISCOVERY_PORT, **https_state(),
             "painel_em_tempo_real": len(events.bus.subscribers), "taxa": rate,
             "total_enviado": io_.bytes_sent, "total_recebido": io_.bytes_recv,
-            "api": saude.api_summary(),
-            "aviso": None if https else "A comunicação não é criptografada (HTTP). Em rede confiável é aceitável; "
-                                         "para HTTPS ligue VMS_HTTPS=1 (veja a documentação)."}
+            "api": saude.api_summary()}
+
+
+def https_state() -> dict:
+    from . import tls
+
+    on = bool(tls.ACTIVE)
+    mode = tls.mode()
+    if not on:
+        aviso = ("A comunicação não é criptografada (HTTP). O HTTPS está desligado (VMS_HTTPS=0)." if mode == "http" else
+                 f"A porta HTTPS ({config.HTTPS_PORT}) não abriu: veja o log do servidor. A comunicação segue por HTTP.")
+    elif mode == "duplo" and not tls.required():
+        aviso = (f"HTTP na porta {config.PORT} continua aberto para estações antigas. Depois de atualizar o Vision IA "
+                 "Cliente em todas as estações, ligue \"Exigir HTTPS\".")
+    else:
+        aviso = None
+    return {"https": on, "https_modo": mode, "https_porta": tls.ACTIVE.get("https_port"),
+            "certificado_sha256": tls.pretty(tls.ACTIVE.get("sha256")),
+            "certificado_proprio": bool(os.environ.get("VMS_TLS_CERT")), "exigir_https": tls.required(),
+            "porta_principal_https": mode == "https", "aviso": aviso}
+
+
+class HttpsIn(BaseModel):
+    exigir: bool
+
+
+@router.get("/api/servidor/https")
+def https_get(ctx=need("servers.view")):
+    return https_state()
+
+
+@router.put("/api/servidor/https")
+def https_put(body: HttpsIn, ctx=need("settings.manage")):
+    from . import tls
+
+    _superadmin(ctx)
+    if body.exigir and not tls.ACTIVE:
+        raise HTTPException(409, "O HTTPS não está ativo neste servidor: não dá para exigi-lo.")
+    tls.set_required(body.exigir)
+    auditoria.log_action(ctx, "configuracao", "https", {"exigir_https": body.exigir})
+    return https_state()
 
 
 def _alerts(ctx=None) -> list[dict]:
@@ -398,6 +435,7 @@ def restore_drill(path: Path, passphrase: str | None = None) -> dict:
                 key = api_operacao.open_key(z, passphrase, ask=False)
                 api_operacao.restore_files(z, key, tmp, dbf, faces)
                 photos = sum(1 for n in names if n.startswith("faces/") and n.endswith(".jpg"))
+                has_tls = "tls/certificado.pem" in names
             out["versao_backup"] = meta.get("versao")
             check("Arquivos restaurados", True, f"banco de {dbf.stat().st_size // 1024} KB em pasta temporária")
             con = sqlite3.connect(dbf)
@@ -461,6 +499,18 @@ def restore_drill(path: Path, passphrase: str | None = None) -> dict:
                     check("Licença", False, "arquivo de licença ilegível")
             else:
                 check("Licença", None, "o backup não tem arquivo de licença (instalação em avaliação)")
+            cert, tkey = tmp / "tls" / "certificado.pem", tmp / "tls" / "chave.pem"
+            if cert.exists() and tkey.exists():
+                from . import tls
+
+                try:
+                    tls.check_pair(cert, tkey)
+                    check("Certificado HTTPS", True, f"SHA-256 {tls.pretty(tls.fingerprint(cert))[:23]}… (as estações "
+                                                      "continuam reconhecendo o servidor)")
+                except Exception as e:  # noqa: BLE001
+                    check("Certificado HTTPS", False, f"certificado e chave não formam par: {e}")
+            elif has_tls:
+                check("Certificado HTTPS", False, "a chave do certificado não abre com a chave de cifragem do backup")
             restored = len(list(faces.glob("*.jpg")))
             check("Fotos do cadastro facial", restored == photos, f"{restored} de {photos}")
     except (zipfile.BadZipFile, OSError, sqlite3.Error, ValueError) as e:

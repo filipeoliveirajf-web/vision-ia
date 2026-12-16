@@ -17,6 +17,7 @@
                                                  │
                                                  ▼
    FastAPI (API REST + WebSocket de vídeo + SSE de eventos) ── SQLite (WAL) ── pasta de dados
+     HTTP :8080 + HTTPS :8443 (mesmo processo; certificado fixado no Cliente)
         │                                                                     (banco, gravações,
         ├── Interface web (HTML/CSS/JS, sem framework)                         chaves, licença)
         ├── Vision IA Cliente (Windows, janela própria WebView2)
@@ -35,6 +36,9 @@ Módulos principais (`app/`):
 | `api_acesso.py` / `acesso.py` | Login, MFA, sessões, usuários, perfis/permissões, empresas, unidades, licença, auditoria |
 | `api_operacao.py` | Central de eventos, dispositivos, servidores, LPR (regras/passagens/revisão), LGPD, fluxo, mapa de calor, relatórios, backups, `/metrics` |
 | `licenca.py` | Licença assinada (Ed25519), avaliação, carência, módulos e limites |
+| `contratos.py` | Contratos por empresa (assinados com a chave da instalação) e distribuição da licença entre os clientes: câmeras, câmeras com IA e módulos |
+| `tls.py` | HTTPS: modo (duplo, só HTTPS, só HTTP), certificado próprio, impressão digital SHA-256 anunciada ao Cliente, "Exigir HTTPS" (middleware) |
+| `manutencao.py` | Painel do servidor, backup verificado, teste de restauração, atualização, pacote de suporte, HTTPS no painel de rede |
 | `seguranca.py` | Cifra AES-GCM das senhas das câmeras/gravadores, política de senha, TOTP, bloqueio por tentativas, limite de requisições |
 | `saude.py` | Métricas do servidor e das câmeras, latência, disponibilidade, alertas de infraestrutura, retenção LGPD |
 | `lpr_regras.py` | Listas, regras, sentido, entradas/saídas, correções |
@@ -102,3 +106,23 @@ facial são **correspondências candidatas** sujeitas a validação humana, nunc
 - O supervisor define `VISIONIA_SUPERVISED=1` para o servidor, que assim sabe que o reinício será atendido.
 - `auto_rollback` (em `vision_ia.py`) restaura a versão anterior depois de 2 quedas seguidas de uma atualização ainda não
   confirmada (confirmação = 2 minutos no ar).
+
+## Licença, HTTPS e backups (Etapa 7)
+
+- **Distribuição da licença**: a soma das câmeras (e das câmeras com IA) contratadas pelos clientes não passa
+  do que a licença libera; só aumentos que estourariam a soma são recusados (contratos antigos continuam
+  valendo). Módulos só podem ser contratados se estiverem na licença. `GET /api/license/distribuicao`.
+  O campo novo `max_cameras_ia` entra na assinatura do contrato só quando preenchido: assinaturas antigas
+  continuam válidas.
+- **HTTPS por padrão**: `vision_ia.py` sobe dois servidores uvicorn no mesmo processo (o de HTTPS sem
+  `lifespan`, com soquete já aberto); se o HTTPS falhar, o servidor segue só em HTTP com aviso. `/api/info`
+  e a descoberta pela rede anunciam `https_port` e `tls_sha256`. O Cliente (`client/Certificado.cs`) guarda a
+  impressão digital na primeira conexão (confiança no primeiro uso) e depois só aceita aquele certificado:
+  certificado diferente bloqueia, nunca volta para HTTP sozinho. `VMS_HTTPS=1` mantém o modo antigo (porta
+  principal em HTTPS, com HSTS); `VMS_HTTPS=0` desliga.
+- **Teste de restauração**: `manutencao.restore_drill` restaura o backup numa pasta temporária e confere
+  integridade do banco, linhas de cada tabela (manifesto `tabelas` do `backup.json`), migrações, chave de
+  cifragem, chaves do cadastro facial, assinaturas dos contratos, licença e certificado HTTPS. Roda sozinho
+  uma vez por semana depois do backup automático; alerta se falhou ou se passou de 35 dias sem sucesso.
+  A restauração usa as mesmas funções (`api_operacao.open_key` / `restore_files`).
+- Mapa dos dados pessoais e prazos de retenção: [LGPD_MAPA_DE_DADOS.md](LGPD_MAPA_DE_DADOS.md).

@@ -25,7 +25,7 @@ def test_parada_pedida_pelo_servico_fecha_em_ordem_e_nao_reinicia(tmp_path):
     port = _free_port()
     data = tmp_path / "dados"
     stop = tmp_path / "parar.solicitado"
-    env = dict(os.environ, VMS_DATA_DIR=str(data), VMS_PORT=str(port), VMS_HOST="127.0.0.1",
+    env = dict(os.environ, VMS_DATA_DIR=str(data), VMS_PORT=str(port), VMS_HOST="127.0.0.1", VMS_HTTPS_PORT=str(_free_port()),
                VISIONIA_ARQUIVO_PARAR=str(stop), VMS_DISCOVERY_PORT="0", VMS_ADMIN_USER="admin",
                VMS_ADMIN_PASSWORD="Teste2026adm")
     env.pop("VMS_CONFIG", None)

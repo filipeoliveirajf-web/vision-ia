@@ -80,8 +80,10 @@ def addresses() -> list[str]:
 
 def public_info() -> dict:
     ident = identity()
+    from . import tls
+
     return {"app_name": config.APP_NAME, "version": config.VERSION, "server_name": ident["name"],
-            "server_id": ident["id"], "port": config.PORT}
+            "server_id": ident["id"], "port": config.PORT, **tls.advertised()}
 
 
 # ------------------------------------------------------------------ busca automática na rede

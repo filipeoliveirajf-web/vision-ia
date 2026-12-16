@@ -53,6 +53,8 @@ LOGS_DIR = DATA_DIR / "logs"
 # Servidor web
 HOST = os.environ.get("VMS_HOST", "0.0.0.0")
 PORT = int(os.environ.get("VMS_PORT", "8080"))
+# HTTPS (Etapa 7): por padrão o servidor atende HTTP na PORT (clientes antigos) e HTTPS nesta porta. Veja app/tls.py.
+HTTPS_PORT = int(os.environ.get("VMS_HTTPS_PORT", "8443"))
 
 # Gravação
 SEGMENT_SECONDS = int(os.environ.get("VMS_SEGMENT_SECONDS", "300"))

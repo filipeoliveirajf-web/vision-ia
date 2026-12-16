@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import time
 import zipfile
@@ -723,6 +724,29 @@ KEY_ENC_MAGIC = b"VBK1"
 EXTRAS = ("licenca.vlic", "server.json", "desempenho.json", "face_keys.json")
 
 
+TLS_MAGIC = b"VTLS1"
+
+
+def seal_tls_key(master: bytes, data: bytes) -> bytes:
+    """Chave privada do certificado HTTPS no backup: cifrada pela chave mestra (que a senha do backup protege)."""
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    from . import seguranca
+
+    nonce = os.urandom(12)
+    return TLS_MAGIC + nonce + AESGCM(seguranca._derive(b"backup-tls", master)).encrypt(nonce, data, TLS_MAGIC)
+
+
+def open_tls_key(master: bytes, blob: bytes) -> bytes:
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    from . import seguranca
+
+    if blob[:5] != TLS_MAGIC:
+        raise ValueError("chave do certificado em formato desconhecido")
+    return AESGCM(seguranca._derive(b"backup-tls", master)).decrypt(blob[5:17], blob[17:], TLS_MAGIC)
+
+
 def wrap_key(data: bytes, passphrase: str) -> bytes:
     """Cifra a chave mestra com a senha do backup (scrypt + AES-256-GCM)."""
     import hashlib
@@ -797,6 +821,12 @@ def make_backup(note: str = "", keep: int = 14) -> dict:
             f = config.DATA_DIR / extra
             if f.exists():
                 z.write(f, extra)
+        # Certificado HTTPS autoassinado: restaurado, as estações continuam reconhecendo o servidor (impressão
+        # digital fixada no Cliente). Certificado da empresa (VMS_TLS_CERT) fica fora: é guardado por quem o emitiu.
+        tdir = config.DATA_DIR / "tls"
+        if key.exists() and (tdir / "certificado.pem").exists() and (tdir / "chave.pem").exists():
+            z.write(tdir / "certificado.pem", "tls/certificado.pem")
+            z.writestr("tls/chave.pem.enc", seal_tls_key(key.read_bytes(), (tdir / "chave.pem").read_bytes()))
         for f in config.FACES_DIR.glob("*.jpg"):
             z.write(f, f"faces/{f.name}")
         z.writestr("backup.json", json.dumps({"versao": config.VERSION, "criado": time.time(), "nota": note,
@@ -869,6 +899,21 @@ def restore_files(z: zipfile.ZipFile, key: bytes | None, data_dir: Path, db_path
     for extra in EXTRAS:
         if extra in names:
             (data_dir / extra).write_bytes(z.read(extra))
+    if key is not None and "tls/certificado.pem" in names and "tls/chave.pem.enc" in names:
+        try:
+            pem = open_tls_key(key, z.read("tls/chave.pem.enc"))
+        except Exception:  # noqa: BLE001 — chave mestra que não confere: um certificado novo será criado
+            logging.getLogger("vms.backup").warning("chave do certificado HTTPS do backup não abriu; certificado não restaurado")
+            pem = None
+        if pem:
+            tdir = data_dir / "tls"
+            tdir.mkdir(parents=True, exist_ok=True)
+            (tdir / "chave.pem").write_bytes(pem)
+            try:
+                os.chmod(tdir / "chave.pem", 0o600)
+            except OSError:
+                pass
+            (tdir / "certificado.pem").write_bytes(z.read("tls/certificado.pem"))
     faces_dir.mkdir(parents=True, exist_ok=True)
     for n in names:
         name = Path(n).name  # só o nome: um zip adulterado não escreve fora da pasta

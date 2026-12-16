@@ -4,7 +4,8 @@
 // - uma janela por servidor, com login e dados guardados separados para cada um;
 // - "Nova janela" (multitelas) abre outra janela do programa, no monitor escolhido;
 // - tela cheia pelo botão da própria tela ou F11;
-// - se o servidor cair ou ainda estiver ligando, mostra um aviso e reconecta sozinho.
+// - se o servidor cair ou ainda estiver ligando, mostra um aviso e reconecta sozinho;
+// - com HTTPS, só aceita o certificado confirmado para o servidor (Certificado.cs); outro certificado é bloqueado.
 // Sem o WebView2 (Windows muito antigo), o Cliente volta a abrir no Edge/Chrome em modo aplicativo.
 
 using System;
@@ -110,6 +111,7 @@ namespace VisionIA
         CoreWebView2NewWindowRequestedEventArgs newWindow;
         CoreWebView2Deferral deferral;
         bool full, offline, ready;
+        string certBlocked;
         FormBorderStyle oldBorder;
         FormWindowState oldState;
         Rectangle oldBounds;
@@ -218,12 +220,28 @@ namespace VisionIA
                     ShowWeb();
                     if (Loaded != null) Loaded(this, true);
                 }
+                else if (certBlocked != null) Block(certBlocked);
                 else if (e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
                 {
                     GoOffline("Sem conexão com o servidor " + Server.Title + " (" + Server.Host + ":" + Server.Port + ").");
                 }
             };
             core.ProcessFailed += (o, e) => GoOffline("A tela do Vision IA parou de responder. Reabrindo…");
+            // Certificado autoassinado do servidor: aceito só se for o confirmado (fixado) para este servidor
+            core.ServerCertificateErrorDetected += (o, e) =>
+            {
+                string fp = "";
+                try { fp = Tls.FromPem(e.ServerCertificate.ToPemEncoding()); } catch (Exception) { }
+                if (Server.Secure && fp != "" && fp == Server.Pin)
+                {
+                    e.Action = CoreWebView2ServerCertificateErrorAction.AlwaysAllow;
+                    return;
+                }
+                e.Action = CoreWebView2ServerCertificateErrorAction.Cancel;
+                certBlocked = Server.Secure
+                    ? "O certificado apresentado pelo servidor " + Server.Title + " não é o confirmado neste computador.\nConexão bloqueada por segurança."
+                    : "O servidor " + Server.Title + " exige conexão criptografada (HTTPS), mas o certificado dele ainda não foi confirmado neste computador.";
+            };
             // F11: tela cheia da janela (o próprio WebView2 não repassa a tecla para o programa)
             await core.AddScriptToExecuteOnDocumentCreatedAsync(
                 "window.addEventListener('keydown',function(e){if(e.key==='F11'){e.preventDefault();" +
@@ -239,7 +257,26 @@ namespace VisionIA
                 return;
             }
             if (startFull) SetFull(true);
+            if (Server.PinMismatch)
+            {
+                Block("O certificado apresentado pelo servidor " + Server.Title + " não é o confirmado neste computador.\nConexão bloqueada por segurança.");
+                if (Loaded != null) Loaded(this, false);
+                return;
+            }
             Navigate();
+        }
+
+        // Bloqueio por certificado: não tenta de novo sozinho (seria repetir a conexão com quem não é o servidor)
+        void Block(string why)
+        {
+            if (!IsMain) return;
+            retry.Stop();
+            offline = false;
+            wait.Text = why + "\n\nFeche esta janela e conecte pela lista de servidores do Vision IA Cliente para conferir o certificado " +
+                        "com o administrador (Manutenção → Rede, no servidor).";
+            wait.ForeColor = Theme.Bad;
+            wait.Visible = true;
+            web.Visible = false;
         }
 
         string StartUrl { get { return Server.Url + "?estacao=" + Uri.EscapeDataString(System.Environment.MachineName); } }
@@ -275,7 +312,8 @@ namespace VisionIA
             Task.Run(() => { try { Net.Check(s); } catch (Exception) { } }).ContinueWith(t =>
             {
                 if (IsDisposed) return;
-                if (s.Online) { wait.Text = "Reconectando…"; Navigate(); }
+                if (s.PinMismatch) Block("O certificado apresentado pelo servidor " + s.Title + " não é o confirmado neste computador.\nConexão bloqueada por segurança.");
+                else if (s.Online) { wait.Text = "Reconectando…"; Navigate(); }
                 else retry.Start();
             }, TaskScheduler.FromCurrentSynchronizationContext());
         }
