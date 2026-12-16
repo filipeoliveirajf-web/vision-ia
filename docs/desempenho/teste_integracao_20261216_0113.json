@@ -1,0 +1,181 @@
+{
+ "data": "2026-12-16T01:13:52",
+ "maquina": {
+  "sistema": "Linux 6.18.44-fc-v2641",
+  "processador": "x86_64",
+  "nucleos_logicos": 4,
+  "nucleos_fisicos": 4,
+  "ram_gb": 15.7,
+  "python": "3.13.18"
+ },
+ "cameras": 4,
+ "segmento_s": 30,
+ "video": "face-demographics-walking.mp4",
+ "verificacoes": [
+  {
+   "nome": "Servidor sobe (supervisor, HTTP e HTTPS)",
+   "ok": true,
+   "segundos": 0.8,
+   "detalhe": "HTTP em 0.8 s; HTTPS com o certificado anunciado; login ok"
+  },
+  {
+   "nome": "Cadastro das câmeras (no ar e gravando)",
+   "ok": true,
+   "segundos": 2.1,
+   "detalhe": "4 câmeras no ar e gravando em 2.0 s"
+  },
+  {
+   "nome": "Ao vivo direto (mosaico com todas as câmeras)",
+   "ok": true,
+   "segundos": 3.9,
+   "detalhe": "vídeo em todas as câmeras (primeiro pacote em até 2.1 s); imagem JPEG ok"
+  },
+  {
+   "nome": "Analítico gera evento (cerca virtual, pessoa)",
+   "ok": true,
+   "segundos": 8.0,
+   "detalhe": "evento de intrusão 8.0 s depois de ligar o analítico; chegou em tempo real; imagem do evento ok"
+  },
+  {
+   "nome": "Gravação, imagem da gravação e exportação",
+   "ok": true,
+   "segundos": 26.5,
+   "detalhe": "trechos fechados em 26 s; imagem da gravação ok; exportação de 10 s → 10.0 s, hash ok"
+  },
+  {
+   "nome": "Marcador de ocorrência",
+   "ok": true,
+   "segundos": 0.0,
+   "detalhe": "marcador criado e listado"
+  },
+  {
+   "nome": "Falha: câmera cai e volta",
+   "ok": true,
+   "segundos": 22.2,
+   "detalhe": "queda percebida em 14.6 s com evento; de volta e gravando 4.6 s depois que o sinal voltou"
+  },
+  {
+   "nome": "Falha: FFmpeg da gravação morre",
+   "ok": true,
+   "segundos": 6.0,
+   "detalhe": "novo FFmpeg da gravação em 2.0 s; gravação continua; sem duplicado"
+  },
+  {
+   "nome": "Falha: processo de IA morre (ao vivo e gravação continuam)",
+   "ok": true,
+   "segundos": 11.5,
+   "detalhe": "novo processo de IA em 1.5 s; detector rodando de novo (conferido 12 s após a queda, numa janela de 10 s toda depois da volta); ao vivo e gravação sem interrupção (76 KB de vídeo durante a queda)"
+  },
+  {
+   "nome": "Falha: servidor morre (supervisor reinicia)",
+   "ok": true,
+   "segundos": 6.9,
+   "detalhe": "servidor de volta em 3.8 s (supervisor), câmeras gravando 6.8 s após a queda; sessão mantida; um gravador por câmera; ao vivo voltou sozinho"
+  },
+  {
+   "nome": "Backup e teste de restauração",
+   "ok": true,
+   "segundos": 0.1,
+   "detalhe": "backup restaurado inteiro na pasta de teste (9 conferências)"
+  },
+  {
+   "nome": "Continuidade da gravação",
+   "ok": true,
+   "segundos": 1.6,
+   "detalhe": "câmera 1: 3.5 s sem gravar em 81 s (maior 3.5 s); câmera 2: 24.6 s sem gravar em 81 s (maior 21.0 s); câmera 3: 6.5 s sem gravar em 81 s (maior 3.5 s); câmera 4: 3.5 s sem gravar em 81 s (maior 3.5 s)"
+  },
+  {
+   "nome": "Parada controlada (sem processos órfãos)",
+   "ok": true,
+   "segundos": 0.7,
+   "detalhe": "supervisor saiu com código 0; nenhum FFmpeg ou processo de IA ficou rodando"
+  }
+ ],
+ "recuperacao": [
+  {
+   "falha": "Câmera cai e volta",
+   "camera": 2,
+   "percebida_s": 14.6,
+   "voltou_s": 4.6,
+   "evento": true
+  },
+  {
+   "falha": "FFmpeg da gravação morto",
+   "camera": 3,
+   "voltou_s": 2.0
+  },
+  {
+   "falha": "Processo de IA morto",
+   "novo_processo_s": 1.5,
+   "detector_conferido_s": 11.5,
+   "ao_vivo_bytes_durante": 78772
+  },
+  {
+   "falha": "Servidor morto (queda)",
+   "voltou_s": 3.8,
+   "cameras_s": 6.8,
+   "sessao_mantida": true,
+   "gravadores_por_camera": {
+    "1": 1,
+    "2": 1,
+    "3": 1,
+    "4": 1
+   },
+   "ao_vivo_voltou": true
+  },
+  {
+   "falha": "Buracos na gravação (duração real dos arquivos)",
+   "por_camera": {
+    "1": {
+     "buracos": 1,
+     "segundos_sem_gravar": 3.5,
+     "maior_s": 3.5,
+     "fora_das_falhas": [],
+     "periodo_s": 81.2
+    },
+    "2": {
+     "buracos": 2,
+     "segundos_sem_gravar": 24.6,
+     "maior_s": 21.0,
+     "fora_das_falhas": [],
+     "periodo_s": 81.2
+    },
+    "3": {
+     "buracos": 2,
+     "segundos_sem_gravar": 6.5,
+     "maior_s": 3.5,
+     "fora_das_falhas": [],
+     "periodo_s": 81.2
+    },
+    "4": {
+     "buracos": 1,
+     "segundos_sem_gravar": 3.5,
+     "maior_s": 3.5,
+     "fora_das_falhas": [],
+     "periodo_s": 81.2
+    }
+   }
+  },
+  {
+   "falha": "Parada controlada",
+   "segundos": 0.7,
+   "processos_encerrados": 12
+  }
+ ],
+ "recursos_servidor": {
+  "amostras": 62,
+  "minutos": 2.1,
+  "memoria_mb_inicio": 137,
+  "memoria_mb_fim": 156,
+  "memoria_mb_pico": 179,
+  "threads_inicio": 16,
+  "threads_fim": 57,
+  "threads_pico": 57,
+  "arquivos_inicio": 18,
+  "arquivos_fim": 67,
+  "arquivos_pico": 72,
+  "reinicios_do_servidor": 1
+ },
+ "ok": true,
+ "pasta": "/tmp/visionia-integracao-pypjy77i"
+}

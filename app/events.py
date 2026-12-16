@@ -93,6 +93,7 @@ class EventBus:
         self.loop: asyncio.AbstractEventLoop | None = None
         self.subscribers: set[asyncio.Queue] = set()
         self.lock = threading.Lock()
+        self.closing = False
 
     def subscribe(self) -> asyncio.Queue:
         q: asyncio.Queue = asyncio.Queue(maxsize=200)
@@ -103,6 +104,17 @@ class EventBus:
     def unsubscribe(self, q: asyncio.Queue):
         with self.lock:
             self.subscribers.discard(q)
+
+    def close(self):
+        """Servidor parando: avisa cada atualização em tempo real aberta para terminar (senão a parada esperaria a
+        estação do operador fechar a tela)."""
+        self.closing = True
+        if not self.loop:
+            return
+        with self.lock:
+            subs = list(self.subscribers)
+        for q in subs:
+            self.loop.call_soon_threadsafe(_put_nowait, q, None)
 
     def publish(self, payload: dict):
         if not self.loop:

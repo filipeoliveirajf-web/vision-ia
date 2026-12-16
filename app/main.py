@@ -44,6 +44,8 @@ def _face_startup():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    from . import winjob
+    winjob.mark_children()           # FFmpeg e processo de IA levam a marca deste servidor (limpeza depois de queda)
     db.init()
     from . import plates_log
     plates_log.init()
@@ -56,6 +58,7 @@ async def lifespan(app: FastAPI):
     config.forget_admin_password()
     events.bus.loop = asyncio.get_running_loop()
     hardware.ensure_tested()  # testa a aceleração de vídeo em segundo plano; até aprovar, usa o processador
+    await asyncio.to_thread(winjob.kill_orphans)   # gravadores de um servidor que caiu: antes de abrir as câmeras
     manager.start_all()
     from . import server
     server.start()
@@ -908,10 +911,12 @@ async def event_stream(request: Request, ctx=need("events.view")):
         try:
             yield "retry: 3000\n\n"
             while not await request.is_disconnected():
-                if not watch.alive():
+                if not watch.alive() or events.bus.closing:
                     break
                 try:
                     payload = await asyncio.wait_for(q.get(), timeout=15)
+                    if payload is None:          # servidor parando
+                        break
                     if not visible(payload):
                         continue
                     yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"

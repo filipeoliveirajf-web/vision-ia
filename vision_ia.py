@@ -50,9 +50,10 @@ def run_worker():
         tls.activate(config.PORT, ssl["ssl_certfile"])
     log.info("Vision IA %s iniciando em %s://%s:%s", config.VERSION, "https" if ssl else "http", config.HOST, config.PORT)
     server = uvicorn.Server(uvicorn.Config(app, host=config.HOST, port=config.PORT, log_config=None,
-                                           access_log=False, **ssl))
+                                           access_log=False, timeout_graceful_shutdown=GRACEFUL_SHUTDOWN, **ssl))
     extra = _https_listener(app, log) if tls.mode() == "duplo" else None
     _watch_stop_file(server)
+    _close_streams_on_exit(server)
     try:
         if extra:
             import asyncio
@@ -87,7 +88,8 @@ def _https_listener(app, log):
     info = tls.activate(config.HTTPS_PORT, cert)
     log.info("HTTPS em https://%s:%s (certificado SHA-256 %s)", config.HOST, config.HTTPS_PORT, tls.pretty(info["sha256"]))
     server = uvicorn.Server(uvicorn.Config(app, host=config.HOST, port=config.HTTPS_PORT, log_config=None,
-                                           access_log=False, lifespan="off", ssl_certfile=cert, ssl_keyfile=key))
+                                           access_log=False, lifespan="off", ssl_certfile=cert, ssl_keyfile=key,
+                                           timeout_graceful_shutdown=GRACEFUL_SHUTDOWN))
     return server, sock
 
 
@@ -121,6 +123,20 @@ async def _serve_both(main, https, sock):
 
 
 STOP_FILE_ENV = "VISIONIA_ARQUIVO_PARAR"   # definido pelo Serviço do Windows (servico/ServicoVisionIA.cs)
+
+
+def _close_streams_on_exit(server):
+    """Assim que a parada começa (Ctrl+C, serviço, reinício pelo painel), encerra as atualizações em tempo real
+    abertas: elas só terminariam quando o operador fechasse a tela."""
+    import threading
+
+    def watch():
+        while not server.should_exit:
+            time.sleep(0.2)
+        from app import events
+        events.bus.close()
+
+    threading.Thread(target=watch, name="fechar-tempo-real", daemon=True).start()
 
 
 def _stop_requested() -> bool:
@@ -163,6 +179,19 @@ def _kill_leftovers(log):
     except Exception as e:  # noqa: BLE001
         log.warning("não foi possível verificar processos antigos do FFmpeg: %s", e)
 
+
+def restart_delay(failures: int) -> int:
+    """Espera antes de subir o servidor de novo depois da falha número `failures` seguida.
+
+    A primeira queda volta em 1 s (sem servidor não há gravação); quedas seguidas (o servidor cai logo ao
+    subir) esperam 5, 10, 20... até 5 minutos, para não ficar num ciclo de reinícios."""
+    return 1 if failures <= 1 else min(5 * 2 ** (failures - 2), 300)
+
+
+# Na parada, quanto esperar os pedidos em andamento. A atualização em tempo real (eventos) e o ao vivo ficam abertos
+# enquanto o operador estiver com a tela aberta: sem limite, a parada esperava até a estação fechar (o supervisor
+# encerrava à força depois de 40 s, sem fechar câmeras e banco em ordem).
+GRACEFUL_SHUTDOWN = 5
 
 RESTART_CODE = 75            # igual a app.atualizacao.RESTART_CODE: "reinicie-me", não é falha
 AUTO_ROLLBACK_CRASHES = 2    # quedas seguidas da versão recém-atualizada antes de voltar à anterior
@@ -276,8 +305,8 @@ def run_supervisor(config_path: str | None):
                 continue
         except Exception:  # noqa: BLE001
             log.exception("reversão automática da atualização")
-        failures = 0 if uptime > 300 else failures + 1
-        delay = min(5 * 2 ** failures, 300)
+        failures = 1 if uptime > 300 else failures + 1
+        delay = restart_delay(failures)
         log.error("servidor encerrou com código %s; reiniciando em %ss", code, delay)
         time.sleep(delay)
 
