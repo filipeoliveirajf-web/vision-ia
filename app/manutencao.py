@@ -509,7 +509,9 @@ def restore_drill(path: Path, passphrase: str | None = None) -> dict:
             else:
                 check("Licença", None, "o backup não tem arquivo de licença (instalação em avaliação)")
             cert, tkey = tmp / "tls" / "certificado.pem", tmp / "tls" / "chave.pem"
-            if cert.exists() and tkey.exists():
+            if api_operacao.company_tls_warning(meta):  # as estações fixaram o da empresa, que fica fora do backup
+                check("Certificado HTTPS", None, api_operacao.company_tls_warning(meta))
+            elif cert.exists() and tkey.exists():
                 from . import tls
 
                 try:

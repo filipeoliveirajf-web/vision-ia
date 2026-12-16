@@ -830,7 +830,8 @@ def make_backup(note: str = "", keep: int = 14) -> dict:
         for f in config.FACES_DIR.glob("*.jpg"):
             z.write(f, f"faces/{f.name}")
         z.writestr("backup.json", json.dumps({"versao": config.VERSION, "criado": time.time(), "nota": note,
-                                              "chave_protegida": bool(passphrase), "tabelas": manifest},
+                                              "chave_protegida": bool(passphrase), "tabelas": manifest,
+                                              "tls": tls_in_use()},
                                              ensure_ascii=False))
     tmp_db.unlink(missing_ok=True)
     # Mantém os 14 mais recentes
@@ -887,6 +888,28 @@ def open_key(z: zipfile.ZipFile, passphrase: str | None = None, ask: bool = True
     return None
 
 
+def tls_in_use() -> dict | None:
+    """Certificado HTTPS em uso, para o backup registrar (o da empresa não vai no backup: só a impressão digital)."""
+    from . import tls
+
+    if not tls.ACTIVE:
+        return None
+    return {"origem": "empresa" if os.environ.get("VMS_TLS_CERT") else "autoassinado", "sha256": tls.ACTIVE["sha256"]}
+
+
+def company_tls_warning(meta: dict) -> str:
+    """Aviso para quem restaura um backup feito com o certificado da empresa (que fica fora do backup)."""
+    from . import tls
+
+    info = meta.get("tls") or {}
+    if info.get("origem") != "empresa":
+        return ""
+    return (f"Este backup foi feito com o certificado HTTPS da empresa (SHA-256 {tls.pretty(info.get('sha256'))[:23]}…), "
+            "que não vai no backup (fica com quem o emitiu). Num computador novo, configure VMS_TLS_CERT e VMS_TLS_KEY "
+            "com os mesmos arquivos antes de ligar o servidor: com outro certificado, as estações com o Vision IA "
+            "Cliente bloqueiam a conexão (certificado diferente do fixado).")
+
+
 def restore_files(z: zipfile.ZipFile, key: bytes | None, data_dir: Path, db_path: Path, faces_dir: Path):
     """Grava o conteúdo do backup nas pastas dadas: as da instalação (restauração) ou temporárias (teste)."""
     import shutil
@@ -941,7 +964,10 @@ def restore(zip_path: str, passphrase: str | None = None) -> str:
             p = config.DB_PATH.with_name(config.DB_PATH.name + suffix)
             p.unlink(missing_ok=True)
         restore_files(z, key, config.DATA_DIR, config.DB_PATH, config.FACES_DIR)
-    return f"Backup restaurado. O banco anterior foi guardado como vms.antes-da-restauracao_{stamp}.db"
+        meta = json.loads(z.read("backup.json")) if "backup.json" in z.namelist() else {}
+    warn = company_tls_warning(meta)
+    return (f"Backup restaurado. O banco anterior foi guardado como vms.antes-da-restauracao_{stamp}.db"
+            + (f"\n\nATENÇÃO: {warn}" if warn else ""))
 
 
 def backup_loop(stop):

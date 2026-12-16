@@ -111,6 +111,25 @@ def info():
     return server.public_info()
 
 
+@app.get("/api/tls/certificado.crt")
+def tls_certificate():
+    """Certificado HTTPS do servidor, só a parte pública (o mesmo que qualquer conexão HTTPS recebe; não é segredo),
+    para instalar nas estações: com ele em "Autoridades de Certificação Raiz Confiáveis", o Edge e o Chrome deixam de
+    mostrar o aviso de certificado. A chave nunca sai, mesmo se o arquivo da empresa tiver chave e certificado juntos."""
+    import re
+    import socket
+
+    if not _tls.ACTIVE:
+        raise HTTPException(404, "HTTPS desligado neste servidor")
+    pem = Path(_tls.ACTIVE["cert"]).read_text(encoding="ascii", errors="ignore")
+    certs = re.findall(r"-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+?-----END CERTIFICATE-----", pem)
+    if not certs:
+        raise HTTPException(500, "certificado ilegível")
+    name = re.sub(r"[^A-Za-z0-9_.-]+", "_", socket.gethostname() or "servidor")
+    return Response("\n".join(certs[:1]) + "\n", media_type="application/x-x509-ca-cert",
+                    headers={"Content-Disposition": f'attachment; filename="VisionIA-{name}.crt"'})
+
+
 # ====================================================================== servidor e estações (Vision IA Cliente)
 class ServerIn(BaseModel):
     name: str

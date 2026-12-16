@@ -665,6 +665,23 @@ jobs:
           if ((Get-Content $out -Raw) -notmatch "no ar\t.*\thttps $($info.https_port)") { throw 'Cliente não conectou pelo HTTPS fixado' }
           if ($null -ne $antes) { Set-Content -Path $lista -Value $antes -NoNewline } else { Remove-Item $lista }
           Write-Host 'OK: HTTPS anunciado, certificado fixado na primeira conexão e certificado diferente bloqueado'
+          # Edge/Chrome sem aviso: o certificado baixado do painel, instalado em "Raiz Confiáveis", passa na
+          # verificação do próprio Windows (a mesma do Edge), sem pular nada
+          $crt = Join-Path $env:TEMP 'VisionIA-servidor.crt'
+          Invoke-WebRequest 'http://localhost:8080/api/tls/certificado.crt' -OutFile $crt
+          if ((Get-Content $crt -Raw) -match 'PRIVATE KEY') { throw 'O download levou a chave privada' }
+          $falhou = $false
+          try { Invoke-WebRequest "https://localhost:$($info.https_port)/api/info" -UseBasicParsing | Out-Null } catch { $falhou = $true }
+          if (-not $falhou) { throw 'Sem o certificado instalado, o Windows deveria recusar (autoassinado)' }
+          certutil -addstore -f Root $crt | Out-Host
+          try {
+            $r = Invoke-WebRequest "https://localhost:$($info.https_port)/api/info" -UseBasicParsing
+            if ($r.StatusCode -ne 200) { throw "HTTPS respondeu $($r.StatusCode)" }
+            Write-Host 'OK: certificado instalado na estação, HTTPS aceito pelo Windows sem aviso'
+          } finally {
+            $x = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($crt)
+            certutil -delstore Root $x.Thumbprint | Out-Null
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

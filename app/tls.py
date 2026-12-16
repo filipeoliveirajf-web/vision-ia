@@ -163,7 +163,7 @@ def bind(host: str, port: int) -> socket.socket:
 # ------------------------------------------------------------------ exigir HTTPS (opção do administrador)
 REQUIRE_KEY = "seguranca:exigir_https"
 _LOOPBACK = {"127.0.0.1", "::1", "localhost"}
-_ALWAYS_OPEN = ("/api/info",)          # o Cliente descobre aqui a porta HTTPS e o certificado
+_ALWAYS_OPEN = ("/api/info", "/api/tls/certificado.crt")  # porta HTTPS e certificado (públicos)
 _cache: list = [0.0, False]
 
 

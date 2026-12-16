@@ -195,6 +195,17 @@ def test_servidor_real_atende_http_e_https(tmp_path):
         assert hashlib.sha256(der).hexdigest().upper() == info["tls_sha256"]      # o que o Cliente vai fixar
         with urllib.request.urlopen(f"https://127.0.0.1:{sport}/api/info", timeout=5, context=ctx) as r:
             assert json.loads(r.read())["server_id"] == info["server_id"]
+        # Certificado para instalar nas estações (Edge/Chrome sem aviso): só a parte pública, o mesmo do HTTPS
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/tls/certificado.crt", timeout=5) as r:
+            crt = r.read()
+            assert "attachment" in r.headers["Content-Disposition"] and ".crt" in r.headers["Content-Disposition"]
+        assert b"PRIVATE KEY" not in crt and crt.startswith(b"-----BEGIN CERTIFICATE-----")
+        (tmp_path / "servidor.crt").write_bytes(crt)
+        assert tls_fingerprint(tmp_path / "servidor.crt") == info["tls_sha256"]
+        # Instalado como confiável, a conexão passa com a verificação completa (cadeia e nome), sem exceção
+        strict = ssl.create_default_context(cafile=str(tmp_path / "servidor.crt"))
+        with urllib.request.urlopen(f"https://localhost:{sport}/api/info", timeout=5, context=strict) as r:
+            assert json.loads(r.read())["server_id"] == info["server_id"]
         stop.write_text("agora")
         assert proc.wait(60) == 0
         log = (data / "logs" / "vision-ia.log").read_text(encoding="utf-8")
@@ -203,6 +214,61 @@ def test_servidor_real_atende_http_e_https(tmp_path):
         if proc.poll() is None:
             proc.kill()
             proc.wait(10)
+
+
+def test_backup_com_certificado_da_empresa_avisa_na_restauracao(app_client, ativo, tmp_path, monkeypatch):
+    """O certificado da empresa fica fora do backup (de propósito); quem restaura é avisado de configurar o mesmo,
+    senão as estações com o Cliente (que fixaram esse certificado) bloqueiam a conexão."""
+    import json as _json
+
+    from app import api_operacao, config, manutencao, tls
+
+    cert, key = tls.self_signed(tmp_path / "empresa")
+    monkeypatch.setenv("VMS_TLS_CERT", str(cert))
+    monkeypatch.setenv("VMS_TLS_KEY", str(key))
+    monkeypatch.setattr(tls, "ACTIVE", {"https_port": 8443, "sha256": tls.fingerprint(cert), "cert": str(cert)})
+    login(app_client, *ADMIN)
+    name = app_client.post("/api/backup/agora").json()["ultimo"]["name"]
+    src = api_operacao.BACKUP_DIR / name
+    with zipfile.ZipFile(src) as z:
+        meta = _json.loads(z.read("backup.json"))
+        assert meta["tls"] == {"origem": "empresa", "sha256": tls.fingerprint(cert)}
+        assert not any(key.read_bytes()[:60] in z.read(n) for n in z.namelist())   # a chave da empresa não vai
+    d = manutencao.restore_drill(src)
+    c = next(x for x in d["verificacoes"] if x["nome"] == "Certificado HTTPS")
+    assert c["ok"] is None and "VMS_TLS_CERT" in c["detalhe"] and tls.pretty(tls.fingerprint(cert))[:23] in c["detalhe"]
+    assert d["ok"]                                       # aviso, não falha: o backup em si está bom
+    dados = tmp_path / "dados"
+    dados.mkdir()
+    monkeypatch.setattr(config, "DATA_DIR", dados)
+    monkeypatch.setattr(config, "DB_PATH", dados / "vms.db")
+    monkeypatch.setattr(config, "FACES_DIR", dados / "faces")
+    msg = api_operacao.restore(str(src))
+    assert "ATENÇÃO" in msg and "VMS_TLS_KEY" in msg
+    # Backup com o autoassinado: sem aviso
+    assert api_operacao.company_tls_warning({"tls": {"origem": "autoassinado", "sha256": "AB" * 32}}) == ""
+    assert api_operacao.company_tls_warning({}) == ""
+
+
+def tls_fingerprint(path):
+    from app import tls
+
+    return tls.fingerprint(path)
+
+
+def test_certificado_baixado_nunca_leva_a_chave(app_client, tmp_path, monkeypatch):
+    """Arquivo da empresa com chave e certificado juntos: o download leva só o certificado."""
+    from app import tls
+
+    cert, key = tls.self_signed(tmp_path / "emp")
+    junto = tmp_path / "junto.pem"
+    junto.write_bytes(key.read_bytes() + cert.read_bytes())
+    monkeypatch.setattr(tls, "ACTIVE", {"https_port": 8443, "sha256": tls.fingerprint(cert), "cert": str(junto)})
+    r = app_client.get("/api/tls/certificado.crt")
+    assert r.status_code == 200 and b"PRIVATE KEY" not in r.content
+    assert r.content.strip() == cert.read_bytes().strip()
+    monkeypatch.setattr(tls, "ACTIVE", {})
+    assert app_client.get("/api/tls/certificado.crt").status_code == 404
 
 
 def test_codigo_do_cliente_fixa_o_certificado():

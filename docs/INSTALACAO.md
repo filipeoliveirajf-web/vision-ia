@@ -162,6 +162,29 @@ Como o Cliente confia no certificado:
   é bloqueada com um aviso. O Cliente nunca volta sozinho para HTTP.
 - O próprio computador do servidor (`localhost`) continua em HTTP.
 
+**Navegador (Edge/Chrome) sem o Cliente.** Com o certificado autoassinado, o navegador mostra um aviso de
+certificado. Para tirar o aviso numa estação:
+
+1. Em **Manutenção → Rede**, clique em *Baixar o certificado do servidor*. O arquivo leva só a parte pública, nunca
+   a chave.
+2. Instale o arquivo na estação em "Autoridades de Certificação Raiz Confiáveis". Pode ser com dois cliques no
+   arquivo, em *Instalar certificado* → *Máquina local*, ou no Prompt de Comando como administrador:
+
+   ```bash
+   certutil -addstore -f Root VisionIA-<servidor>.crt
+   ```
+
+O certificado vale para o nome do computador do servidor e os IPs que ele tinha quando o certificado foi criado.
+Com um certificado da empresa (`VMS_TLS_CERT`), emitido por uma autoridade em que as estações já confiam, nada
+disso é preciso.
+
+**Certificado da empresa e backup.** O backup leva o certificado autoassinado, com a chave cifrada. O certificado
+da empresa e a chave dele ficam fora de propósito: eles são guardados por quem os emitiu e não devem circular em
+cópias de backup. O backup registra a impressão digital do certificado em uso. Ao restaurar um backup feito com o
+certificado da empresa, tanto o *Testar restauração* quanto o `--restaurar` avisam para configurar `VMS_TLS_CERT` e
+`VMS_TLS_KEY` com os mesmos arquivos antes de ligar o servidor. Com outro certificado, as estações com o Cliente
+bloqueiam a conexão.
+
 Depois de atualizar o Cliente em todas as estações, ligue **Exigir HTTPS** em Manutenção → Rede (superadministrador).
 Com isso:
 
