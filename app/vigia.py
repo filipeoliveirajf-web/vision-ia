@@ -56,6 +56,9 @@ class _Tarefas:
                 due = [(tid, it) for tid, it in self._items.items() if it[2] <= now]
                 nxt = min((it[2] for it in self._items.values()), default=now + 1.0)
             for tid, it in due:
+                with self._lock:
+                    if tid not in self._items:   # cancelada depois de entrar na lista desta volta: não roda mais
+                        continue
                 try:
                     keep = it[0]() is not False
                 except Exception:  # noqa: BLE001 — uma verificação com defeito não para as outras

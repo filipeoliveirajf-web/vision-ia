@@ -21,6 +21,10 @@ SetCompressorDictSize 64
 !define PRODUCT "Vision IA Servidor"
 !define PS '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass'
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\VisionIA"
+; Portas próprias do Vision IA nas instalações novas (as comuns 8080/8443 costumam estar em uso por outros
+; programas). Ocupada, o instalador escolhe a seguinte livre. Atualizações mantêm as portas já configuradas.
+!define PORTA_PADRAO "37080"
+!define PORTA_HTTPS_PADRAO "37443"
 
 !include "MUI2.nsh"
 !include "nsDialogs.nsh"
@@ -31,6 +35,10 @@ SetCompressorDictSize 64
 
 Name "${PRODUCT}"
 OutFile "${OUTFILE}"
+
+; Usados antes da cópia dos arquivos (escolha da porta): ficam no começo do pacote compactado
+ReserveFile "${STAGE}\scripts\porta_livre.ps1"
+ReserveFile /plugin nsExec.dll
 
 ; Assinatura do desinstalador (installer/assinar.sh, só com o certificado da empresa: -DASSINAR=...)
 !ifdef ASSINAR
@@ -54,12 +62,18 @@ VIAddVersionKey "LegalCopyright" "${APP}"
 !define MUI_WELCOMEPAGE_TITLE "Instalação do ${PRODUCT}"
 !define MUI_WELCOMEPAGE_TEXT "Este assistente vai instalar o ${PRODUCT} ${VERSION} no computador que vai gravar e analisar as câmeras (cerca virtual, contagem, placas e reconhecimento facial).$\r$\n$\r$\nO servidor roda como serviço: inicia junto com o Windows, mesmo sem ninguém conectado. Nos computadores dos operadores, instale o Vision IA Cliente.$\r$\n$\r$\nSe já houver uma versão do Vision IA neste computador, ela será atualizada mantendo câmeras, usuários e gravações.$\r$\n$\r$\nClique em Avançar para continuar."
 !define MUI_FINISHPAGE_TITLE "${PRODUCT} instalado"
-!define MUI_FINISHPAGE_TEXT "O serviço já está em execução.$\r$\n$\r$\nNeste computador, use o atalho Vision IA na Área de Trabalho.$\r$\n$\r$\nNos computadores dos operadores, instale o Vision IA Cliente e clique em $\"Procurar na rede$\" (ou informe o IP deste computador e a porta $Port).$\r$\n$\r$\nUsuário: admin"
+!define MUI_FINISHPAGE_TEXT_LARGE   ; a página final também diz a porta e a situação do firewall
+!define MUI_FINISHPAGE_TEXT "O serviço já está em execução.$\r$\n$\r$\nNeste computador, use o atalho Vision IA na Área de Trabalho.$\r$\n$\r$\nNos computadores dos operadores, instale o Vision IA Cliente e clique em $\"Procurar na rede$\" (ou informe o IP deste computador e a porta $Port).$\r$\n$\r$\n$FwNote$\r$\n$\r$\nUsuário: admin"
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "Abrir o ${APP} agora"
 !define MUI_FINISHPAGE_RUN_FUNCTION OpenApp
 
 Var Port
+Var HttpsPort
+Var PortGiven    ; "1" = /PORT= informada
+Var HttpsGiven   ; "1" = /HTTPSPORT= informada
+Var Firewall     ; /FIREWALL=todas|privadas|nao ("" = a opção gravada, ou todas)
+Var FwNote       ; frase da página final sobre o firewall
 Var Password
 Var DataDir
 Var Upgrade
@@ -95,9 +109,14 @@ Function .onInit
   SetRegView 64
   SetShellVarContext all
   StrCpy $DataDir "$APPDATA\${APP}"
-  StrCpy $Port "8080"
+  StrCpy $Port "${PORTA_PADRAO}"
+  StrCpy $HttpsPort "${PORTA_HTTPS_PADRAO}"
+  StrCpy $PortGiven "0"
+  StrCpy $HttpsGiven "0"
+  StrCpy $Firewall ""
+  StrCpy $FwNote ""
   StrCpy $Upgrade "0"
-  ; Instalação silenciosa: VisionIA-Setup.exe /S /PASSWORD=senha /PORT=8080
+  ; Instalação silenciosa: VisionIA-Setup.exe /S /PASSWORD=senha [/PORT=37080] [/HTTPSPORT=37443] [/FIREWALL=todas|privadas|nao]
   ${GetParameters} $R0
   ClearErrors
   ${GetOptions} $R0 "/PASSWORD=" $R1
@@ -108,6 +127,19 @@ Function .onInit
   ${GetOptions} $R0 "/PORT=" $R2
   ${IfNot} ${Errors}
     StrCpy $Port $R2
+    StrCpy $PortGiven "1"
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $R0 "/HTTPSPORT=" $R2
+  ${IfNot} ${Errors}
+    StrCpy $HttpsPort $R2
+    StrCpy $HttpsGiven "1"
+  ${EndIf}
+  ; Firewall do Windows: todas (padrão), privadas (só redes privadas e de domínio) ou nao (não mexer)
+  ClearErrors
+  ${GetOptions} $R0 "/FIREWALL=" $R2
+  ${IfNot} ${Errors}
+    StrCpy $Firewall $R2
   ${EndIf}
   ; Abrir ao iniciar o Windows: /AUTOABRIR=normal ou /AUTOABRIR=telacheia
   StrCpy $AutoOpen ""
@@ -119,6 +151,10 @@ Function .onInit
   ; Atualização: mantém a configuração existente
   ${If} ${FileExists} "$DataDir\vision-ia.env"
     StrCpy $Upgrade "1"
+    ; As portas de quem já usa o sistema não mudam: as estações continuam conectando sem reconfigurar.
+    ; Sem a linha no arquivo, valem as que o servidor usa por padrão (8080 e 8443).
+    StrCpy $Port "8080"
+    StrCpy $HttpsPort "8443"
     ClearErrors
     FileOpen $0 "$DataDir\vision-ia.env" r
     loop:
@@ -126,29 +162,67 @@ Function .onInit
       IfErrors done
       StrCpy $2 $1 9
       ${If} $2 == "VMS_PORT="
-        StrCpy $Port $1 5 9
-        Call TrimPort
+        StrCpy $R9 $1 5 9
+        Call TrimValue
+        StrCpy $Port $R9
+      ${EndIf}
+      StrCpy $2 $1 15
+      ${If} $2 == "VMS_HTTPS_PORT="
+        StrCpy $R9 $1 5 15
+        Call TrimValue
+        StrCpy $HttpsPort $R9
       ${EndIf}
       Goto loop
     done:
     FileClose $0
+  ${Else}
+    Call PickPort
   ${EndIf}
 FunctionEnd
 
-Function TrimPort
-  ; remove quebras de linha do valor lido
+Function TrimValue
+  ; remove quebras de linha e espaços do valor lido ($R9)
   StrCpy $3 0
   StrCpy $4 ""
   trim_loop:
-    StrCpy $5 $Port 1 $3
+    StrCpy $5 $R9 1 $3
     StrCmp $5 "" trim_done
     StrCmp $5 "$\r" trim_done
     StrCmp $5 "$\n" trim_done
+    StrCmp $5 " " trim_done
     StrCpy $4 "$4$5"
     IntOp $3 $3 + 1
     Goto trim_loop
   trim_done:
-  StrCpy $Port $4
+  StrCpy $R9 $4
+FunctionEnd
+
+; Primeira porta livre a partir de $R7, evitando a $R8 (0 = nenhuma a evitar). Devolve em $R9 ("" se não achou)
+Function FreePort
+  StrCpy $R9 ""
+  ${DisableX64FSRedirection}
+  nsExec::ExecToStack '${PS} -File "$PLUGINSDIR\porta_livre.ps1" -Inicio $R7 -Evitar $R8'
+  Pop $1
+  Pop $2
+  ${EnableX64FSRedirection}
+  ${If} $1 > 0
+  ${AndIf} $1 < 65536
+    StrCpy $R9 $1
+  ${EndIf}
+FunctionEnd
+
+; Instalação nova: a porta própria do Vision IA, ou a seguinte livre se outro programa já usa aquela
+Function PickPort
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\porta_livre.ps1" "${STAGE}\scripts\porta_livre.ps1"
+  ${If} $PortGiven == "0"
+    StrCpy $R7 "${PORTA_PADRAO}"
+    StrCpy $R8 "0"
+    Call FreePort
+    ${If} $R9 != ""
+      StrCpy $Port $R9
+    ${EndIf}
+  ${EndIf}
 FunctionEnd
 
 ; ------------------------------------------------------------------ página de configuração
@@ -159,7 +233,7 @@ Function ConfigPage
   !insertmacro MUI_HEADER_TEXT "Configuração inicial" "Porta de acesso e senha do administrador"
   nsDialogs::Create 1018
   Pop $0
-  ${NSD_CreateLabel} 0 0 100% 24u "O ${APP} será acessado pelo navegador nesta porta. Mantenha 8080 se não souber qual usar."
+  ${NSD_CreateLabel} 0 0 100% 24u "As estações e o navegador acessam o ${APP} por esta porta. O instalador já escolheu uma porta livre e vai liberá-la no Firewall do Windows; altere só se precisar."
   Pop $0
   ${NSD_CreateLabel} 0 28u 40% 12u "Porta:"
   Pop $0
@@ -214,7 +288,16 @@ Function ConfigPageLeave
   Pop $2
   ${EnableX64FSRedirection}
   ${If} $1 == "9"
-    MessageBox MB_ICONEXCLAMATION "A porta $Port já está em uso por outro programa neste computador. Escolha outra (por exemplo 8090)."
+    ; Sugere a próxima porta livre e já a coloca no campo
+    IntOp $R7 $Port + 1
+    StrCpy $R8 "0"
+    Call FreePort
+    ${If} $R9 != ""
+      MessageBox MB_ICONEXCLAMATION "A porta $Port já está em uso por outro programa neste computador.$\r$\n$\r$\nA porta $R9 está livre e foi colocada no campo: confirme ou escolha outra."
+      ${NSD_SetText} $hPort $R9
+    ${Else}
+      MessageBox MB_ICONEXCLAMATION "A porta $Port já está em uso por outro programa neste computador. Escolha outra."
+    ${EndIf}
     Abort
   ${EndIf}
 FunctionEnd
@@ -265,11 +348,21 @@ Section "Vision IA" SecMain
   Pop $0
 
   ${If} $Upgrade == "0"
+    ; Porta do HTTPS: a própria do Vision IA ou a seguinte livre, sempre diferente da porta principal
+    ${If} $HttpsGiven == "0"
+      StrCpy $R7 "${PORTA_HTTPS_PADRAO}"
+      StrCpy $R8 $Port
+      Call FreePort
+      ${If} $R9 != ""
+        StrCpy $HttpsPort $R9
+      ${EndIf}
+    ${EndIf}
     FileOpen $0 "$DataDir\vision-ia.env" w
     FileWrite $0 "# Configuracao do Vision IA. Reinicie o servico apos alterar.$\r$\n"
     FileWrite $0 "VMS_APP_NAME=${APP}$\r$\n"
     FileWrite $0 "VMS_DATA_DIR=$DataDir$\r$\n"
     FileWrite $0 "VMS_PORT=$Port$\r$\n"
+    FileWrite $0 "VMS_HTTPS_PORT=$HttpsPort$\r$\n"
     FileWrite $0 "VMS_RETENTION_DAYS=15$\r$\n"
     FileWrite $0 "VMS_MAX_STORAGE_GB=0$\r$\n"
     FileWrite $0 "VMS_ADMIN_USER=admin$\r$\n"
@@ -279,13 +372,27 @@ Section "Vision IA" SecMain
 
   DetailPrint "Registrando e iniciando o serviço (pode levar até 2 minutos)…"
   ${DisableX64FSRedirection}
-  nsExec::ExecToLog '${PS} -File "$INSTDIR\scripts\instalar_servico.ps1" -InstallDir "$INSTDIR" -DataDir "$DataDir" -Port $Port'
+  StrCpy $R8 ""
+  ${If} $Firewall != ""
+    StrCpy $R8 ' -Firewall "$Firewall"'
+  ${EndIf}
+  nsExec::ExecToLog '${PS} -File "$INSTDIR\scripts\instalar_servico.ps1" -InstallDir "$INSTDIR" -DataDir "$DataDir" -Port $Port -HttpsPort $HttpsPort$R8'
   Pop $0
+  ; A regra do firewall existe? (a frase da página final diz o que aconteceu de verdade)
+  nsExec::Exec 'netsh advfirewall firewall show rule name="${APP}"'
+  Pop $R6
   ${EnableX64FSRedirection}
+  ${If} $R6 == "0"
+    StrCpy $FwNote "A porta $Port já está liberada no Firewall do Windows."
+  ${ElseIf} $Firewall == "nao"
+    StrCpy $FwNote "O Firewall do Windows não foi alterado (opção /FIREWALL=nao): libere a porta $Port por conta própria."
+  ${Else}
+    StrCpy $FwNote "Atenção: a porta $Port não está liberada no Firewall do Windows. Use o atalho $\"Liberar o ${APP} no Firewall do Windows$\" no menu Iniciar ou libere-a no firewall que este computador usa."
+  ${EndIf}
   ${If} $0 == "2"
     MessageBox MB_ICONINFORMATION "O serviço foi instalado, mas ainda não respondeu (pode estar carregando).$\r$\n$\r$\nAguarde 1 minuto e abra o ${APP}. Se não abrir, use o atalho 'Diagnóstico do ${APP}' no menu Iniciar e envie o resultado ao suporte." /SD IDOK
   ${ElseIf} $0 == "3"
-    MessageBox MB_ICONEXCLAMATION "A porta $Port já está em uso por outro programa.$\r$\n$\r$\nDesinstale e instale de novo escolhendo outra porta (por exemplo 8090)." /SD IDOK
+    MessageBox MB_ICONEXCLAMATION "A porta $Port já está em uso por outro programa.$\r$\n$\r$\nFeche esse programa e instale de novo, ou troque VMS_PORT em $DataDir\vision-ia.env e instale de novo por cima." /SD IDOK
   ${ElseIf} $0 != "0"
     MessageBox MB_ICONEXCLAMATION "Não foi possível registrar o serviço (código $0).$\r$\n$\r$\nO registro do erro está em:$\r$\n$DataDir\logs\instalacao.log$\r$\n$\r$\nVocê pode usar o atalho 'Iniciar ${APP} manualmente' no menu Iniciar enquanto isso." /SD IDOK
   ${EndIf}
@@ -300,6 +407,7 @@ Section "Vision IA" SecMain
   CreateShortcut "$SMPROGRAMS\${APP}\Reiniciar serviço do ${APP}.lnk" "$INSTDIR\scripts\reiniciar_servico.cmd" "" "$INSTDIR\vision-ia.ico"
   CreateShortcut "$SMPROGRAMS\${APP}\Iniciar ${APP} manualmente.lnk" "$INSTDIR\scripts\iniciar_manual.cmd" "" "$INSTDIR\vision-ia.ico"
   CreateShortcut "$SMPROGRAMS\${APP}\Diagnóstico do ${APP}.lnk" "$INSTDIR\scripts\diagnostico.cmd" "" "$INSTDIR\vision-ia.ico"
+  CreateShortcut "$SMPROGRAMS\${APP}\Liberar o ${APP} no Firewall do Windows.lnk" "$INSTDIR\scripts\liberar_firewall.cmd" "" "$INSTDIR\vision-ia.ico"
   CreateShortcut "$SMPROGRAMS\${APP}\Restaurar backup do ${APP}.lnk" "$INSTDIR\scripts\restaurar_backup.cmd" "" "$INSTDIR\vision-ia.ico"
   CreateShortcut "$SMPROGRAMS\${APP}\Redefinir senha de usuário do ${APP}.lnk" "$INSTDIR\scripts\redefinir_senha.cmd" "" "$INSTDIR\vision-ia.ico"
   CreateShortcut "$SMPROGRAMS\${APP}\Desinstalar ${APP}.lnk" "$INSTDIR\Desinstalar.exe"

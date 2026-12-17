@@ -64,7 +64,7 @@ No servidor, **Configurações → Servidor e estações** mostra o nome do serv
 os clientes e as estações conectadas (computador, usuário, IP, desde quando).
 
 Instalação silenciosa do Cliente em vários computadores:
-`VisionIA-Cliente-Setup-<versão>.exe /S /SERVIDOR=192.168.0.10:8080 /AUTOABRIR=1 /TELACHEIA=1`.
+`VisionIA-Cliente-Setup-<versão>.exe /S /SERVIDOR=192.168.0.10:37080 /AUTOABRIR=1 /TELACHEIA=1`.
 
 ## Instalação do Servidor no Windows
 
@@ -72,15 +72,18 @@ Baixe `VisionIA-Servidor-Setup-<versão>.exe` e execute (Windows 10 ou 11, 64 bi
 anterior do Vision IA, ela é atualizada mantendo câmeras, usuários e gravações. O instalador:
 
 - traz tudo embutido (Python, bibliotecas, FFmpeg e modelos de IA): não precisa instalar mais nada;
-- pede a porta de acesso (padrão 8080) e a senha do usuário `admin`;
+- pede a senha do usuário `admin` e mostra a porta de acesso: a própria do Vision IA (37080) ou, se ela estiver
+  em uso naquele computador, a seguinte livre (atualizações mantêm a porta que já estava configurada);
 - registra o Vision IA como **Serviço do Windows** ("Vision IA", em `services.msc`): inicia junto com o Windows,
   sem janela; parar o serviço fecha as gravações e o banco em ordem; reinicia sozinho se cair ou se o servidor
   parar de responder por 2 minutos (se o serviço não puder ser registrado, usa uma tarefa agendada, como antes);
-- libera a porta (TCP) e a busca pelos clientes (UDP 37020) no firewall, só para redes privadas e de domínio;
+- libera as portas do servidor (TCP) e a busca pelos clientes (UDP 37020) no Firewall do Windows, em todos os
+  tipos de rede (`/FIREWALL=privadas` restringe a redes privadas e de domínio; `/FIREWALL=nao` não cria regras);
 - cria atalhos no menu Iniciar e na área de trabalho.
 
 Use o atalho **Vision IA** (abre o programa, sem navegador). Também dá para acessar pelo navegador em
-`http://localhost:8080` ou, de outro computador da rede, `http://IP-DO-SERVIDOR:8080`.
+`http://localhost:PORTA` ou, de outro computador da rede, `http://IP-DO-SERVIDOR:PORTA` (a porta aparece na
+página final do instalador e em `VMS_PORT`, no `vision-ia.env`).
 
 | Onde | O quê |
 |---|---|
@@ -93,12 +96,15 @@ Atalhos no menu Iniciar → Vision IA:
 - **Reiniciar serviço do Vision IA**: use após alterar `vision-ia.env`.
 - **Iniciar Vision IA manualmente**: roda numa janela, mostrando erros na tela (útil se o serviço não subir).
 - **Diagnóstico do Vision IA**: junta as informações e os logs num arquivo na Área de Trabalho para enviar ao suporte.
+- **Liberar o Vision IA no Firewall do Windows**: refaz as regras do firewall com as portas atuais (use depois de
+  trocar a porta no `vision-ia.env`).
 
 Logs em `C:\ProgramData\Vision IA\logs`: `instalacao.log` (registro do serviço), `servico.log` (Serviço do
 Windows: partidas, paradas e reinícios controlados), `supervisor.log`, `servidor-console.log`, `vision-ia.log`
 (funcionamento) e `vision-ia-ia.log` / `vision-ia-ia-console.log` (processo de IA).
 
-Instalação silenciosa: `VisionIA-Servidor-Setup-<versão>.exe /S /PASSWORD=SenhaForte123 /PORT=8080`.
+Instalação silenciosa: `VisionIA-Servidor-Setup-<versão>.exe /S /PASSWORD=SenhaForte123` (opcionais: `/PORT=`,
+`/HTTPSPORT=` e `/FIREWALL=todas|privadas|nao`).
 Sem `/PASSWORD`, uma senha é gerada e registrada em `C:\ProgramData\Vision IA\logs\vision-ia.log`.
 
 No Windows a IA usa **DirectML**, que acelera com placas de vídeo NVIDIA, AMD ou Intel sem instalar drivers extras.
@@ -156,7 +162,7 @@ menor, e a gravação usa o principal. Isso economiza muito processamento.
 | `VMS_IA_MEMORIA_MAX_MB` | 0 (sem limite) | Memória do processo de IA que provoca um reinício controlado |
 | `VMS_IA_DISTRIBUIR` | 1 | Divide o detector entre as câmeras por prioridade quando a IA chega no limite. `0` volta ao comportamento antigo (todas ficam lentas por igual e as análises atrasam) |
 | `VMS_PLATE_COUNTRY` | BR | Correções de placa brasileira |
-| `VMS_PORT` | 8080 | Porta do servidor web |
+| `VMS_PORT` | 8080 (37080 nas instalações novas no Windows) | Porta do servidor web |
 
 ## Desempenho e hardware
 

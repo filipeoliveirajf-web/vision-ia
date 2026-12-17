@@ -20,6 +20,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "  Get-Content (Join-Path $d 'servico-estado.json') -ErrorAction SilentlyContinue;" ^
   "  '--- Tarefa agendada (versões anteriores)'; (schtasks /Query /TN 'Vision IA' /V /FO LIST 2>&1 | Out-String).Trim();" ^
   "  '--- Configuração (sem senha)'; Get-Content (Join-Path $d 'vision-ia.env') -ErrorAction SilentlyContinue | Where-Object { $_ -notmatch 'PASSWORD' };" ^
+  "  '--- Firewall do Windows'; Get-NetFirewallRule -DisplayName 'Vision IA*' -ErrorAction SilentlyContinue | ForEach-Object { $pf = $_ | Get-NetFirewallPortFilter; ('{0}: {1} {2}, redes {3}, ativa {4}, {5}' -f $_.DisplayName, $pf.Protocol, ($pf.LocalPort -join ','), $_.Profile, $_.Enabled, $_.Action) };" ^
+  "  Get-NetConnectionProfile -ErrorAction SilentlyContinue | ForEach-Object { 'rede ' + $_.InterfaceAlias + ': ' + $_.NetworkCategory }; Get-NetFirewallProfile -ErrorAction SilentlyContinue | ForEach-Object { 'perfil ' + $_.Name + ': firewall ligado = ' + $_.Enabled };" ^
   "  '--- Portas em uso pelo Python'; Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { (Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).ProcessName -eq 'python' } | ForEach-Object { 'porta ' + $_.LocalPort };" ^
   "  foreach ($f in 'instalacao.log','erro-inicializacao.log','servico.log','supervisor.log','servidor-console.log','vision-ia.log','vision-ia-ia.log','vision-ia-ia-console.log') { '--- ' + $f; Get-Content (Join-Path $d ('logs\' + $f)) -Tail 40 -ErrorAction SilentlyContinue }" ^
   "} | Tee-Object -FilePath $out"

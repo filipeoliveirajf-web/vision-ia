@@ -952,3 +952,34 @@ Depois da 1.3.0 publicada, o código passou por uma varredura para uso em produ�
   monitoramento e que `--servidores` abre a lista.
 - **O que não foi testado aqui:** o botão *Servidores* da tela de espera do Cliente (só compilado; a CI não derruba
   o servidor com a janela aberta).
+
+## Versão 1.3.2 — porta própria e Firewall do Windows (17/12/2026)
+
+Pedido de campo: instalar e as estações já conectarem, sem alguém ter de abrir porta no firewall nem brigar com
+outro programa que usa a 8080.
+
+**O que havia:** o instalador pedia a porta (padrão 8080), deixava o HTTPS na 8443 e criava a regra do firewall só
+para os perfis *privado* e *domínio*. O Windows classifica redes novas como *públicas* por padrão, então em muitos
+computadores a regra existia e não valia.
+
+**O que mudou:**
+
+- **Portas** (`installer/vision-ia.nsi`, `installer/porta_livre.ps1`): instalação nova usa 37080/37443. A escolha é
+  feita abrindo a porta de verdade (pega também as faixas reservadas pelo Windows); ocupada, vale a seguinte livre.
+  `VMS_PORT` e `VMS_HTTPS_PORT` vão para o `vision-ia.env`. Atualização lê as duas do arquivo e não as altera
+  (sem a linha: 8080 e 8443, os padrões do servidor, que não mudaram em `app/config.py`).
+- **Firewall** (`installer/liberar_firewall.ps1`, chamado por `instalar_servico.ps1` e pelo atalho
+  `liberar_firewall.cmd`): regras em todos os perfis de rede, com as portas lidas do `vision-ia.env` quando não
+  informadas; opção `todas | privadas | nao` gravada em `VISIONIA_FIREWALL=`. O arquivo é regravado em Latin-1,
+  que devolve cada byte como estava. A página final do instalador confere pelo `netsh` se a regra existe.
+- **Cliente** (`client/VisionIACliente.cs`): `Net.DefaultPort` 37080 e `Net.LegacyPort` 8080; sem resposta numa, o
+  primeiro contato (antes de haver certificado confirmado) tenta a outra e só troca se quem responde é um servidor
+  Vision IA, e o mesmo quando o código dele já é conhecido. Com certificado fixado nada muda.
+- **Testes.** `tests/test_instalador_portas.py` (portas iguais no instalador, no Cliente e na documentação; arquivos
+  novos no pacote). Na CI do Windows: a atualização da 1.2.0 mantém 8080/8443 e a regra passa a valer em todas as
+  redes; o Cliente acha o servidor salvo na outra porta padrão; e uma **instalação nova com a 37080 ocupada**
+  termina na 37081, com HTTPS na 37443, regras conferidas (portas, perfis, ativa, entrada), busca na rede e atalhos
+  na porta certa, as três opções do firewall e a desinstalação removendo as regras.
+- **O que não foi testado:** a tela de configuração do instalador (a CI instala em modo silencioso), firewalls de
+  terceiros e uma estação de outra máquina atravessando o firewall (a CI tem um computador só; a regra é conferida
+  pelo que o Windows registra, não por uma conexão de fora).

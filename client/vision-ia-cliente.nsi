@@ -2,7 +2,8 @@
 ; Gerado por installer/build_client.sh. Defina VERSION, STAGE e OUTFILE ao chamar o makensis.
 ;
 ; Instalação silenciosa (vários computadores):
-;   VisionIA-Cliente-Setup.exe /S /SERVIDOR=192.168.0.10:8080 /AUTOABRIR=1 /TELACHEIA=1
+;   VisionIA-Cliente-Setup.exe /S /SERVIDOR=192.168.0.10:37080 /AUTOABRIR=1 /TELACHEIA=1
+;   (sem a porta, vale a 37080; o Cliente tenta sozinho a 8080 dos servidores instalados antes da 1.3.2)
 
 Unicode true
 ManifestDPIAware true
@@ -149,7 +150,7 @@ Section "Vision IA Cliente" SecMain
     ${WordFind} "$Server" ":" "E+1" $1
     ${If} ${Errors}
       StrCpy $1 $Server
-      StrCpy $2 "8080"
+      StrCpy $2 "37080"
     ${Else}
       ${WordFind} "$Server" ":" "+2" $2
     ${EndIf}

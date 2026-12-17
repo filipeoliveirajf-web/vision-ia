@@ -38,7 +38,7 @@ namespace VisionIA
     {
         public string Name = "";
         public string Host = "";
-        public int Port = 8080;
+        public int Port = Net.DefaultPort;
         public bool Auto;
         public string Id = "";
         public int HttpsPort;          // porta HTTPS confirmada (0 = conexão sem criptografia)
@@ -90,7 +90,7 @@ namespace VisionIA
                     var p = line.Split('\t');
                     if (p.Length < 3 || line.StartsWith("#")) continue;
                     int port;
-                    if (!int.TryParse(p[2], out port)) port = 8080;
+                    if (!int.TryParse(p[2], out port)) port = Net.DefaultPort;
                     var srv = new Server { Name = p[0], Host = p[1], Port = port, Auto = p.Length > 3 && p[3] == "1", Id = p.Length > 4 ? p[4] : "" };
                     int hp;
                     var pin = p.Length > 6 ? p[6].Trim().ToUpperInvariant() : "";
@@ -136,6 +136,33 @@ namespace VisionIA
     public static class Net
     {
         public const int DiscoveryPort = 37020;
+        // Porta do servidor: 37080 nas instalações novas (porta própria do Vision IA, desde a 1.3.2) e 8080 nas
+        // anteriores. Sem resposta numa, o primeiro contato tenta a outra (ver Check).
+        public const int DefaultPort = 37080;
+        public const int LegacyPort = 8080;
+
+        static int OtherDefault(int port) { return port == DefaultPort ? LegacyPort : port == LegacyPort ? DefaultPort : 0; }
+
+        // Servidor que não respondeu numa das portas padrão: confere a outra. Só troca se quem responde é um
+        // servidor Vision IA (e o mesmo, quando o código dele já é conhecido).
+        static Tls.Reply TryOtherPort(Server s, Tls.Reply failed)
+        {
+            var we = failed.Error as WebException;
+            int alt = OtherDefault(s.Port);
+            if (we == null || alt == 0) return failed;
+            if (we.Status != WebExceptionStatus.ConnectFailure && we.Status != WebExceptionStatus.Timeout) return failed;
+            try
+            {
+                var probe = new Server { Host = s.Host, Port = alt };
+                var r = Tls.Get(probe.PlainUrl + "api/info", null, 2000);
+                if (r.Error != null) return failed;
+                var id = Str(Json.Parse(r.Body), "server_id");
+                if (id == "" || (s.Id != "" && s.Id != id)) return failed;
+                s.Port = alt;
+                return r;
+            }
+            catch (Exception) { return failed; }
+        }
         static readonly byte[] Magic = Encoding.ASCII.GetBytes("VISIONIA-DESCOBRIR");
 
         // Consulta /api/info do servidor (rápido; não precisa de login). Com certificado confirmado, só por HTTPS.
@@ -176,7 +203,11 @@ namespace VisionIA
                         }
                     }
                 }
-                else r = Tls.Get(s.PlainUrl + "api/info", null, 3000);
+                else
+                {
+                    r = Tls.Get(s.PlainUrl + "api/info", null, 3000);
+                    if (r.Error != null) r = TryOtherPort(s, r);
+                }
                 if (r.Error != null) throw r.Error;
                 var info = Json.Parse(r.Body);
                 s.Online = true;
@@ -260,7 +291,7 @@ namespace VisionIA
                         var data = udp.Receive(ref from);
                         var info = Json.Parse(Encoding.UTF8.GetString(data));
                         int port;
-                        if (!int.TryParse(Str(info, "port"), out port)) port = 8080;
+                        if (!int.TryParse(Str(info, "port"), out port)) port = LegacyPort;
                         var s = new Server { Name = Str(info, "server_name"), Host = from.Address.ToString(), Port = port, Id = Str(info, "server_id"), Version = Str(info, "version"), Online = true };
                         int hp;
                         if (int.TryParse(Str(info, "https_port"), out hp)) { s.OfferPort = hp; s.OfferPin = Str(info, "tls_sha256").ToUpperInvariant(); }
@@ -455,7 +486,7 @@ namespace VisionIA
     public class ServerDialog : Form
     {
         readonly TextBox name = new TextBox(), host = new TextBox();
-        readonly NumericUpDown port = new NumericUpDown { Minimum = 1, Maximum = 65535, Value = 8080 };
+        readonly NumericUpDown port = new NumericUpDown { Minimum = 1, Maximum = 65535, Value = Net.DefaultPort };
         public Server Result;
 
         public ServerDialog(Server s)
@@ -898,10 +929,10 @@ namespace VisionIA
         static Server ParseServer(string hostPort, string name)
         {
             var hp = hostPort.Trim();
-            int port = 8080;
+            int port = Net.DefaultPort;
             var i = hp.LastIndexOf(':');
             if (i > 0 && hp.IndexOf(':') == i && int.TryParse(hp.Substring(i + 1), out port)) hp = hp.Substring(0, i);
-            else port = 8080;
+            else port = Net.DefaultPort;
             return new Server { Host = hp, Port = port, Name = name ?? "" };
         }
 

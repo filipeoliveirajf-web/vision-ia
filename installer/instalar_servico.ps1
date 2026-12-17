@@ -14,7 +14,8 @@ param(
     [Parameter(Mandatory = $true)][string]$InstallDir,
     [Parameter(Mandatory = $true)][string]$DataDir,
     [Parameter(Mandatory = $true)][int]$Port,
-    [int]$HttpsPort = 8443
+    [int]$HttpsPort = 0,          # 0 = a de vision-ia.env (VMS_HTTPS_PORT) ou 8443
+    [string]$Firewall = ''        # todas | privadas | nao ('' = a opção gravada; ver liberar_firewall.ps1)
 )
 $ErrorActionPreference = 'Stop'
 $TaskName = 'Vision IA'
@@ -47,7 +48,15 @@ function Run([string]$exe, [string[]]$params) {
 
 Log "=== Registro do serviço Vision IA ==="
 Log ("Windows {0} | PowerShell {1} | 64 bits: {2}" -f [Environment]::OSVersion.Version, $PSVersionTable.PSVersion, [Environment]::Is64BitProcess)
-Log "Instalação: $InstallDir | Dados: $DataDir | Porta: $Port"
+if ($HttpsPort -lt 1 -or $HttpsPort -gt 65535) {
+    $HttpsPort = 8443
+    try {
+        $l = Get-Content -LiteralPath (Join-Path $DataDir 'vision-ia.env') -ErrorAction SilentlyContinue |
+            Where-Object { $_ -match '^VMS_HTTPS_PORT=\s*(\d+)\s*$' } | Select-Object -First 1
+        if ($l -and $l -match '(\d+)') { $HttpsPort = [int]$Matches[1] }
+    } catch { }
+}
+Log "Instalação: $InstallDir | Dados: $DataDir | Porta: $Port | Porta HTTPS: $HttpsPort"
 
 $python = Join-Path $InstallDir 'python\python.exe'
 $launcher = Join-Path $InstallDir 'vision_ia.py'
@@ -68,6 +77,12 @@ try {
         $proc = Get-Process -Id $busy.OwningProcess -ErrorAction SilentlyContinue
         Log "ERRO: a porta $Port já está em uso por '$($proc.ProcessName)' (PID $($busy.OwningProcess))."
         exit 3
+    }
+    # A porta do HTTPS ocupada não impede a instalação: o servidor avisa no log e atende só pela porta principal
+    $busy2 = Get-NetTCPConnection -LocalPort $HttpsPort -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($busy2) {
+        $proc2 = Get-Process -Id $busy2.OwningProcess -ErrorAction SilentlyContinue
+        Log "AVISO: a porta $HttpsPort (HTTPS) já está em uso por '$($proc2.ProcessName)' (PID $($busy2.OwningProcess)). Troque VMS_HTTPS_PORT em vision-ia.env."
     }
 } catch { Log "Aviso: não foi possível verificar a porta: $($_.Exception.Message)" }
 
@@ -163,29 +178,12 @@ if (-not $registered) {
 }
 if (-not $mode) { $mode = 'tarefa' }
 
-# 4) Firewall: libera as portas na rede local (HTTP para estações antigas e HTTPS, padrão desde a Etapa 7)
-#    Falha aqui não impede o funcionamento.
+# 4) Firewall do Windows: libera as portas do servidor e a busca pelos clientes (liberar_firewall.ps1).
+#    Falha aqui não impede o funcionamento neste computador; fica registrada para o suporte.
 try {
-    Get-NetFirewallRule -DisplayName $TaskName -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
-    New-NetFirewallRule -DisplayName $TaskName -Direction Inbound -Protocol TCP -LocalPort $Port, $HttpsPort `
-        -Action Allow -Profile Domain, Private | Out-Null
-    Log "Regra de firewall criada (portas $Port e $HttpsPort, redes privadas e de domínio)."
-} catch {
-    Log "Aviso: regra de firewall não criada ($($_.Exception.Message)). Tentando netsh..."
-    Run 'netsh.exe' @('advfirewall', 'firewall', 'add', 'rule', "name=$TaskName", 'dir=in', 'action=allow',
-        'protocol=TCP', "localport=$Port,$HttpsPort", 'profile=private,domain') | Out-Null
-}
-# Busca automática pelo Vision IA Cliente (UDP 37020)
-$DiscoveryRule = "$TaskName (busca na rede)"
-try {
-    Get-NetFirewallRule -DisplayName $DiscoveryRule -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
-    New-NetFirewallRule -DisplayName $DiscoveryRule -Direction Inbound -Protocol UDP -LocalPort 37020 `
-        -Action Allow -Profile Domain, Private | Out-Null
-    Log "Regra de firewall criada (busca pelos clientes, UDP 37020)."
-} catch {
-    Run 'netsh.exe' @('advfirewall', 'firewall', 'add', 'rule', "name=$DiscoveryRule", 'dir=in', 'action=allow',
-        'protocol=UDP', 'localport=37020', 'profile=private,domain') | Out-Null
-}
+    & (Join-Path $PSScriptRoot 'liberar_firewall.ps1') -DataDir $DataDir -Port $Port -HttpsPort $HttpsPort -Firewall $Firewall
+    if ($LASTEXITCODE -ne 0) { Log "AVISO: o Firewall do Windows não foi liberado (código $LASTEXITCODE). Use o atalho 'Liberar o Vision IA no Firewall do Windows'." }
+} catch { Log "AVISO: o Firewall do Windows não foi liberado: $($_.Exception.Message)" }
 
 # 5) Inicia e espera responder
 if ($mode -eq 'servico') {

@@ -22,7 +22,25 @@ pasta de dados separada do programa, que é o que precisa de backup.
    marcado para abrir sozinho, ou só um na lista), o atalho do Cliente abre direto o monitoramento; a
    lista de servidores fica no menu Iniciar, em *Servidores do Vision IA Cliente*.
 
-Instalação silenciosa: `VisionIA-Servidor-Setup-1.3.0.exe /S /PASSWORD=SenhaForte2026 /PORT=8080`.
+Instalação silenciosa: `VisionIA-Servidor-Setup-<versão>.exe /S /PASSWORD=SenhaForte2026`. Opções:
+`/PORT=` (porta de acesso), `/HTTPSPORT=` (porta do HTTPS) e `/FIREWALL=todas|privadas|nao`.
+
+### Porta e Firewall do Windows (1.3.2)
+
+- **Instalação nova:** o servidor usa a porta própria do Vision IA, **37080**, e **37443** para o HTTPS. Se uma
+  delas já estiver em uso por outro programa naquele computador, o instalador escolhe a seguinte livre. A porta
+  aparece na tela de configuração (pode ser trocada) e na página final; fica em `VMS_PORT` e `VMS_HTTPS_PORT`, no
+  arquivo `C:\ProgramData\Vision IA\vision-ia.env`.
+- **Atualização:** as portas não mudam. Valem as do `vision-ia.env` (sem a linha, 8080 e 8443).
+- **Firewall do Windows:** o instalador cria as regras "Vision IA" (TCP, as duas portas) e "Vision IA (busca na
+  rede)" (UDP 37020), em **todos os tipos de rede** (privada, domínio e pública). Com `/FIREWALL=privadas` valem só
+  em redes privadas e de domínio; com `/FIREWALL=nao` nenhuma regra é criada. A opção fica gravada em
+  `VISIONIA_FIREWALL=` e vale nas atualizações seguintes.
+- **Trocar a porta depois:** altere `VMS_PORT` (e `VMS_HTTPS_PORT`) no `vision-ia.env`, use *Reiniciar serviço do
+  Vision IA* e depois *Liberar o Vision IA no Firewall do Windows* (menu Iniciar), que refaz as regras com as portas
+  novas. Nas estações, o Cliente acha o servidor de novo em *Procurar na rede*.
+- **Não cobre:** firewall de antivírus e o do roteador (acesso de fora da rede). O *Diagnóstico do Vision IA* lista
+  as regras e como o Windows classifica cada rede.
 
 **Atualização para a 1.3 (a partir da 1.2 ou anterior): use o instalador completo**, executado por cima da
 instalação existente. Ele para o servidor, troca o programa e mantém câmeras, usuários, senhas, configuração e
@@ -167,8 +185,11 @@ variáveis acima.
 
 Desde a Etapa 7, o servidor atende em duas portas:
 
-- **HTTP na `VMS_PORT` (8080)**, para estações com o Vision IA Cliente antigo e para o próprio computador do servidor.
-- **HTTPS na `VMS_HTTPS_PORT` (8443)**, que o Vision IA Cliente novo passa a usar sozinho.
+- **HTTP na `VMS_PORT`**, para estações com o Vision IA Cliente antigo e para o próprio computador do servidor.
+- **HTTPS na `VMS_HTTPS_PORT`**, que o Vision IA Cliente novo passa a usar sozinho.
+
+As portas são 37080 e 37443 nas instalações novas pelo instalador do Windows (1.3.2 em diante) e 8080 e 8443 no
+Docker, no código-fonte e nas instalações anteriores.
 
 O certificado:
 
@@ -228,7 +249,8 @@ Modos de `VMS_HTTPS`:
 Se a porta HTTPS estiver ocupada ou o certificado não abrir, o servidor registra o motivo no log, segue só com HTTP
 e mostra o aviso em Manutenção → Rede.
 
-O instalador libera as duas portas no firewall (redes privadas e de domínio). No Docker, publique também a 8443
+O instalador libera as duas portas no Firewall do Windows, em todos os tipos de rede (veja *Porta e Firewall do
+Windows*). No Docker, publique também a 8443
 (`VISIONIA_PORTA_HTTPS`).
 
 Navegadores mostram um aviso com o certificado autoassinado até ele ser marcado como confiável em cada estação. O
@@ -243,12 +265,12 @@ As variáveis ficam no `vision-ia.env` (Windows), no `.env` (Docker) ou no ambie
 
 | Variável | Padrão | Uso |
 |---|---|---|
-| `VMS_PORT` | 8080 | Porta da interface e da API |
+| `VMS_PORT` | 8080 (37080 nas instalações novas pelo instalador do Windows) | Porta da interface e da API |
 | `VMS_DATA_DIR` | `data/` | Pasta de dados |
 | `VMS_ADMIN_PASSWORD` | (vazio: senha aleatória mostrada uma vez no log) | Senha do primeiro `admin` |
 | `VMS_RETENTION_DAYS` / `VMS_MAX_STORAGE_GB` | 15 / 0 | Retenção das gravações |
 | `VMS_HTTPS` | (vazio: HTTP + HTTPS) | `1` só HTTPS na `VMS_PORT`; `0` só HTTP |
-| `VMS_HTTPS_PORT` | 8443 | Porta HTTPS do modo padrão |
+| `VMS_HTTPS_PORT` | 8443 (37443 nas instalações novas pelo instalador do Windows) | Porta HTTPS do modo padrão |
 | `VMS_TLS_CERT`, `VMS_TLS_KEY` | (vazio: autoassinado) | Certificado da empresa (PEM) |
 | `VISIONIA_METRICS_TOKEN` | (vazio) | Token Bearer para o Prometheus ler `/metrics` |
 | `VISIONIA_LIMITE_LOGIN` | 20 | Tentativas de login por minuto por IP |

@@ -294,6 +294,17 @@ jobs:
           if ($svc.StartType -ne 'Automatic') { throw 'Serviço sem início automático' }
           sc.exe qfailure 'Vision IA' | Out-Host
           if (Get-ScheduledTask -TaskName 'Vision IA' -ErrorAction SilentlyContinue) { throw 'Sobrou a tarefa agendada' }
+          # Atualização: as portas de quem já usa o sistema não mudam (as estações continuam conectando) e a
+          # liberação no Firewall do Windows passa a valer em todos os tipos de rede
+          $cfg = Get-Content 'C:\ProgramData\Vision IA\vision-ia.env'
+          if ($cfg -notcontains 'VMS_PORT=8080') { throw 'A atualização mudou a porta do servidor' }
+          if ($cfg -match '^VMS_HTTPS_PORT=') { throw 'A atualização não devia gravar outra porta HTTPS' }
+          $r = Get-NetFirewallRule -DisplayName 'Vision IA'
+          $pf = $r | Get-NetFirewallPortFilter
+          Write-Host "Firewall: $($pf.Protocol) $(@($pf.LocalPort) -join ',') | redes $($r.Profile) | ativa $($r.Enabled) | $($r.Action)"
+          if ((@($pf.LocalPort) -join ',') -ne '8080,8443') { throw 'Regra do firewall com portas erradas depois da atualização' }
+          if ("$($r.Profile)" -ne 'Any') { throw 'A regra do firewall não vale em todos os tipos de rede' }
+          if ("$($r.Enabled)" -ne 'True' -or "$($r.Action)" -ne 'Allow' -or "$($r.Direction)" -ne 'Inbound') { throw 'Regra do firewall inativa ou errada' }
       - name: Testar o serviço
         shell: pwsh
         run: |
@@ -637,7 +648,19 @@ jobs:
             if ($lista -and $lista -ne 'Vision IA Cliente') { throw "--servidores não abriu a lista de servidores (janela '$lista')" }
             if (-not $titulo -or -not $lista) { Write-Host '::warning::O executor não informou o título das janelas do Cliente; conferido só que abrem sem erro' }
           }
-          Write-Host 'OK: Cliente instalado, abre direto o monitoramento, mantém a lista de servidores, lê o servidor e o encontra na rede'
+          # Servidor salvo na outra porta padrão (37080, das instalações novas; este, atualizado, segue na 8080):
+          # o Cliente acha sozinho e corrige a porta
+          $dir = Join-Path $env:APPDATA 'Vision IA Cliente'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $lista = Join-Path $dir 'servidores.txt'
+          $antes = if (Test-Path $lista) { Get-Content $lista -Raw } else { $null }
+          Set-Content -Path $lista -Encoding utf8 -Value "Outra porta`t127.0.0.1`t37080`t0`t"
+          Start-Process -Wait -FilePath $exe -ArgumentList '--verificar', $out
+          Get-Content $out | Out-Host
+          $achou = (Get-Content $out -Raw) -match 'salvo\t127\.0\.0\.1:8080\tno ar'
+          if ($null -ne $antes) { Set-Content -Path $lista -Value $antes -NoNewline } else { Remove-Item $lista }
+          if (-not $achou) { throw 'Cliente não achou o servidor na outra porta padrão' }
+          Write-Host 'OK: Cliente instalado, abre direto o monitoramento, mantém a lista de servidores, lê o servidor, o encontra na rede e na outra porta padrão'
       - name: Testar a janela própria (sem navegador)
         shell: pwsh
         run: |
@@ -771,4 +794,83 @@ jobs:
           Start-Process -Wait -FilePath 'C:\Program Files\Vision IA\Desinstalar.exe' -ArgumentList '/S', '_?=C:\Program Files\Vision IA'
           if (Get-ScheduledTask -TaskName 'Vision IA' -ErrorAction SilentlyContinue) { throw 'Serviço não foi removido' }
           if (Get-Process ffmpeg -ErrorAction SilentlyContinue) { throw 'FFmpeg ficou rodando' }
+          if (Get-NetFirewallRule -DisplayName 'Vision IA*' -ErrorAction SilentlyContinue) { throw 'A desinstalação deixou regras no firewall' }
           Write-Host 'Desinstalação OK'
+      - name: Instalação nova (porta própria, porta ocupada e Firewall do Windows)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Computador sem Vision IA: sem a pasta de dados, o instalador trata como instalação nova
+          Remove-Item -Recurse -Force 'C:\ProgramData\Vision IA'
+          # Outro programa já usa a porta própria do Vision IA (37080): o instalador tem de escolher a seguinte
+          $ocupada = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Any, 37080)
+          $ocupada.Start()
+          try {
+            $setup = Get-ChildItem dist\VisionIA-Servidor-Setup-*.exe | Select-Object -First 1
+            Start-Process -Wait -FilePath $setup.FullName -ArgumentList '/S', '/PASSWORD=TesteCI12345'
+            Get-Content 'C:\ProgramData\Vision IA\logs\instalacao.log' | Out-Host
+            $env_ = 'C:\ProgramData\Vision IA\vision-ia.env'
+            $cfg = Get-Content $env_
+            $cfg | Where-Object { $_ -notmatch 'PASSWORD' } | Out-Host
+            if ($cfg -notcontains 'VMS_PORT=37081') { throw 'O instalador não escolheu a porta livre seguinte (37081)' }
+            if ($cfg -notcontains 'VMS_HTTPS_PORT=37443') { throw 'O instalador não gravou a porta HTTPS própria (37443)' }
+            $base = 'http://localhost:37081'
+            $ok = $false
+            foreach ($i in 1..90) { try { $info = Invoke-RestMethod "$base/api/info"; $ok = $true; break } catch { Start-Sleep 2 } }
+            if (-not $ok) { Get-Content 'C:\ProgramData\Vision IA\logs\vision-ia.log' -Tail 40 -ErrorAction SilentlyContinue; throw 'O servidor não respondeu na porta escolhida' }
+            if ($info.https_port -ne 37443) { throw "HTTPS em porta inesperada: $($info.https_port)" }
+
+            function Regra([string]$nome) {
+              $r = Get-NetFirewallRule -DisplayName $nome
+              $pf = $r | Get-NetFirewallPortFilter
+              $t = "$($pf.Protocol) $(@($pf.LocalPort) -join ',') | $($r.Profile) | $($r.Enabled) | $($r.Action) | $($r.Direction)"
+              Write-Host "Firewall '$nome': $t"
+              return $t
+            }
+            if ((Regra 'Vision IA') -ne 'TCP 37081,37443 | Any | True | Allow | Inbound') { throw 'Portas do servidor não liberadas como esperado' }
+            if ((Regra 'Vision IA (busca na rede)') -ne 'UDP 37020 | Any | True | Allow | Inbound') { throw 'Busca na rede não liberada como esperado' }
+
+            # A busca do Cliente informa a porta escolhida, e os atalhos abrem nela
+            $udp = New-Object System.Net.Sockets.UdpClient
+            $udp.Client.ReceiveTimeout = 5000
+            $msg = [Text.Encoding]::ASCII.GetBytes('VISIONIA-DESCOBRIR')
+            [void]$udp.Send($msg, $msg.Length, '127.0.0.1', 37020)
+            $from = New-Object System.Net.IPEndPoint([Net.IPAddress]::Any, 0)
+            $reply = [Text.Encoding]::UTF8.GetString($udp.Receive([ref]$from)) | ConvertFrom-Json
+            if ($reply.port -ne 37081) { throw "A busca na rede informou a porta $($reply.port)" }
+            $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:PUBLIC\Desktop\Vision IA.lnk")
+            Write-Host "Atalho: $($lnk.Arguments)"
+            if ($lnk.Arguments -notmatch '--port 37081') { throw 'O atalho não abre na porta escolhida' }
+            $menu = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Vision IA"
+            if (-not (Test-Path "$menu\Liberar o Vision IA no Firewall do Windows.lnk")) { throw 'Faltou o atalho de liberar o firewall' }
+
+            # O atalho de liberar o firewall (mesmo script, no Windows PowerShell 5.1 de quem instala):
+            # restringir a redes privadas, repetir sem opção (vale a gravada) e voltar a todas
+            $fw = 'C:\Program Files\Vision IA\scripts\liberar_firewall.ps1'
+            powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fw -DataDir 'C:\ProgramData\Vision IA' -Firewall privadas
+            if ($LASTEXITCODE -ne 0) { throw "liberar_firewall (privadas) saiu com $LASTEXITCODE" }
+            if ((Regra 'Vision IA') -ne 'TCP 37081,37443 | Domain, Private | True | Allow | Inbound') { throw 'A opção privadas não restringiu a regra' }
+            if ((Get-Content $env_) -notcontains 'VISIONIA_FIREWALL=privadas') { throw 'A opção do firewall não ficou gravada' }
+            powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fw -DataDir 'C:\ProgramData\Vision IA'
+            if ($LASTEXITCODE -ne 0) { throw "liberar_firewall (sem opção) saiu com $LASTEXITCODE" }
+            if ((Regra 'Vision IA') -ne 'TCP 37081,37443 | Domain, Private | True | Allow | Inbound') { throw 'A opção gravada não foi respeitada' }
+            powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fw -DataDir 'C:\ProgramData\Vision IA' -Firewall nao
+            if ($LASTEXITCODE -ne 0) { throw "liberar_firewall (nao) saiu com $LASTEXITCODE" }
+            if (Get-NetFirewallRule -DisplayName 'Vision IA*' -ErrorAction SilentlyContinue) { throw 'A opção nao deixou regras' }
+            powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fw -DataDir 'C:\ProgramData\Vision IA' -Firewall todas
+            if ($LASTEXITCODE -ne 0) { throw "liberar_firewall (todas) saiu com $LASTEXITCODE" }
+            if ((Regra 'Vision IA') -ne 'TCP 37081,37443 | Any | True | Allow | Inbound') { throw 'A opção todas não refez a regra' }
+            if ((Regra 'Vision IA (busca na rede)') -ne 'UDP 37020 | Any | True | Allow | Inbound') { throw 'A busca na rede não foi refeita' }
+            $cfg = Get-Content $env_
+            $cfg | Where-Object { $_ -notmatch 'PASSWORD' } | Out-Host
+            if ($cfg -notcontains 'VISIONIA_FIREWALL=todas' -or $cfg -notcontains 'VMS_PORT=37081' -or $cfg -notcontains 'VMS_HTTPS_PORT=37443') { throw 'O arquivo de configuração foi estragado ao gravar a opção do firewall' }
+            if (@($cfg | Where-Object { $_ -match '^VISIONIA_FIREWALL=' }).Count -ne 1) { throw 'A opção do firewall ficou repetida no arquivo' }
+            # O servidor continua no ar depois de mexer no firewall
+            Invoke-RestMethod "$base/api/info" | Out-Null
+            Write-Host 'OK: instalação nova na porta livre seguinte (37081), HTTPS na 37443, firewall liberado em todas as redes, atalhos e busca na porta certa'
+          } finally {
+            $ocupada.Stop()
+          }
+          Start-Process -Wait -FilePath 'C:\Program Files\Vision IA\Desinstalar.exe' -ArgumentList '/S', '_?=C:\Program Files\Vision IA'
+          if (Get-NetFirewallRule -DisplayName 'Vision IA*' -ErrorAction SilentlyContinue) { throw 'A desinstalação deixou regras no firewall' }
+          Write-Host 'Desinstalação da instalação nova OK'

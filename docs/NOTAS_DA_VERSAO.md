@@ -1,5 +1,42 @@
 # Notas da versão
 
+## 1.3.2 — dezembro de 2026
+
+Instalação mais simples em rede: porta própria do Vision IA e Firewall do Windows liberado pelo instalador.
+Mesmo banco e mesma configuração.
+
+**Como atualizar:** execute `VisionIA-Servidor-Setup-1.3.2.exe` por cima da instalação. **As portas de quem já usa
+o sistema não mudam** (continuam as do arquivo `vision-ia.env`, normalmente 8080 e 8443): as estações seguem
+conectando sem reconfigurar nada. Atualize também o Vision IA Cliente (`VisionIA-Cliente-Setup-1.3.2.exe`).
+
+- **Porta própria nas instalações novas.** O servidor passa a ser instalado na porta **37080** (acesso das estações
+  e do navegador) e **37443** (HTTPS), em vez das comuns 8080 e 8443, que costumam estar em uso por outros
+  programas. Se a porta estiver ocupada naquele computador, o instalador **escolhe sozinho a seguinte livre** e a
+  mostra na tela de configuração e na página final. As duas ficam gravadas em `vision-ia.env` (`VMS_PORT` e
+  `VMS_HTTPS_PORT`). Docker e a execução pelo código-fonte continuam em 8080/8443.
+- **Firewall do Windows liberado ao instalar, em qualquer tipo de rede.** O instalador já criava a regra, mas só
+  para redes *privadas* e de *domínio*; como o Windows costuma marcar a rede como *Pública* por conta própria, as
+  estações não conseguiam conectar até alguém mexer no firewall. Agora a regra das portas do servidor (TCP) e a da
+  busca pelos clientes (UDP 37020) valem em **todos os tipos de rede**. Na atualização, as regras antigas são
+  refeitas assim.
+- **Atalho "Liberar o Vision IA no Firewall do Windows"** (menu Iniciar → Vision IA): refaz as regras com as portas
+  atuais de `vision-ia.env`. Use depois de trocar a porta, ou se alguém apagou as regras.
+- **Quem prefere restringir:** `/FIREWALL=privadas` no instalador mantém a liberação só em redes privadas e de
+  domínio; `/FIREWALL=nao` não cria regra nenhuma. A escolha fica gravada (`VISIONIA_FIREWALL=` em `vision-ia.env`)
+  e é respeitada nas próximas atualizações.
+- **A página final do instalador diz o que aconteceu:** porta em uso e se ela ficou liberada no firewall. O
+  *Diagnóstico do Vision IA* passa a listar as regras do firewall e como o Windows classifica cada rede.
+- **Vision IA Cliente.** Ao adicionar um servidor pelo endereço, a porta sugerida passa a ser a 37080. Se o
+  servidor não responder nela, o Cliente tenta a 8080 (servidores instalados antes da 1.3.2), e vice-versa, e
+  guarda a que funcionou. *Procurar na rede* continua informando a porta certa sozinho.
+- **Servidor.** Uma verificação periódica de câmera cancelada (câmera removida ou parada) podia rodar mais uma vez
+  logo depois do cancelamento; agora não roda.
+
+**Atenção:** a liberação vale para o **Firewall do Windows**. Antivírus com firewall próprio, ou o firewall do
+roteador para acesso de fora da rede, continuam precisando de liberação manual. Liberar em redes públicas significa
+que, num computador ligado direto à internet, a porta do Vision IA fica alcançável de fora: use senha forte, a
+verificação em duas etapas e, se for o caso, `/FIREWALL=privadas`.
+
 ## 1.3.1 — dezembro de 2026
 
 Versão de correção sobre a 1.3.0, depois de uma revisão de prontidão para produção (análise estática do código,
