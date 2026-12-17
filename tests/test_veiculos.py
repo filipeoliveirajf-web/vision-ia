@@ -462,6 +462,9 @@ def test_limite_por_camera_falhas_e_recuperacao(app_client, vm, monkeypatch):
     assert wait_for(lambda: db.one("SELECT * FROM vehicle_failures WHERE error LIKE '%falha simulada%'"))
     f = app_client.get("/api/veiculos-admin/falhas").json()
     assert f and f[0]["stage"] in ("cor", "analise")
+    # a falha é gravada antes de o trabalhador liberar a vaga da câmera: com limite de 1 pendente, o próximo
+    # veículo só entra depois que a vaga volta (sem esta espera o teste falhava às vezes na CI)
+    assert wait_for(lambda: service.pending.get(vm["cams"][0], 0) == 0)
     service.observe(FakeCam(vm["cams"][0]), frame, [_track(931, box)])
     assert wait_for(lambda: db.one("SELECT * FROM vehicle_sightings WHERE track_id = 931"))
     # fila lotada para uma câmera: descarta (não trava o vídeo)
