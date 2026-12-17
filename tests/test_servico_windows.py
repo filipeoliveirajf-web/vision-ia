@@ -62,7 +62,12 @@ def test_codigo_do_servico():
     py = (ROOT / "vision_ia.py").read_text(encoding="utf-8")
     assert re.search(r'STOP_FILE_ENV = "VISIONIA_ARQUIVO_PARAR"', py)
     assert 'EnvironmentVariables["VISIONIA_ARQUIVO_PARAR"]' in cs
-    assert 'ServiceName = "Vision IA"' in cs
+    assert 'ServiceName = o.Nome' in cs and 'Nome = "Vision IA"' in cs
+    # modo da Central de Infraestrutura (mesmo programa, outro serviço)
+    assert 'o.Nome = "Vision IA Central"' in cs and '"-m central"' in cs and '"central.env"' in cs
+    assert '/api/saude' in cs and 'EnvironmentVariables["VISIONIA_CENTRAL_DIR"]' in cs
+    cen = (ROOT / "central" / "config.py").read_text(encoding="utf-8")
+    assert 'os.environ.get("VISIONIA_ARQUIVO_PARAR"' in cen and '"VISIONIA_CENTRAL_PORTA", 37500' in cen
     assert '"python", "python.exe"' in cs and '"vision_ia.py"' in cs and '"vision-ia.env"' in cs
     ps = (ROOT / "installer" / "instalar_servico.ps1").read_text(encoding="utf-8")
     assert "servico\\VisionIA-Servico.exe" in ps and "New-Service" in ps

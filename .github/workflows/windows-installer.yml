@@ -150,12 +150,18 @@ jobs:
           retention-days: 3
       - name: Montar instalador
         run: ./installer/build_windows.sh
+      # Central de Infraestrutura: Python, bibliotecas, PostgreSQL oficial para Windows e o Serviço (--central)
+      - name: Montar o instalador da Central
+        run: ./installer/build_central.sh
       - name: Manifesto da versão
         run: |
           cat build/windows/VisionIA/MANIFESTO.txt
           (cd build/windows/VisionIA && sha256sum -c --quiet arquivos.sha256) && echo "arquivos.sha256 confere"
+          cat build/windows-central/VisionIA-Central/MANIFESTO.txt
+          (cd build/windows-central/VisionIA-Central && sha256sum -c --quiet arquivos.sha256) && echo "arquivos.sha256 da Central confere"
           cp build/windows/VisionIA/MANIFESTO.txt dist/MANIFESTO-Servidor.txt
           cp build/windows-cliente/VisionIA-Cliente/MANIFESTO.txt dist/MANIFESTO-Cliente.txt
+          cp build/windows-central/VisionIA-Central/MANIFESTO.txt dist/MANIFESTO-Central.txt
           (cd dist && sha256sum *.exe > SHA256SUMS.txt && cat SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
@@ -893,3 +899,232 @@ jobs:
           Start-Process -Wait -FilePath 'C:\Program Files\Vision IA\Desinstalar.exe' -ArgumentList '/S', '_?=C:\Program Files\Vision IA'
           if (Get-NetFirewallRule -DisplayName 'Vision IA*' -ErrorAction SilentlyContinue) { throw 'A desinstalação deixou regras no firewall' }
           Write-Host 'Desinstalação da instalação nova OK'
+
+  # Central de Infraestrutura instalada de verdade no Windows: serviço com o PostgreSQL próprio, firewall,
+  # primeiro acesso, registro de um servidor Vision IA instalado na mesma máquina, parada controlada,
+  # senha pelo console, atualização por cima (mantém banco e certificados) e desinstalação.
+  test-central:
+    needs: build
+    runs-on: windows-2022
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: instalador-windows
+          path: dist
+      - name: Instalar a Central (silencioso)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem dist\VisionIA-Central-Setup-*.exe | Select-Object -First 1
+          $t = Measure-Command { Start-Process -Wait -FilePath $setup.FullName -ArgumentList '/S', '/ENDERECO=127.0.0.1' }
+          Write-Host "Instalação em $([int]$t.TotalSeconds) s"
+          $d = 'C:\ProgramData\Vision IA Central'
+          Get-Content "$d\logs\instalacao.log" | Out-Host
+          if (-not (Select-String "$d\logs\instalacao.log" -Pattern 'OK: Central respondendo' -Quiet)) { throw 'A Central não respondeu na instalação' }
+          $svc = Get-Service -Name 'Vision IA Central'
+          $svc | Format-List Name, Status, StartType | Out-Host
+          if ($svc.StartType -ne 'Automatic' -or $svc.Status -ne 'Running') { throw 'Serviço da Central sem início automático ou parado' }
+          sc.exe qc 'Vision IA Central' | Out-Host
+          sc.exe qfailure 'Vision IA Central' | Out-Host
+          $cfg = Get-Content "$d\central.env"
+          $cfg | Out-Host
+          foreach ($l in 'VISIONIA_CENTRAL_PORTA=37500', 'VISIONIA_CENTRAL_PORTA_GRPC=37501', 'VISIONIA_CENTRAL_PG_PORTA=37502', 'VISIONIA_CENTRAL_ENDERECO=127.0.0.1') {
+            if ($cfg -notcontains $l) { throw "Faltou $l em central.env" }
+          }
+          $r = Get-NetFirewallRule -DisplayName 'Vision IA Central'
+          $pf = $r | Get-NetFirewallPortFilter
+          $regra = "$($pf.Protocol) $(@($pf.LocalPort) -join ',') | $($r.Profile) | $($r.Enabled) | $($r.Action) | $($r.Direction)"
+          Write-Host "Firewall: $regra"
+          if ($regra -ne 'TCP 37500,37501 | Any | True | Allow | Inbound') { throw 'Regra do firewall da Central errada' }
+          # Banco próprio: processos do PostgreSQL da instalação, só em 127.0.0.1
+          $pg = @(Get-Process postgres -ErrorAction SilentlyContinue | Where-Object { $_.Path -like 'C:\Program Files\Vision IA Central\pgsql\*' })
+          Write-Host "PostgreSQL: $($pg.Count) processos ($($pg[0].Path))"
+          if ($pg.Count -lt 1) { throw 'O PostgreSQL da Central não está rodando' }
+          $escuta = @(Get-NetTCPConnection -LocalPort 37502 -State Listen | ForEach-Object { $_.LocalAddress })
+          Write-Host "Banco escutando em: $($escuta -join ', ')"
+          if ($escuta.Count -lt 1 -or ($escuta | Where-Object { $_ -ne '127.0.0.1' })) { throw 'O banco da Central não pode escutar fora do 127.0.0.1' }
+          foreach ($p in 37500, 37501) {
+            $e = @(Get-NetTCPConnection -LocalPort $p -State Listen | ForEach-Object { $_.LocalAddress })
+            Write-Host "Porta ${p}: $($e -join ', ')"
+            if ($e -notcontains '0.0.0.0') { throw "A Central não escuta na porta $p para a rede" }
+          }
+          if ((Get-Content "$d\banco\PG_VERSION") -ne '17') { throw 'Versão do banco inesperada' }
+          # Segredos só para o sistema e administradores
+          foreach ($f in "$d\banco.senha", "$d\certificados") {
+            $acl = (Get-Acl $f).Access | ForEach-Object { $_.IdentityReference.Value }
+            Write-Host "$f -> $($acl -join '; ')"
+            if ($acl | Where-Object { $_ -match 'Users|Usu|Everyone|Todos|Authenticated' }) { throw "$f acessível a usuários comuns" }
+          }
+          $saude = Invoke-RestMethod 'https://127.0.0.1:37500/api/saude' -SkipCertificateCheck
+          $saude | ConvertTo-Json | Out-Host
+          if (-not $saude.ok) { throw 'Saúde da Central não ok' }
+          Get-Content "$d\logs\central.log" | Out-Host
+      - name: Primeiro acesso, instalação e código de registro
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $d = 'C:\ProgramData\Vision IA Central'
+          $c = 'https://127.0.0.1:37500'
+          $txt = Get-Content "$d\senha-inicial.txt" -Raw
+          if ($txt -notmatch 'Senha:\s*(\S+)') { throw 'Sem a senha inicial' }
+          $inicial = $Matches[1]
+          $s = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+          Invoke-RestMethod "$c/api/login" -Method Post -WebSession $s -SkipCertificateCheck -ContentType 'application/json' `
+            -Body (@{ usuario = 'admin'; senha = $inicial } | ConvertTo-Json) | Out-Null
+          $eu = Invoke-RestMethod "$c/api/eu" -WebSession $s -SkipCertificateCheck
+          $eu | ConvertTo-Json | Out-Host
+          if (-not $eu.trocar_senha) { throw 'O primeiro acesso devia pedir a troca da senha' }
+          Invoke-RestMethod "$c/api/eu/senha" -Method Post -WebSession $s -SkipCertificateCheck -ContentType 'application/json' `
+            -Body (@{ atual = $inicial; nova = 'CentralCI#2026x' } | ConvertTo-Json) | Out-Null
+          $inst = Invoke-RestMethod "$c/api/instalacoes" -Method Post -WebSession $s -SkipCertificateCheck -ContentType 'application/json' `
+            -Body (@{ nome = 'Loja de teste da CI'; cidade = 'Juiz de Fora' } | ConvertTo-Json)
+          $cod = Invoke-RestMethod "$c/api/instalacoes/$($inst.uid)/codigo" -Method Post -WebSession $s -SkipCertificateCheck `
+            -ContentType 'application/json' -Body '{"horas": 2}'
+          if ($cod.codigo -notmatch '^VIAC1-') { throw "Código de registro inesperado: $($cod.codigo)" }
+          "CODIGO=$($cod.codigo)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "INSTALACAO=$($inst.uid)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "OK: senha trocada, instalação $($inst.uid) criada, código gerado (expira $($cod.expira))"
+      - name: Registrar um servidor Vision IA instalado nesta máquina
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem dist\VisionIA-Servidor-Setup-*.exe | Select-Object -First 1
+          Start-Process -Wait -FilePath $setup.FullName -ArgumentList '/S', '/PASSWORD=TesteCI12345'
+          $cfg = Get-Content 'C:\ProgramData\Vision IA\vision-ia.env'
+          $porta = ($cfg | Where-Object { $_ -match '^VMS_PORT=' }) -replace 'VMS_PORT=', ''
+          $base = "http://localhost:$porta"
+          $ok = $false
+          foreach ($i in 1..90) { try { Invoke-RestMethod "$base/api/info" | Out-Null; $ok = $true; break } catch { Start-Sleep 2 } }
+          if (-not $ok) { throw 'O servidor não respondeu' }
+          $s = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+          Invoke-RestMethod "$base/api/login" -Method Post -WebSession $s -ContentType 'application/json' `
+            -Body '{"username":"admin","password":"TesteCI12345"}' | Out-Null
+          $r = Invoke-RestMethod "$base/api/central/registrar" -Method Post -WebSession $s -ContentType 'application/json' `
+            -Body (@{ codigo = $env:CODIGO } | ConvertTo-Json)
+          $r | ConvertTo-Json -Depth 4 | Out-Host
+          # O código vale uma vez só
+          try {
+            Invoke-RestMethod "$base/api/central/registrar" -Method Post -WebSession $s -ContentType 'application/json' `
+              -Body (@{ codigo = $env:CODIGO } | ConvertTo-Json) | Out-Null
+            throw 'O mesmo código registrou duas vezes'
+          } catch { if ($_.Exception.Message -eq 'O mesmo código registrou duas vezes') { throw } ; Write-Host "Segundo uso do código recusado: $($_.ErrorDetails.Message)" }
+          $c = 'https://127.0.0.1:37500'
+          $cs = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+          Invoke-RestMethod "$c/api/login" -Method Post -WebSession $cs -SkipCertificateCheck -ContentType 'application/json' `
+            -Body '{"usuario":"admin","senha":"CentralCI#2026x"}' | Out-Null
+          $srv = $null
+          foreach ($i in 1..60) {
+            $lista = @(Invoke-RestMethod "$c/api/servidores" -WebSession $cs -SkipCertificateCheck)
+            $srv = $lista | Where-Object { $_.instalacao_uid -eq $env:INSTALACAO } | Select-Object -First 1
+            if ($srv -and $srv.online -and $srv.inventario_em -and $srv.metricas) { break }
+            Start-Sleep 3
+          }
+          $srv | ConvertTo-Json -Depth 5 | Out-Host
+          if (-not $srv -or -not $srv.online) { throw 'O servidor não ficou online na Central' }
+          if (-not $srv.inventario_em) { throw 'A Central não recebeu o inventário' }
+          $det = Invoke-RestMethod "$c/api/servidores/$($srv.uid)" -WebSession $cs -SkipCertificateCheck
+          $det.inventario | ConvertTo-Json -Depth 4 | Out-Host
+          $st = Invoke-RestMethod "$base/api/central" -WebSession $s
+          $st | ConvertTo-Json | Out-Host
+          if (-not $st.registrado) { throw 'O servidor não se considera registrado' }
+          "SERVIDOR=$($srv.uid)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "OK: servidor $($srv.uid) registrado, online e com inventário na Central"
+      - name: Reiniciar o serviço da Central (parada controlada) e o servidor volta sozinho
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $d = 'C:\ProgramData\Vision IA Central'
+          Stop-Service 'Vision IA Central'
+          (Get-Service 'Vision IA Central').WaitForStatus('Stopped', [TimeSpan]::FromSeconds(120))
+          Start-Sleep 2
+          $pg = @(Get-Process postgres -ErrorAction SilentlyContinue | Where-Object { $_.Path -like 'C:\Program Files\Vision IA Central\pgsql\*' })
+          if ($pg.Count -gt 0) { throw 'O PostgreSQL continuou rodando com o serviço parado' }
+          $log = Get-Content "$d\logs\central.log" -Raw
+          foreach ($m in 'parada pedida pelo serviço do Windows', 'banco da Central parado', 'Central parada') {
+            if ($log -notmatch [regex]::Escape($m)) { throw "Faltou no log da Central: $m" }
+          }
+          Get-Content "$d\logs\servico.log" -Tail 15 | Out-Host
+          if (-not (Select-String "$d\logs\servico.log" -Pattern 'servidor fechou normalmente' -Quiet)) { throw 'A Central não fechou sozinha (foi encerrada à força)' }
+          # O log do PostgreSQL termina com o desligamento limpo
+          Get-Content "$d\logs\postgresql.log" -Tail 8 | Out-Host
+          if (-not (Select-String "$d\logs\postgresql.log" -Pattern 'database system is shut down' -Quiet)) { throw 'O banco não desligou de forma limpa' }
+          Start-Service 'Vision IA Central'
+          $c = 'https://127.0.0.1:37500'
+          $ok = $false
+          foreach ($i in 1..60) { try { if ((Invoke-RestMethod "$c/api/saude" -SkipCertificateCheck).ok) { $ok = $true; break } } catch { }; Start-Sleep 2 }
+          if (-not $ok) { throw 'A Central não voltou' }
+          $cs = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+          Invoke-RestMethod "$c/api/login" -Method Post -WebSession $cs -SkipCertificateCheck -ContentType 'application/json' `
+            -Body '{"usuario":"admin","senha":"CentralCI#2026x"}' | Out-Null
+          $srv = $null
+          foreach ($i in 1..60) {
+            $srv = Invoke-RestMethod "$c/api/servidores/$env:SERVIDOR" -WebSession $cs -SkipCertificateCheck
+            $online = @(Invoke-RestMethod "$c/api/servidores" -WebSession $cs -SkipCertificateCheck) | Where-Object { $_.uid -eq $env:SERVIDOR -and $_.online }
+            if ($online) { break }
+            Start-Sleep 3
+          }
+          if (-not $online) { throw 'O servidor não reconectou depois do reinício da Central' }
+          Write-Host 'OK: parada controlada (Central e banco fechados), volta com os dados e o servidor reconectou'
+      - name: Nova senha do admin pelo console com a Central no ar
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Push-Location 'C:\Program Files\Vision IA Central'
+          $out = & '.\python\python.exe' -m central --senha-admin 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Pop-Location
+          $out | Out-Host
+          if ($code -ne 0 -or $out -notmatch 'Nova senha do usuário admin:\s*(\S+)') { throw "Falhou a nova senha pelo console (código $code)" }
+          $nova = $Matches[1]
+          $c = 'https://127.0.0.1:37500'
+          if (-not (Invoke-RestMethod "$c/api/saude" -SkipCertificateCheck).ok) { throw 'A Central caiu com o comando do console' }
+          $cs = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+          Invoke-RestMethod "$c/api/login" -Method Post -WebSession $cs -SkipCertificateCheck -ContentType 'application/json' `
+            -Body (@{ usuario = 'admin'; senha = $nova } | ConvertTo-Json) | Out-Null
+          Invoke-RestMethod "$c/api/eu/senha" -Method Post -WebSession $cs -SkipCertificateCheck -ContentType 'application/json' `
+            -Body (@{ atual = $nova; nova = 'CentralCI#2026x' } | ConvertTo-Json) | Out-Null
+          Write-Host 'OK: senha redefinida pelo console sem derrubar a Central'
+      - name: Atualizar por cima (mantém banco, certificados e servidores) e desinstalar
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $d = 'C:\ProgramData\Vision IA Central'
+          $ac = (Get-FileHash "$d\certificados\ac.pem").Hash
+          $senhaBanco = (Get-FileHash "$d\banco.senha").Hash
+          Remove-Item "$d\senha-inicial.txt"
+          $setup = Get-ChildItem dist\VisionIA-Central-Setup-*.exe | Select-Object -First 1
+          Start-Process -Wait -FilePath $setup.FullName -ArgumentList '/S'
+          Get-Content "$d\logs\instalacao.log" -Tail 25 | Out-Host
+          if ((Get-FileHash "$d\certificados\ac.pem").Hash -ne $ac) { throw 'A atualização trocou a autoridade certificadora' }
+          if ((Get-FileHash "$d\banco.senha").Hash -ne $senhaBanco) { throw 'A atualização trocou a senha do banco' }
+          if (Test-Path "$d\senha-inicial.txt") { throw 'A atualização criou outro administrador' }
+          $c = 'https://127.0.0.1:37500'
+          $cs = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+          Invoke-RestMethod "$c/api/login" -Method Post -WebSession $cs -SkipCertificateCheck -ContentType 'application/json' `
+            -Body '{"usuario":"admin","senha":"CentralCI#2026x"}' | Out-Null
+          $online = $null
+          foreach ($i in 1..60) {
+            $online = @(Invoke-RestMethod "$c/api/servidores" -WebSession $cs -SkipCertificateCheck) | Where-Object { $_.uid -eq $env:SERVIDOR -and $_.online }
+            if ($online) { break }
+            Start-Sleep 3
+          }
+          if (-not $online) { throw 'Depois da atualização o servidor não voltou a aparecer online' }
+          Write-Host 'OK: atualização por cima manteve banco, certificados, usuário e servidor registrado'
+
+          Start-Process -Wait -FilePath 'C:\Program Files\Vision IA Central\Desinstalar.exe' -ArgumentList '/S', '_?=C:\Program Files\Vision IA Central'
+          if (Get-Service 'Vision IA Central' -ErrorAction SilentlyContinue) { throw 'A desinstalação deixou o serviço' }
+          if (Get-NetFirewallRule -DisplayName 'Vision IA Central' -ErrorAction SilentlyContinue) { throw 'A desinstalação deixou a regra do firewall' }
+          if (Get-Process postgres -ErrorAction SilentlyContinue | Where-Object { $_.Path -like 'C:\Program Files\Vision IA Central\*' }) { throw 'A desinstalação deixou o banco rodando' }
+          if (-not (Test-Path "$d\banco\PG_VERSION")) { throw 'A desinstalação silenciosa não devia apagar os dados' }
+          Write-Host 'OK: desinstalação removeu serviço, firewall e processos; dados mantidos'
+      - name: Logs da Central (em caso de falha)
+        if: failure()
+        shell: pwsh
+        run: |
+          foreach ($f in 'instalacao.log', 'servico.log', 'central.log', 'pg_ctl.log', 'postgresql.log') {
+            Write-Host "===== $f"
+            Get-Content "C:\ProgramData\Vision IA Central\logs\$f" -Tail 120 -ErrorAction SilentlyContinue
+          }
+          Get-Content 'C:\ProgramData\Vision IA Central\servico-estado.json' -ErrorAction SilentlyContinue
+          Write-Host '===== servidor'
+          Get-Content 'C:\ProgramData\Vision IA\logs\vision-ia.log' -Tail 60 -ErrorAction SilentlyContinue

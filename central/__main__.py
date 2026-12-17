@@ -31,12 +31,37 @@ def _logs() -> None:
     raiz.addHandler(tela)
 
 
+_pg_local = None
+
+
+def _dsn() -> str:
+    """Banco informado na configuração ou o PostgreSQL próprio da Central (criado e iniciado aqui)."""
+    global _pg_local
+    if config.BANCO:
+        return config.BANCO
+    from .postgres_local import PostgresLocal, procurar_binarios
+
+    binarios = procurar_binarios(config.ROOT, config.PG_BIN)
+    if not binarios:
+        raise SystemExit("Banco da Central não configurado: informe VISIONIA_CENTRAL_BANCO em "
+                         f"{config.ARQUIVO} ou instale o PostgreSQL da Central (pasta pgsql)")
+    _pg_local = PostgresLocal(binarios, config.PG_DADOS, config.DIR, config.PG_PORTA)
+    return _pg_local.subir()
+
+
+def parar_banco_local(so_se_iniciado_aqui: bool = False) -> None:
+    """Para o PostgreSQL próprio. Nos comandos avulsos (--migrar, --senha-admin) só para o que eles mesmos subiram:
+    com o serviço rodando, o banco é dele e continua no ar."""
+    if _pg_local is not None and (_pg_local.iniciado_aqui or not so_se_iniciado_aqui):
+        _pg_local.parar()
+
+
 def montar():
     from .ac import Autoridade
     from .banco import Banco
     from .nucleo import Central
 
-    banco = Banco(config.BANCO)
+    banco = Banco(_dsn())
     banco.migrar()
     central = Central(banco, Autoridade(config.DIR / "certificados"))
     central.ac.garantir([central.endereco_publico()])
@@ -54,6 +79,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.migrar:
         print(f"banco na versão {central.banco.versao_schema()}")
+        central.banco.fechar()
+        parar_banco_local(so_se_iniciado_aqui=True)
         return 0
     if args.senha_admin:
         from .web import hash_senha
@@ -65,6 +92,8 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         central.operacao("console", "senha do admin redefinida pelo console", "admin")
         print(f"Nova senha do usuário admin: {senha}")
+        central.banco.fechar()
+        parar_banco_local(so_se_iniciado_aqui=True)
         return 0
 
     import uvicorn
@@ -97,6 +126,18 @@ def main(argv: list[str] | None = None) -> int:
     signal.signal(signal.SIGTERM, sair)
     if hasattr(signal, "SIGBREAK"):
         signal.signal(signal.SIGBREAK, sair)
+    if config.ARQUIVO_PARAR:
+        # Serviço do Windows: pede a parada criando este arquivo (e espera o banco fechar antes de encerrar)
+        from pathlib import Path
+
+        def vigiar_parada():
+            while not parar.wait(1):
+                if Path(config.ARQUIVO_PARAR).exists():
+                    log.info("parada pedida pelo serviço do Windows")
+                    sair()
+                    return
+
+        threading.Thread(target=vigiar_parada, name="parada", daemon=True).start()
     log.info("Central de Infraestrutura %s em https://%s:%d", config.VERSAO, central.endereco_publico(), config.PORTA_WEB)
     try:
         servidor.run()
@@ -104,6 +145,8 @@ def main(argv: list[str] | None = None) -> int:
         parar.set()
         grpc_srv.stop(5).wait(6)
         central.banco.fechar()
+        parar_banco_local()
+        log.info("Central parada")
     return 0
 
 

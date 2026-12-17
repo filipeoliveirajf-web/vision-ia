@@ -62,7 +62,11 @@ jobs:
           ls -la dist
           ARQS=(dist/VisionIA-Servidor-Setup-$VER.exe dist/VisionIA-Cliente-Setup-$VER.exe dist/MANIFESTO-Servidor.txt dist/MANIFESTO-Cliente.txt)
           for f in "${ARQS[@]}"; do [ -s "$f" ] || { echo "::error::faltando: $f"; exit 1; }; done
-          (cd dist && sha256sum VisionIA-*-Setup-$VER.exe MANIFESTO-*.txt > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          # Central de Infraestrutura (a partir da 1.4.0): vai junto quando a versão dela é a mesma do servidor
+          CENTRAL=""
+          if [ -s "dist/VisionIA-Central-Setup-$VER.exe" ] && [ -s dist/MANIFESTO-Central.txt ]; then CENTRAL=1; fi
+          echo "CENTRAL=$CENTRAL" >> "$GITHUB_ENV"
+          (cd dist && sha256sum VisionIA-*-Setup-$VER.exe $([ -n "$CENTRAL" ] && echo MANIFESTO-Central.txt) MANIFESTO-Servidor.txt MANIFESTO-Cliente.txt > SHA256SUMS.txt && cat SHA256SUMS.txt)
           BASE="https://github.com/$GITHUB_REPOSITORY/blob/v$VER/docs"
           {
             awk -v v="## $VER" 'index($0, v) == 1 {f = 1; next} /^## / {f = 0} f' docs/NOTAS_DA_VERSAO.md \
@@ -71,6 +75,9 @@ jobs:
             echo "### Arquivos"
             echo "- \`VisionIA-Servidor-Setup-$VER.exe\`: servidor (instale por cima da versão anterior para atualizar)."
             echo "- \`VisionIA-Cliente-Setup-$VER.exe\`: Vision IA Cliente para as estações."
+            if [ -n "$CENTRAL" ]; then
+              echo "- \`VisionIA-Central-Setup-$VER.exe\`: Central de Infraestrutura (acompanha os servidores de vários locais; opcional)."
+            fi
             echo "- \`MANIFESTO-*.txt\`: versões e hashes de tudo o que cada instalador instala."
             echo "- \`SHA256SUMS.txt\`: hashes dos arquivos desta versão."
             echo
@@ -98,6 +105,7 @@ jobs:
           done
           ARQS=("dist/VisionIA-Servidor-Setup-$VER.exe" "dist/VisionIA-Cliente-Setup-$VER.exe"
                 dist/MANIFESTO-Servidor.txt dist/MANIFESTO-Cliente.txt dist/SHA256SUMS.txt)
+          if [ -n "$CENTRAL" ]; then ARQS+=("dist/VisionIA-Central-Setup-$VER.exe" dist/MANIFESTO-Central.txt); fi
           if [ "$RASCUNHO" = "true" ]; then
             gh release create "v$VER" --repo "$GITHUB_REPOSITORY" --target "$SHA" --title "Vision IA $VER" \
               --notes-file notas.md --draft "${ARQS[@]}"

@@ -10,7 +10,11 @@ servidores Vision IA num só lugar. Detalhes e testes em `docs/ARQUITETURA_DISTR
   tudo continua como antes**. Migração aditiva: cada câmera ganha um identificador global.
 - **Central:** painel global, instalações, servidores (inventário, câmeras, gráficos de uso, alertas e comandos),
   recursos, alertas automáticos, histórico de operações, usuários e configurações, com banco PostgreSQL.
-- Falta para publicar: o instalador da Central para Windows (com PostgreSQL) e o teste dele na CI.
+- **Instalador da Central para Windows** (`VisionIA-Central-Setup-1.4.0.exe`, opcional): serviço *Vision IA
+  Central* com o **PostgreSQL 17 oficial** embutido (banco próprio só em 127.0.0.1, senha gerada na instalação,
+  parada limpa junto com o serviço), Firewall do Windows liberado nas portas 37500 (interface) e 37501 (servidores),
+  atalhos de diagnóstico e de nova senha do admin. Atualizar por cima mantém banco, certificados e servidores.
+  Instruções em `docs/INSTALACAO.md` (seção 1b).
 
 ## 1.3.3 — dezembro de 2026
 

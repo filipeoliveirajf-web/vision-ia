@@ -62,6 +62,49 @@ câmeras e gravadores que estavam em texto passam a ficar cifradas.
 com o hash) e o `arquivos.sha256` (hash de cada arquivo). O atalho *Diagnóstico do Vision IA* mostra a versão e
 lista arquivos faltando ou alterados; o pacote de suporte leva o `MANIFESTO.txt`.
 
+## 1b. Central de Infraestrutura (opcional, 1.4.0)
+
+A Central acompanha vários servidores Vision IA num só lugar (situação, recursos, alertas, versões). **Quem tem um
+servidor só não precisa dela.** Instale num computador Windows 10/11 ou Windows Server 2016+ de 64 bits que fique
+ligado e que os servidores dos outros locais alcancem pela rede (VPN, rede da empresa ou porta liberada no roteador).
+
+1. Execute `VisionIA-Central-Setup-<versão>.exe` como administrador. Na página de configuração, confira o
+   **endereço desta Central** (nome do computador ou IP pelo qual os servidores chegam a ele; pode ser trocado
+   depois em *Configurações* da Central).
+2. O instalador cria o serviço **Vision IA Central** (inicia com o Windows, conta do sistema), o banco PostgreSQL
+   próprio (só aceita conexões do próprio computador) e libera no Firewall do Windows as portas **TCP 37500**
+   (interface, HTTPS) e **TCP 37501** (canal dos servidores). Na primeira vez a criação do banco leva até alguns
+   minutos.
+3. Abra `https://localhost:37500` (atalho na Área de Trabalho). O navegador avisa que o certificado não é
+   confiável: ele é da autoridade certificadora da própria Central. Entre com o usuário `admin` e a senha que está
+   em `C:\ProgramData\Vision IA Central\senha-inicial.txt` (a página final do instalador mostra o arquivo); a troca
+   da senha é pedida no primeiro acesso. Depois, apague o arquivo.
+4. Em *Instalações*, crie a instalação (o local) e gere o **código de registro**. No servidor do local, em
+   *Manutenção › Central de Infraestrutura*, cole o código. A conexão sai do servidor até a Central: nada precisa
+   ser aberto no firewall do servidor.
+
+| O quê | Onde |
+|---|---|
+| Programa | `C:\Program Files\Vision IA Central` (Python, PostgreSQL 17 oficial para Windows, serviço) |
+| Banco, certificados, configuração e logs | `C:\ProgramData\Vision IA Central` (só sistema e administradores) |
+| Configuração | `central.env`: `VISIONIA_CENTRAL_PORTA` (37500), `VISIONIA_CENTRAL_PORTA_GRPC` (37501), `VISIONIA_CENTRAL_PG_PORTA` (37502, só 127.0.0.1), `VISIONIA_CENTRAL_ENDERECO` |
+| Logs | `logs\central.log`, `logs\servico.log`, `logs\postgresql.log`, `logs\instalacao.log` |
+
+Atalhos no menu Iniciar (*Vision IA Central*): abrir a Central, reiniciar o serviço, **nova senha do admin** (gera
+uma senha nova pelo console, com a Central no ar), diagnóstico (salva um relatório na Área de Trabalho) e pasta de
+dados. Se uma das portas estiver ocupada, o instalador escolhe a seguinte livre.
+
+Instalação silenciosa: `VisionIA-Central-Setup-<versão>.exe /S [/ENDERECO=central.empresa.local] [/PORTA=37500]
+[/PORTAGRPC=37501] [/FIREWALL=todas|privadas|nao]`.
+
+**Atualizar:** execute o instalador novo por cima. O serviço para (a Central fecha o banco de forma limpa), os
+arquivos do programa são trocados e banco, certificados, usuários e servidores registrados continuam. **Desinstalar**
+remove o serviço e as regras do firewall; os dados só são apagados se você confirmar (apagando, todos os servidores
+precisam ser registrados de novo numa Central nova).
+
+**Cópia de segurança da Central:** com o serviço parado, copie a pasta `C:\ProgramData\Vision IA Central` inteira
+(o banco e a chave da autoridade certificadora estão nela; guarde a cópia em lugar protegido).
+
 ## 2. Docker
 
 ```bash
@@ -102,6 +145,7 @@ Precisa do FFmpeg no sistema (`apt install ffmpeg`).
 sudo apt install nsis unzip osslsigncode mono-mcs libmono-system-windows-forms4.0-cil   # makensis, assinatura e compilador C#
 python3.13 -m venv .venv && .venv/bin/pip install --require-hashes -r requirements-dev.lock
 ./installer/build_windows.sh        # dist/VisionIA-Servidor-Setup-<versão>.exe e VisionIA-Cliente-Setup-<versão>.exe
+./installer/build_central.sh        # dist/VisionIA-Central-Setup-<versão>.exe (Central de Infraestrutura)
 ./installer/build_gerador.sh        # Gerador de Licenças (uso do fornecedor)
 ```
 
@@ -110,6 +154,8 @@ Tudo o que entra no instalador tem versão exata e hash conferido; se a origem t
 | O quê | Onde fica a versão |
 |---|---|
 | Bibliotecas Python (Windows) | `installer/requirements-windows.lock` (as mesmas versões de `requirements-dev.lock`, usadas nos testes) |
+| Bibliotecas Python da Central (Windows) | `installer/requirements-central.lock` (mesmas versões testadas) |
+| PostgreSQL 17 para Windows (Central; binários oficiais da EDB) | `installer/versoes.env` (`PG_*`; o fluxo *PostgreSQL para Windows (conferir versão)* da CI procura e mostra a versão e o hash) |
 | Bibliotecas Python (Linux/Docker) | `requirements.lock` |
 | Python 3.13 embutido, FFmpeg 8.1.4, runtime do Visual C++, WebView2 SDK, .NET (referências) | `installer/versoes.env` |
 | Modelos de IA | `scripts/baixar_modelos.sh` (hash de cada modelo) |
@@ -124,7 +170,10 @@ incluído fica no `MANIFESTO.txt`.
 A CI (`.github/workflows/windows-installer.yml`) monta tudo a cada envio, publica `SHA256SUMS.txt` e os manifestos
 junto dos instaladores e testa num Windows de verdade: instala a 1.2.0, cadastra e grava, atualiza por cima com a
 versão nova e confere dados, gravações e o hash de cada arquivo instalado; depois testa gravação, analíticos, placas,
-processo de IA, parada do serviço, Cliente, janela própria, HTTPS e desinstalação.
+processo de IA, parada do serviço, Cliente, janela própria, HTTPS e desinstalação. Num segundo Windows, instala a
+Central, faz o primeiro acesso, registra um servidor instalado na mesma máquina, reinicia o serviço (parada
+controlada do banco), redefine a senha pelo console, atualiza por cima conferindo que banco e certificados ficam e
+desinstala.
 
 ### Publicar uma versão (Release do GitHub)
 

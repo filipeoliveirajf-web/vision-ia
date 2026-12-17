@@ -59,8 +59,14 @@ def _int(nome: str, padrao: int) -> int:
         return padrao
 
 
-# Banco PostgreSQL da Central (obrigatório). Ex.: postgresql://visionia:senha@127.0.0.1:5432/visionia_central
+# Banco PostgreSQL da Central. Ex.: postgresql://visionia:senha@127.0.0.1:5432/visionia_central
+# Vazio: a Central usa o próprio PostgreSQL (pasta pgsql da instalação ou VISIONIA_CENTRAL_PG_BIN), ver postgres_local.py
 BANCO = valor("VISIONIA_CENTRAL_BANCO")
+PG_BIN = valor("VISIONIA_CENTRAL_PG_BIN")
+PG_DADOS = Path(valor("VISIONIA_CENTRAL_PG_DADOS") or DIR / "banco")
+PG_PORTA = _int("VISIONIA_CENTRAL_PG_PORTA", 37502)   # PostgreSQL próprio: só 127.0.0.1
+# Arquivo que o Serviço do Windows cria para pedir a parada controlada
+ARQUIVO_PARAR = os.environ.get("VISIONIA_ARQUIVO_PARAR", "")
 PORTA_WEB = _int("VISIONIA_CENTRAL_PORTA", 37500)        # interface e API (HTTPS)
 PORTA_GRPC = _int("VISIONIA_CENTRAL_PORTA_GRPC", 37501)  # canal dos servidores (gRPC com mTLS)
 OUVIR = valor("VISIONIA_CENTRAL_OUVIR", "0.0.0.0")

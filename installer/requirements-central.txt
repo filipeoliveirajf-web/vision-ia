@@ -1,0 +1,11 @@
+# Dependências da Central de Infraestrutura para Windows (instalador VisionIA-Central-Setup).
+#
+# Isto é a FONTE. O que vai no instalador é installer/requirements-central.lock (versões exatas e hash de cada
+# pacote), gerado por scripts/atualizar_versoes.sh com as mesmas versões testadas em requirements-dev.lock.
+# O uvicorn vai sem o "[standard]" (no Windows usa o leitor HTTP h11, que vem com ele).
+fastapi>=0.115
+uvicorn>=0.30
+cryptography>=43
+psycopg[binary]>=3.2
+grpcio>=1.86.1
+protobuf>=7.35.1

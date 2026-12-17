@@ -1,0 +1,26 @@
+VISION IA CENTRAL DE INFRAESTRUTURA {VERSION}
+=============================================
+
+Ao instalar, você concorda com os termos de uso do Vision IA e com as licenças dos
+componentes de terceiros listados abaixo.
+
+O QUE A CENTRAL GUARDA
+A Central guarda o cadastro das instalações e dos servidores do Vision IA, o inventário de
+cada servidor (versão, câmeras, recursos de hardware), métricas de saúde, alertas e o registro
+das operações feitas pelos usuários da Central. Imagens, gravações, placas e dados biométricos
+continuam nos servidores locais e não são enviados à Central.
+
+COMPONENTES DE TERCEIROS
+Os textos completos estão na pasta "licencas" da instalação.
+
+- Python (Python Software Foundation License)
+- PostgreSQL {PG_VERSION} (PostgreSQL License), binários oficiais para Windows distribuídos pela
+  EDB; licenças dos componentes em licencas/PostgreSQL.
+- Runtime do Microsoft Visual C++ (licença de redistribuição da Microsoft)
+- psycopg (GNU LGPL 3.0) com a libpq (PostgreSQL License) e OpenSSL (Apache 2.0). O psycopg é
+  usado como biblioteca Python sem modificações e pode ser substituído por outra versão na pasta
+  python\Lib\site-packages; o código-fonte está em https://github.com/psycopg/psycopg.
+- gRPC (Apache 2.0), Protocol Buffers (BSD), cryptography (Apache 2.0 ou BSD),
+  FastAPI (MIT), Starlette (BSD), Uvicorn (BSD), Pydantic (MIT) e suas dependências.
+
+O SOFTWARE É FORNECIDO "NO ESTADO EM QUE SE ENCONTRA", SEM GARANTIAS DE QUALQUER TIPO.

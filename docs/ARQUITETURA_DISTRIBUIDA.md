@@ -230,7 +230,7 @@ hardware deles; depois da D2 já recebe todos os alertas mesmo com internet inst
 |---|---|
 | Auditoria e plano | Concluídos (este documento) |
 | D1a — Central, agente e registro | **Pronta no código e testada** (ver abaixo) |
-| D1b — instalador da Central no Windows | Próxima: PostgreSQL para Windows baixado na CI de fonte oficial com hash conferido, serviço do Windows, Firewall nas portas 37500/37501 e teste na CI instalando Central + servidor e registrando |
+| D1b — instalador da Central no Windows | **Pronta no código**; teste da instalação de verdade na CI do Windows (ver 7.2) |
 | D2 a D8 | Não iniciadas |
 
 ### 7.1 O que a D1a entrega
@@ -282,3 +282,36 @@ desligar da Central; migração do identificador das câmeras num banco da vers�
 Também conferido num navegador de verdade (Chromium): troca da senha inicial, criação de instalação, código gerado
 na Central e colado na tela de Manutenção do servidor, servidor conectado, gráficos com dados reais e dica ao passar
 o mouse, comando concluído, todas as telas e largura de celular sem rolagem lateral.
+
+### 7.2 O que a D1b entrega
+
+**Instalador da Central** (`installer/build_central.sh`, `installer/vision-ia-central.nsi`):
+
+- Leva o Python oficial, as bibliotecas de `installer/requirements-central.lock` (mesmas versões dos testes), o
+  código da Central com o protocolo do servidor (`app/protocolo`, sem o servidor de vídeo e IA) e o **PostgreSQL 17
+  oficial para Windows** (binários da EDB; versão, endereço e SHA-256 fixos em `installer/versoes.env`, conferidos a
+  cada montagem; só `bin`, `lib` e `share`, sem pgAdmin, StackBuilder, documentação e cabeçalhos). O fluxo
+  *PostgreSQL para Windows (conferir versão)* da CI procura a versão mais nova da série, baixa e mostra as linhas
+  para o `versoes.env`.
+- **PostgreSQL próprio** (`central/postgres_local.py`): sem `VISIONIA_CENTRAL_BANCO`, a Central cria o banco na
+  primeira vez (`initdb`, usuário `visionia`, senha aleatória em `banco.senha` só para sistema e administradores,
+  `scram-sha-256`), aceita conexões **só de 127.0.0.1** na porta 37502, sobe com `pg_ctl` junto com a Central e para
+  com `pg_ctl stop -m fast` quando ela para. Banco que ficou rodando depois de uma parada brusca é reaproveitado;
+  `postmaster.pid` velho é removido. Os comandos de console (`--senha-admin`, `--migrar`) usam o banco da Central
+  em execução e não o desligam.
+- **Serviço do Windows** *Vision IA Central*: o mesmo programa do serviço do servidor com `--central` (parada
+  controlada pelo arquivo de parada, recuperação pelo Windows, vigia de respostas em `https://127.0.0.1:37500/api/saude`).
+- Firewall do Windows nas portas 37500 e 37501 (todas as redes por padrão; `/FIREWALL=privadas` ou `nao`), portas
+  livres escolhidas na instalação nova, atalhos (abrir, reiniciar, nova senha do admin, diagnóstico), atualização por
+  cima mantendo os dados e desinstalação que remove serviço, regras e processos.
+
+**Testes:** `tests/test_central_banco_proprio.py` (Central com PostgreSQL próprio de verdade: cria, só 127.0.0.1,
+senha errada recusada, parada pelo arquivo do serviço com o banco desligado, volta com os dados, senha do admin pelo
+console sem derrubar a Central, parada brusca e reaproveitamento); `tests/test_instalador_central.py` (portas,
+serviço, scripts e bibliotecas iguais em todos os lugares); `tests/test_servico_windows.py` (modo `--central`). Na
+**CI do Windows** (job `test-central`): instala a Central, confere serviço, firewall, banco só em 127.0.0.1 e
+permissões dos segredos; troca a senha inicial; cria instalação e código; **instala um servidor Vision IA e o registra
+na Central** até aparecer on-line com inventário; reinicia o serviço conferindo a parada limpa do banco e a volta do
+servidor; redefine a senha pelo console; **atualiza por cima** conferindo que AC, senha do banco e servidor continuam;
+desinstala.
+

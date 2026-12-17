@@ -12,7 +12,9 @@
 // - registra tudo em <dados>\logs\servico.log e no Visualizador de Eventos (Aplicativo, origem "Vision IA");
 // - grava a situação em <dados>\servico-estado.json (mostrada no painel do servidor).
 //
-// Uso: VisionIA-Servico.exe [--dados PASTA] [--console]
+// Uso: VisionIA-Servico.exe [--central] [--dados PASTA] [--console]
+//   --central  serviço "Vision IA Central" (python -m central, dados em ProgramData\Vision IA Central,
+//              central.env, vigia em https://127.0.0.1:<porta>/api/saude). Sem ele: o servidor Vision IA.
 //   --console  roda nesta janela (teste), sem o Gerenciador de Serviços.
 using System;
 using System.Diagnostics;
@@ -52,8 +54,8 @@ namespace VisionIA
 
     class Opcoes
     {
-        public string Instalacao, Dados, Python, Inicializador, Config;
-        public bool Console;
+        public string Instalacao, Dados, Python, Inicializador, Config, Nome = "Vision IA";
+        public bool Console, Central;
 
         public static Opcoes Ler(string[] args)
         {
@@ -61,14 +63,22 @@ namespace VisionIA
             string exe = System.Reflection.Assembly.GetExecutingAssembly().Location;
             o.Instalacao = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(exe), ".."));
             o.Dados = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Vision IA");
+            string dados = null;
             for (int i = 0; i < args.Length; i++)
             {
-                if (args[i] == "--dados" && i + 1 < args.Length) o.Dados = args[++i];
+                if (args[i] == "--dados" && i + 1 < args.Length) dados = args[++i];
                 else if (args[i] == "--console") o.Console = true;
+                else if (args[i] == "--central") o.Central = true;
             }
+            if (o.Central)
+            {
+                o.Nome = "Vision IA Central";
+                o.Dados = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Vision IA Central");
+            }
+            if (dados != null) o.Dados = dados;
             o.Python = Path.Combine(o.Instalacao, "python", "python.exe");
-            o.Inicializador = Path.Combine(o.Instalacao, "vision_ia.py");
-            o.Config = Path.Combine(o.Dados, "vision-ia.env");
+            o.Inicializador = Path.Combine(o.Instalacao, o.Central ? Path.Combine("central", "__main__.py") : "vision_ia.py");
+            o.Config = Path.Combine(o.Dados, o.Central ? "central.env" : "vision-ia.env");
             return o;
         }
     }
@@ -79,7 +89,7 @@ namespace VisionIA
 
         public Servico(Opcoes o)
         {
-            ServiceName = "Vision IA";
+            ServiceName = o.Nome;
             CanStop = true;
             CanShutdown = true;
             CanPauseAndContinue = false;
@@ -211,13 +221,19 @@ namespace VisionIA
                 if (!File.Exists(f)) { Log("ERRO: arquivo não encontrado: " + f); ultimoMotivo = "arquivo não encontrado: " + f; return false; }
             try
             {
-                ProcessStartInfo si = new ProcessStartInfo(o.Python,
-                    string.Format("\"{0}\" --config \"{1}\"", o.Inicializador, o.Config));
+                ProcessStartInfo si = o.Central
+                    ? new ProcessStartInfo(o.Python, "-m central")
+                    : new ProcessStartInfo(o.Python, string.Format("\"{0}\" --config \"{1}\"", o.Inicializador, o.Config));
                 si.WorkingDirectory = o.Instalacao;
                 si.UseShellExecute = false;
                 si.CreateNoWindow = true;
                 si.EnvironmentVariables["VISIONIA_ARQUIVO_PARAR"] = ArquivoParar;
                 si.EnvironmentVariables["VISIONIA_SERVICO"] = "1";
+                if (o.Central)
+                {
+                    si.EnvironmentVariables["VISIONIA_CENTRAL_DIR"] = o.Dados;
+                    si.EnvironmentVariables["VISIONIA_CENTRAL_CONFIG"] = o.Config;
+                }
                 lock (trava)
                 {
                     job = new Job();
@@ -274,7 +290,9 @@ namespace VisionIA
         {
             try
             {
-                string url = string.Format("{0}://127.0.0.1:{1}/api/info", https ? "https" : "http", porta);
+                string url = o.Central
+                    ? string.Format("https://127.0.0.1:{0}/api/saude", porta)
+                    : string.Format("{0}://127.0.0.1:{1}/api/info", https ? "https" : "http", porta);
                 HttpWebRequest r = (HttpWebRequest)WebRequest.Create(url);
                 r.Timeout = 10000;
                 r.ReadWriteTimeout = 10000;
@@ -289,13 +307,15 @@ namespace VisionIA
 
         void LerConfig()
         {
+            if (o.Central) { porta = 37500; https = true; }
             try
             {
                 foreach (string linha in File.ReadAllLines(o.Config))
                 {
                     string l = linha.Trim();
-                    if (l.StartsWith("VMS_PORT=")) int.TryParse(l.Substring(9).Trim(), out porta);
-                    if (l.StartsWith("VMS_HTTPS="))
+                    if (!o.Central && l.StartsWith("VMS_PORT=")) int.TryParse(l.Substring(9).Trim(), out porta);
+                    if (o.Central && l.StartsWith("VISIONIA_CENTRAL_PORTA=")) int.TryParse(l.Substring(23).Trim(), out porta);
+                    if (!o.Central && l.StartsWith("VMS_HTTPS="))
                     {
                         string v = l.Substring(10).Trim().ToLowerInvariant();
                         https = v == "1" || v == "true" || v == "sim" || v == "yes";
@@ -318,7 +338,7 @@ namespace VisionIA
             {
                 Process p = proc;
                 string json = "{" +
-                    "\"servico\": \"Vision IA\", \"situacao\": " + Json(situacao) +
+                    "\"servico\": " + Json(o.Nome) + ", \"situacao\": " + Json(situacao) +
                     ", \"pid_servico\": " + Process.GetCurrentProcess().Id +
                     ", \"pid_supervisor\": " + (p != null ? p.Id.ToString() : "null") +
                     ", \"iniciado_em\": " + Unix(iniciadoEm) +

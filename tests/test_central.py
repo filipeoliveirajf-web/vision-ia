@@ -83,6 +83,7 @@ def postgres():
 @pytest.fixture(scope="module")
 def central(postgres, tmp_path_factory):
     pasta = tmp_path_factory.mktemp("central")
+    antes = dict(os.environ)
     os.environ.update({"VISIONIA_CENTRAL_DIR": str(pasta), "VISIONIA_CENTRAL_BANCO": postgres,
                        "VISIONIA_CENTRAL_PORTA": str(_porta_livre()), "VISIONIA_CENTRAL_PORTA_GRPC": str(_porta_livre()),
                        "VISIONIA_CENTRAL_ENDERECO": "127.0.0.1", "VISIONIA_CENTRAL_SENHA_ADMIN": "CentralTeste2026",
@@ -116,6 +117,9 @@ def central(postgres, tmp_path_factory):
     srv.should_exit = True
     t.join(10)
     c.banco.fechar()
+    # não deixa a configuração desta Central de teste para os outros testes (nem para os processos que eles abrem)
+    os.environ.clear()
+    os.environ.update(antes)
 
 
 @pytest.fixture(scope="module")

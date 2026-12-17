@@ -33,7 +33,9 @@ def hevc_segment(app_client, full_license):
                         str(path)], capture_output=True, text=True)
     if r.returncode != 0:
         pytest.skip("FFmpeg sem libx265")
-    db.execute("INSERT INTO recordings (camera_id, path, start_ts, end_ts, size) VALUES (?,?,?,?,?)",
+    # o indexador de gravações (laço do servidor) pode ter registrado o arquivo enquanto o FFmpeg gravava
+    db.execute("INSERT INTO recordings (camera_id, path, start_ts, end_ts, size) VALUES (?,?,?,?,?) "
+               "ON CONFLICT(path) DO UPDATE SET start_ts=excluded.start_ts, end_ts=excluded.end_ts, size=excluded.size",
                (cid, rel, start, start + 8, path.stat().st_size))
     return {"cid": cid, "rel": rel, "start": start}
 
