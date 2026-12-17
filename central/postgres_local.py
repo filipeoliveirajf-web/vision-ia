@@ -113,6 +113,7 @@ class PostgresLocal:
         with open(self.dados / "postgresql.conf", "a", encoding="utf-8") as f:
             f.write("\n# Vision IA Central: só conexões do próprio computador\n"
                     "listen_addresses = '127.0.0.1'\n"
+                    "unix_socket_directories = ''\n"   # só TCP (a pasta padrão do socket nem sempre é gravável)
                     f"port = {self.porta}\n"
                     "max_connections = 60\n"
                     "shared_buffers = 256MB\n"

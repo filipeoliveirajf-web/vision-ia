@@ -128,6 +128,7 @@ def test_banco_proprio_cria_sobe_para_e_reaproveita(ambiente):
     dsn = f"postgresql://visionia:{senha}@127.0.0.1:{porta_pg}/visionia_central"
     with psycopg.connect(dsn) as c:
         assert c.execute("SHOW listen_addresses").fetchone()[0] == "127.0.0.1"
+        assert c.execute("SHOW unix_socket_directories").fetchone()[0] == ""
         assert c.execute("SELECT count(*) FROM usuarios").fetchone()[0] == 1
         c.execute("INSERT INTO instalacoes (nome) VALUES ('persiste')")
     with pytest.raises(psycopg.OperationalError):  # sem a senha não entra
