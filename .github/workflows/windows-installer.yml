@@ -946,7 +946,8 @@ jobs:
           foreach ($p in 37500, 37501) {
             $e = @(Get-NetTCPConnection -LocalPort $p -State Listen | ForEach-Object { $_.LocalAddress })
             Write-Host "Porta ${p}: $($e -join ', ')"
-            if ($e -notcontains '0.0.0.0') { throw "A Central não escuta na porta $p para a rede" }
+            # 0.0.0.0 (só IPv4) ou :: (IPv6 e IPv4 juntos, como o gRPC abre no Windows)
+            if ($e -notcontains '0.0.0.0' -and $e -notcontains '::') { throw "A Central não escuta na porta $p para a rede" }
           }
           if ((Get-Content "$d\banco\PG_VERSION") -ne '17') { throw 'Versão do banco inesperada' }
           # Segredos só para o sistema e administradores
