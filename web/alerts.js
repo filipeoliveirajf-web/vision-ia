@@ -75,10 +75,24 @@ function alertSound(sev, force = false) {
 
 function soundBlocked() { return !audioCtx || audioCtx.state !== "running"; }
 
+// ------------------------------------------------------------------ avisos em tela cheia
+// Com o mosaico em tela cheia o navegador só desenha o que está dentro dele: os avisos (pop-up de alerta,
+// notificações, janela de atendimento e mensagens) acompanham o mosaico, senão o operador deixaria de vê-los.
+const MODAL_EL = $("#modal"), TOASTS_EL = $("#toasts");
+let notifsEl = null;
+function overlayHost() {
+  const f = document.fullscreenElement;
+  return f && f !== document.documentElement && !["VIDEO", "IMG", "CANVAS"].includes(f.tagName) ? f : document.body;
+}
+document.addEventListener("fullscreenchange", () => {
+  const host = overlayHost();
+  for (const el of [MODAL_EL, TOASTS_EL, notifsEl, popup.el]) if (el && el.parentElement !== host) host.append(el);
+});
+
 // ------------------------------------------------------------------ notificações no canto direito
 function notifyCorner(ev) {
-  let box = $("#notifs");
-  if (!box) { box = h(`<div id="notifs" class="notifs" aria-live="polite"></div>`); document.body.append(box); }
+  let box = notifsEl;
+  if (!box) { box = notifsEl = h(`<div id="notifs" class="notifs" aria-live="polite"></div>`); overlayHost().append(box); }
   const sev = SEVERITY[ev.type] || "baixa";
   const n = h(`<div class="notif ${sev}" role="status">
     ${ev.snapshot ? `<img src="/media/snapshots/${ev.snapshot}" alt="">` : `<span class="notif-ico ico" data-icon="bell"></span>`}
@@ -128,7 +142,7 @@ function renderPopup() {
   popup.unsub = null;
   if (!popup.el) {
     popup.el = h(`<div class="apop-wrap" role="alertdialog" aria-modal="false" aria-label="Alerta"><div class="apop"></div></div>`);
-    document.body.append(popup.el);
+    overlayHost().append(popup.el);
   }
   const sev = SEVERITY[ev.type] || "baixa";
   const d = ev.data || {};

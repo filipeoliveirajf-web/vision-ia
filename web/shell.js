@@ -385,7 +385,16 @@ const NAVS = {
   ],
 };
 const ENV_DEFAULT = { cliente: "painel", servidor: "servidores" };
-const canServerEnv = () => can("companies.manage") || can("license.manage") || can("settings.manage");
+// Interface simples (operador): o menu inteiro são estas telas; "Minha conta" abre pelo nome, no alto
+const SIMPLE_NAV = [[null, ["visualizacao", "eventos", "gravacoes"]]];
+const SIMPLE_MODULES = new Set([...SIMPLE_NAV[0][1], "conta"]);
+// Tela de entrada: na interface simples, a primeira que o perfil pode abrir
+function homeModule() {
+  if (simpleUI()) return SIMPLE_NAV[0][1].find((n) => can(MODULES[n].perm)) || "conta";
+  return ENV_DEFAULT[currentEnv()];
+}
+const fallbackModule = () => (simpleUI() ? homeModule() : can("dashboard.view") ? "painel" : "conta");
+const canServerEnv = () => !simpleUI() && (can("companies.manage") || can("license.manage") || can("settings.manage"));
 function currentEnv() {
   if (!state.env) {
     const saved = loadLocal("vision.env");
@@ -394,7 +403,7 @@ function currentEnv() {
   if (state.env === "servidor" && !canServerEnv()) state.env = "cliente";
   return state.env;
 }
-const navFor = (env = currentEnv()) => NAVS[env];
+const navFor = (env = currentEnv()) => (simpleUI() ? SIMPLE_NAV : NAVS[env]);
 const envOf = (name) => (NAVS.servidor.some(([, i]) => i.includes(name)) && !NAVS.cliente.some(([, i]) => i.includes(name)) ? "servidor" : "cliente");
 function setEnv(env, open = true) {
   if (env === "servidor" && !canServerEnv()) env = "cliente";
@@ -425,6 +434,7 @@ const HOME_GROUPS = [
 // Visível: sem permissão exigida, com permissão, ou com permissão mas sem licença (bloqueado)
 function moduleState(name) {
   const m = MODULES[name];
+  if (simpleUI() && !SIMPLE_MODULES.has(name)) return "hidden";
   if (!m || !m.perm) return "ok";
   if (can(m.perm)) return "ok";
   if (unlicensed(m.perm)) return "locked";
@@ -463,7 +473,7 @@ function renderTab(tab) {
 function openModule(name, params = new URLSearchParams(), forceRender = false) {
   name = ALIASES[name] || name;
   if (!MODULES[name] || (!routes[name] && !MODULES[name].action)) name = "painel";
-  if (moduleState(name) === "hidden") name = can("dashboard.view") ? "painel" : "conta";
+  if (moduleState(name) === "hidden") name = fallbackModule();
   const inCurrent = navFor().some(([, i]) => i.includes(name));
   if (!inCurrent && canServerEnv() && envOf(name) !== currentEnv()) setEnv(envOf(name), false);
   closeMenu();
@@ -540,7 +550,7 @@ function tickClock() {
 
 function closeTab(tab) {
   if (!tab) return;
-  if (MODULES[tab.name].fixed) return;
+  if (MODULES[tab.name].fixed || (simpleUI() && tab.name === homeModule())) return;
   tab.closed = true;
   try { tab.cleanup?.(); } catch { /* ignora */ }
   tab.el.remove();
@@ -586,7 +596,7 @@ function initTabs() {
     return;
   }
   // Lê o endereço antes de abrir o Painel (que reescreve o endereço)
-  const first = ENV_DEFAULT[currentEnv()];
+  const first = homeModule();
   const [path, qs] = (location.hash.slice(2) || first).split("?");
   if (!state.tabs.length) openModule(first);
   if (path && path !== first) openModule(path, new URLSearchParams(qs || ""), true);
@@ -691,6 +701,56 @@ function layoutIcon(key) {
     `<rect x="${x * cw + 0.6}" y="${y * ch + 0.6}" width="${w * cw - 1.2}" height="${hh * ch - 1.2}" rx="0.8" fill="${w > 1 ? "#1f6feb" : "#7d93b5"}"/>`).join("")}</svg>`;
 }
 
+// ------------------------------------------------------------------ painel de alertas (interface simples)
+// Lista os eventos abertos (fila de atendimento) ao lado do mosaico: o operador vê a câmera e o alerta na
+// mesma tela, abre o atendimento com um clique e chama a câmera do alerta para o mosaico.
+function alertRail(viewer, { showCam }) {
+  const box = $("#alert-rail", viewer), list = $("#ar-list", box), count = $("#ar-count", box), sub = $("#ar-sub", box);
+  const setOpen = (open) => {
+    viewer.classList.toggle("rail-closed", !open);
+    saveLocal("vision.alertas.painel", open);
+    window.dispatchEvent(new Event("resize")); // o mosaico recalcula o tamanho dos quadros
+  };
+  if (loadLocal("vision.alertas.painel") === false) viewer.classList.add("rail-closed");
+  $("#ar-toggle", box).addEventListener("click", () => setOpen(viewer.classList.contains("rail-closed")));
+  $("#ar-all", box).addEventListener("click", () => openModule("eventos", new URLSearchParams(), true));
+  const when = (ts) => (dayStr(new Date(ts * 1000)) === today() ? fmtHour(ts) : fmtTime(ts));
+  let known = null; // alertas já mostrados: os que chegam depois entram destacados
+  const load = async () => {
+    let q;
+    try { q = await api("/api/events-queue"); } catch { return; } // servidor ocupado: fica o que já está na tela
+    const rows = q.open.slice(0, 60);
+    const scroll = list.scrollTop; // a lista é refeita: mantém onde o operador estava lendo
+    count.textContent = q.open.length > 99 ? "99+" : String(q.open.length);
+    count.classList.toggle("hidden", !q.open.length);
+    count.classList.toggle("alta", !!(q.counts.alta || q.counts.critica));
+    sub.textContent = !q.open.length ? "nenhum aberto" : q.open.length === 1 ? "1 aguardando atendimento" : `${q.open.length} aguardando atendimento`;
+    list.innerHTML = rows.length ? "" : `<p class="ar-empty"><span class="ico" data-icon="bell"></span>Nenhum alerta aberto.<small>Os novos alertas aparecem aqui na hora.</small></p>`;
+    for (const ev of rows) {
+      const cam = ev.camera_id && state.cameras.some((c) => c.id === ev.camera_id);
+      const it = h(`<div class="ar-item p-${esc(ev.priority || "baixa")} ${known && !known.has(ev.id) ? "novo" : ""}" role="button" tabindex="0" title="Abrir o atendimento">
+        ${ev.snapshot ? `<img loading="lazy" src="/media/snapshots/${esc(ev.snapshot)}" alt="">` : `<span class="ar-ico"><span class="ico" data-icon="bell"></span></span>`}
+        <div class="ar-text"><b>${esc(ev.title)}</b><small>${esc(ev.camera_id ? camName(ev.camera_id) : "Sistema")} · ${when(ev.ts)}</small>
+          <div class="ar-meta">${prioBadge(ev.priority)}${ev.status && ev.status !== "novo" ? statusBadge(ev.status) : ""}${ev.assigned_to ? `<span class="badge">${esc(ev.assigned_to)}</span>` : ""}
+            ${cam ? `<button class="ar-cam" title="Mostrar esta câmera no mosaico" aria-label="Mostrar esta câmera no mosaico"><span class="ico" data-icon="eye"></span></button>` : ""}</div></div></div>`);
+      const open = () => openEventCenter(ev.id, load);
+      it.addEventListener("click", (e) => { if (e.target.closest(".ar-cam")) { showCam(ev.camera_id); return; } open(); });
+      it.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target === it) open(); });
+      list.append(it);
+    }
+    if (q.open.length > rows.length) list.append(h(`<p class="ar-more">Mais ${q.open.length - rows.length} na tela Eventos.</p>`));
+    known = new Set(q.open.map((r) => r.id));
+    list.scrollTop = scroll;
+    paintIcons(box);
+  };
+  const refresh = throttled(() => (state.active?.name === "visualizacao" ? load() : null), 2500);
+  const onAck = () => refresh();
+  document.addEventListener("vms-ack", onAck);
+  const timer = setInterval(refresh, 30000); // atendimento feito por outro operador
+  load();
+  return { refresh, stop: () => { clearInterval(timer); refresh.cancel(); document.removeEventListener("vms-ack", onAck); } };
+}
+
 routes["visualizacao"] = async (params) => {
   await loadCameras();
   await loadCustomLayouts();
@@ -712,7 +772,10 @@ routes["visualizacao"] = async (params) => {
   }
   const save = () => saveLocal(viewKey, { layout: v.layout, cells: v.cells, overlay: v.overlay, quality: v.quality });
 
-  const el = h(`<div class="viewer">
+  // Interface simples (operador): os alertas abertos ficam ao lado do mosaico, sem telas de configuração
+  const simple = simpleUI();
+  const withRail = simple && !EXTRA_WINDOW && can("events.view");
+  const el = h(`<div class="viewer ${withRail ? "has-rail" : ""}">
     <aside class="side">
       <section class="sect"><button class="sect-head">Dispositivos</button><div class="sect-body">
         <input type="search" id="tree-q" placeholder="Buscar câmera" aria-label="Buscar câmera">
@@ -729,10 +792,16 @@ routes["visualizacao"] = async (params) => {
         </div>
       </div></section>
       <section class="sect"><button class="sect-head">PTZ</button><div class="sect-body"><div class="ptz" id="ptz"></div></div></section>
-      ${can("playback.view") ? `<section class="sect closed"><button class="sect-head">Marcadores</button><div class="sect-body"><div class="mini-events" id="mini-mk"></div><button id="mk-all" class="link-btn">Ver todos os marcadores</button></div></section>` : ""}
-      <section class="sect"><button class="sect-head">Eventos ao vivo</button><div class="sect-body"><div class="mini-events" id="mini-ev"></div></div></section>
+      ${can("playback.view") && !simple ? `<section class="sect closed"><button class="sect-head">Marcadores</button><div class="sect-body"><div class="mini-events" id="mini-mk"></div><button id="mk-all" class="link-btn">Ver todos os marcadores</button></div></section>` : ""}
+      ${withRail ? "" : `<section class="sect"><button class="sect-head">Eventos ao vivo</button><div class="sect-body"><div class="mini-events" id="mini-ev"></div></div></section>`}
     </aside>
     <div class="stage" id="stage"><div class="vgrid" id="vgrid"></div><div class="stage-bar" id="bar"></div></div>
+    ${withRail ? `<aside class="alert-rail" id="alert-rail" aria-label="Alertas abertos">
+      <div class="ar-head"><button class="ar-toggle" id="ar-toggle" title="Recolher ou abrir o painel de alertas" aria-label="Recolher ou abrir o painel de alertas"><span class="ico" data-icon="bell"></span><span class="ar-count hidden" id="ar-count"></span></button>
+        <div class="ar-title"><h3>Alertas</h3><small id="ar-sub">aguardando atendimento</small></div></div>
+      <div class="ar-list" id="ar-list" aria-live="polite"></div>
+      <button class="ar-all" id="ar-all">Ver todos os eventos</button>
+    </aside>` : ""}
   </div>`);
   page().append(el);
   const grid = $("#vgrid", el), tree = $("#tree", el), bar = $("#bar", el), ptzBox = $("#ptz", el);
@@ -748,7 +817,7 @@ routes["visualizacao"] = async (params) => {
     }
     tree.innerHTML = "";
     if (!state.cameras.length) {
-      tree.append(h(`<p class="muted" style="font-size:12px;margin:0">Nenhuma câmera. <a href="#/cameras">Adicionar</a></p>`));
+      tree.append(h(`<p class="muted" style="font-size:12px;margin:0">Nenhuma câmera${can("cameras.manage") && !simple ? `. <a href="#/cameras">Adicionar</a>` : " liberada para o seu usuário."}</p>`));
       return;
     }
     for (const g of Object.keys(groups).sort((a, b) => a.localeCompare(b, "pt-BR"))) {
@@ -959,12 +1028,12 @@ routes["visualizacao"] = async (params) => {
       else if (!LAYOUTS[v.layout]) { v.layout = "4"; save(); }
       renderGrid();
     }));
-    bar.append(design);
+    if (!simple) bar.append(design);
     bar.append(h(`<span class="sep"></span>`));
     const ov = h(`<label class="inline"><input type="checkbox" ${v.overlay ? "checked" : ""}> Mostrar analíticos</label>`);
     $("input", ov).addEventListener("change", (e) => { v.overlay = e.target.checked; save(); renderGrid(); });
     bar.append(ov);
-    if (liveDirect.supported()) {
+    if (liveDirect.supported() && !simple) {
       const dm = h(`<label class="inline" title="O vídeo da câmera vai direto para esta tela, sem o servidor converter em imagens: menos carga no servidor e imagem mais fluida. Desmarque se este computador tiver dificuldade para mostrar muitas câmeras."><input type="checkbox" ${liveDirect.enabled() ? "checked" : ""}> Vídeo direto</label>`);
       $("input", dm).addEventListener("change", (e) => { saveLocal("vision.liveMode", e.target.checked ? "auto" : "jpeg"); liveDirect.failed.clear(); renderGrid(); });
       bar.append(dm);
@@ -1141,15 +1210,18 @@ routes["visualizacao"] = async (params) => {
   // ---------------- eventos ao vivo
   const mini = $("#mini-ev", el);
   function addMini(ev, prepend = true) {
+    if (!mini) return;
     const sev = SEVERITY[ev.type] || "baixa";
     const it = h(`<div class="mini-ev ${sev}"><i></i><div>${esc(ev.title)}<small>${esc(camName(ev.camera_id))} · ${fmtHour(ev.ts)}</small></div></div>`);
     it.addEventListener("click", () => showEvent(ev));
     if (prepend) mini.prepend(it); else mini.append(it);
     while (mini.children.length > 30) mini.lastChild.remove();
   }
-  (await api("/api/events?limit=15")).forEach((ev) => addMini(ev, false));
+  if (mini) (await api("/api/events?limit=15")).forEach((ev) => addMini(ev, false));
+  const rail = withRail ? alertRail(el, { showCam: (id) => focusCam(id) }) : null;
   const onEv = (e) => {
     addMini(e.detail);
+    rail?.refresh();
     if (SEVERITY[e.detail.type] === "alta") {
       $$(`.vtile[data-cam="${e.detail.camera_id}"]`, grid).forEach((t) => { t.classList.add("alert"); setTimeout(() => t.classList.remove("alert"), 5000); });
     }
@@ -1180,6 +1252,29 @@ routes["visualizacao"] = async (params) => {
   $("#mk-all", el)?.addEventListener("click", () => openModule("marcadores"));
   const onMk = () => loadMarkers();
   document.addEventListener("vms-marker", onMk);
+
+  // Mostra a câmera do alerta: seleciona o quadro dela ou a coloca no quadro selecionado
+  function focusCam(id) {
+    if (!state.cameras.some((c) => c.id === id)) { toast("Você não tem acesso a esta câmera"); return; }
+    const shown = LAYOUTS[v.layout].t.length;
+    let idx = v.cells.indexOf(id);
+    if (idx < 0 || idx >= shown) {
+      idx = v.cells[v.sel] ? -1 : v.sel;
+      if (idx < 0) for (let i = 0; i < shown; i++) if (!v.cells[i]) { idx = i; break; }
+      if (idx < 0) idx = v.sel;
+      dropTl(idx);
+      v.cells[idx] = id;
+    }
+    v.sel = idx;
+    if (v.max !== null) v.max = idx;
+    save();
+    renderGrid();
+    $$(".vtile", grid).forEach((t) => {
+      const on = +t.dataset.idx === idx;
+      t.classList.toggle("sel", on);
+      if (on) { t.classList.add("alert"); setTimeout(() => t.classList.remove("alert"), 3000); }
+    });
+  }
 
   // Abre a câmera do marcador neste mosaico e inicia a reprodução no horário salvo
   async function openMarker(m) {
@@ -1213,19 +1308,19 @@ routes["visualizacao"] = async (params) => {
 
   return {
     cleanup: () => {
-      stopStreams(); stopTour(); clearInterval(statusTimer);
+      stopStreams(); stopTour(); clearInterval(statusTimer); rail?.stop();
       document.removeEventListener("vms-event", onEv); document.removeEventListener("vms-marker", onMk);
       for (const k of Object.keys(tls)) dropTl(k);
       if (state.viewerApi?.openMarker === openMarker) state.viewerApi = null;
     },
     onHide: () => { stopStreams(); for (const t of Object.values(tls)) t.detach(); if (tourTimer) { stopTour(); v.resumeTour = true; } },
-    onShow: () => { renderGrid(); if (v.resumeTour) { v.resumeTour = false; startTour(); } },
+    onShow: () => { renderGrid(); rail?.refresh(); if (v.resumeTour) { v.resumeTour = false; startTour(); } },
   };
 };
 
 // ------------------------------------------------------------------ barra superior
-$("#brand").addEventListener("click", () => { if (!EXTRA_WINDOW) openModule("painel", new URLSearchParams(), true); });
-$("#new-tab").addEventListener("click", () => openModule("painel"));
+$("#brand").addEventListener("click", () => { if (!EXTRA_WINDOW) openModule(homeModule(), new URLSearchParams(), !simpleUI()); });
+$("#new-tab").addEventListener("click", () => openModule(homeModule()));
 $("#top-events").addEventListener("click", () => { state.unread = 0; updateBadge(); openModule("eventos", new URLSearchParams(), true); });
 $("#top-settings").addEventListener("click", () => openModule("sistema"));
 $("#top-stats").addEventListener("click", () => openModule("analytics"));

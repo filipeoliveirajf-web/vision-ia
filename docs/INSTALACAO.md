@@ -17,8 +17,10 @@ pasta de dados separada do programa, que é o que precisa de backup.
    logo depois da primeira inicialização.
 3. O serviço "Vision IA" inicia sozinho com o Windows. O atalho "Vision IA" abre o programa (janela
    própria, sem navegador).
-4. Estações de operação: instale `VisionIA-Cliente-Setup-1.3.0.exe`; o Cliente encontra o servidor
-   na rede sozinho (porta UDP 37020) ou aceita o endereço digitado.
+4. Estações de operação: instale `VisionIA-Cliente-Setup-<versão>.exe`; o Cliente encontra o servidor
+   na rede sozinho (porta UDP 37020) ou aceita o endereço digitado. Depois de configurada (um servidor
+   marcado para abrir sozinho, ou só um na lista), o atalho do Cliente abre direto o monitoramento; a
+   lista de servidores fica no menu Iniciar, em *Servidores do Vision IA Cliente*.
 
 Instalação silenciosa: `VisionIA-Servidor-Setup-1.3.0.exe /S /PASSWORD=SenhaForte2026 /PORT=8080`.
 

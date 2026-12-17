@@ -602,7 +602,8 @@ jobs:
           $reply = [Text.Encoding]::UTF8.GetString($udp.Receive([ref]$from)) | ConvertFrom-Json
           $reply | Out-Host
           if (-not $reply.server_id) { throw 'Servidor não respondeu à busca' }
-          # O programa abre (carrega o .NET e o Windows Forms) e continua aberto
+          # O programa abre (carrega o .NET e o Windows Forms) e continua aberto.
+          # Estação configurada (um servidor na lista): o atalho abre direto o monitoramento, sem a lista de servidores
           $env:VISIONIA_CLIENTE_TESTE = '1'
           $p = Start-Process -FilePath $exe -PassThru
           Start-Sleep 10
@@ -610,7 +611,19 @@ jobs:
           if (Test-Path $log) { Get-Content $log | Out-Host }
           if ($p.HasExited) { throw "Cliente fechou sozinho (código $($p.ExitCode))" }
           if (Test-Path $log) { throw 'Cliente registrou erro' }
+          $p.Refresh(); $titulo = $p.MainWindowTitle
+          Write-Host "Janela aberta pelo atalho: '$titulo'"
           Stop-Process -Id $p.Id -Force
+          # A lista de servidores continua disponível para quem instala (atalho "Servidores do Vision IA Cliente")
+          if (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Vision IA Cliente\Servidores do Vision IA Cliente.lnk")) { throw 'Atalho da lista de servidores não foi criado' }
+          $l = Start-Process -FilePath $exe -ArgumentList '--servidores' -PassThru
+          Start-Sleep 6
+          if (Test-Path $log) { Get-Content $log | Out-Host }
+          if ($l.HasExited) { throw "Cliente (--servidores) fechou sozinho (código $($l.ExitCode))" }
+          if (Test-Path $log) { throw 'Cliente registrou erro ao abrir a lista de servidores' }
+          $l.Refresh(); $lista = $l.MainWindowTitle
+          Write-Host "Janela aberta com --servidores: '$lista'"
+          Stop-Process -Id $l.Id -Force
           # O próprio Cliente lê a situação do servidor salvo e o encontra na rede
           $out = Join-Path $env:TEMP 'cliente-verificar.txt'
           Start-Process -Wait -FilePath $exe -ArgumentList '--verificar', $out
@@ -618,7 +631,13 @@ jobs:
           $txt = Get-Content $out -Raw
           if ($txt -notmatch 'salvo\t127\.0\.0\.1:8080\tno ar') { throw 'Cliente não leu a situação do servidor' }
           if ($txt -notmatch 'encontrado\t') { throw 'Cliente não encontrou o servidor na rede' }
-          Write-Host 'OK: Cliente instalado, abre, lê o servidor e o encontra na rede'
+          # Com a janela própria disponível, o atalho tem de ter aberto o monitoramento e o --servidores, a lista
+          if ($txt -match 'janela\t\d') {
+            if ($titulo -eq 'Vision IA Cliente') { throw 'O atalho abriu a lista de servidores em vez do monitoramento' }
+            if ($lista -and $lista -ne 'Vision IA Cliente') { throw "--servidores não abriu a lista de servidores (janela '$lista')" }
+            if (-not $titulo -or -not $lista) { Write-Host '::warning::O executor não informou o título das janelas do Cliente; conferido só que abrem sem erro' }
+          }
+          Write-Host 'OK: Cliente instalado, abre direto o monitoramento, mantém a lista de servidores, lê o servidor e o encontra na rede'
       - name: Testar a janela própria (sem navegador)
         shell: pwsh
         run: |

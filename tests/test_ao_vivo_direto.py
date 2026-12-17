@@ -219,12 +219,50 @@ def test_quadro_chave_do_fluxo_vira_jpeg():
             s._dispatch(chunk, np.frombuffer(chunk, np.uint8).reshape(-1, TS))
         assert s.key_seq >= 1
         assert s.keyframe() == (0, b"")                          # acabou de chegar: pode estar incompleto
+        assert 0 <= s.key_age() < 0.5
         s._key_t -= 1
         seq, ts = s.keyframe()
         assert seq == s.key_seq and ts[:TS] == s._psi[:TS]
         img = cv2.imdecode(np.frombuffer(keyframe_jpeg(ts), np.uint8), cv2.IMREAD_COLOR)
         assert img.shape[:2] == (240, 320), codec
     assert keyframe_jpeg(b"") is None and keyframe_jpeg(b"\x47" * 188 * 4) is None
+
+
+def test_miniatura_nao_para_com_quadro_chave_no_ritmo_do_painel(monkeypatch):
+    """Câmera com um quadro-chave por segundo e painel pedindo uma miniatura por segundo, no pior encaixe:
+    todo pedido chega logo depois de um quadro-chave. A miniatura tem de acompanhar, não ficar na imagem antiga."""
+    import numpy as np
+
+    from app import camera, stream
+    from app.stream import TS, MainStream
+
+    data = _ts("libx264")
+    s = MainStream(998, "rtsp://teste/ritmo", False)
+    assert s.key_age() is None and camera.CameraWorker._settled_keyframe(s) == (0, b"")   # sem vídeo: não espera
+
+    def novo_quadro_chave():
+        s._psi, s._gop = b"", []
+        for i in range(0, len(data) // TS * TS, TS * 64):
+            chunk = data[i:i + TS * 64]
+            s._dispatch(chunk, np.frombuffer(chunk, np.uint8).reshape(-1, TS))
+
+    vistos = []
+    for _ in range(3):
+        antes = s.key_seq
+        novo_quadro_chave()                                   # chegou agora (dentro do meio segundo de espera)
+        assert s.key_seq > antes and s.keyframe() == (0, b"")
+        t0 = time.monotonic()
+        seq, ts = camera.CameraWorker._settled_keyframe(s)
+        assert seq == s.key_seq and ts, "a miniatura desistiu do quadro-chave recém-chegado"
+        assert 0.3 < time.monotonic() - t0 < 1.5              # esperou o que faltava, e só isso
+        vistos.append(seq)
+    assert len(set(vistos)) == 3
+
+    # quadro-chave a cada menos de 0,5 s (nunca "assenta"): usa o mais recente em vez de nunca mostrar nada
+    monkeypatch.setattr(stream.time, "monotonic", lambda: s._key_t + 0.2)
+    monkeypatch.setattr(camera.time, "sleep", lambda _s: None)
+    seq, ts = camera.CameraWorker._settled_keyframe(s)
+    assert seq == s.key_seq and ts
 
 
 def test_broken_substream_falls_back_to_main(admin, full_license, tmp_path):

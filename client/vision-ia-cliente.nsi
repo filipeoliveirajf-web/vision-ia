@@ -161,6 +161,8 @@ Section "Vision IA Cliente" SecMain
 
   CreateDirectory "$SMPROGRAMS\${APP}"
   CreateShortcut "$SMPROGRAMS\${APP}\${APP}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\vision-ia.ico" 0 SW_SHOWNORMAL "" "Conectar aos servidores Vision IA"
+  ; Lista de servidores (adicionar, editar, remover): com a estação configurada, o atalho principal abre direto o monitoramento
+  CreateShortcut "$SMPROGRAMS\${APP}\Servidores do ${APP}.lnk" "$INSTDIR\${EXE}" "--servidores" "$INSTDIR\vision-ia.ico" 0 SW_SHOWNORMAL "" "Adicionar, editar e remover servidores Vision IA"
   CreateShortcut "$SMPROGRAMS\${APP}\Desinstalar ${APP}.lnk" "$INSTDIR\Desinstalar.exe"
   CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\vision-ia.ico" 0 SW_SHOWNORMAL "" "Conectar aos servidores Vision IA"
 

@@ -912,3 +912,75 @@ legend { color: var(--muted); font-size: 12px; padding: 0 6px; }
 .fc-result { padding: 10px 12px; border: 1px solid var(--border-2); border-radius: 8px; margin-top: 10px; }
 .fc-result.ok { border-color: rgba(63, 185, 80, .6); }
 @media (max-width: 900px) { .fc-mon { grid-template-columns: 1fr; } .fc-feed { position: static; max-height: none; } }
+
+/* ------------------------------------------------------------------ interface simples (tela do operador) */
+/* Menu em faixa estreita: três telas, ícone com o nome embaixo; o espaço vai para o vídeo */
+body.ui-simples #top-settings { display: none; }
+@media (min-width: 901px) {
+  body.ui-simples .shell, body.ui-simples .shell.collapsed { grid-template-columns: 104px minmax(0, 1fr); }
+  body.ui-simples .brand { padding: 12px 0; justify-content: center; }
+  body.ui-simples .brand-logo { display: none; }
+  body.ui-simples .brand-mark { display: block; }
+  body.ui-simples .sidenav { padding: 12px 8px; gap: 6px; }
+  body.ui-simples .nav-item, body.ui-simples .shell.collapsed .nav-item { flex-direction: column; justify-content: center; gap: 7px; padding: 13px 4px 11px; font-size: 11.5px; text-align: center; white-space: normal; line-height: 1.15; }
+  body.ui-simples .nav-item > span:not(.ico):not(.nav-badge) { display: block !important; }
+  body.ui-simples .nav-item .ico { width: 24px; height: 24px; }
+  body.ui-simples .nav-item.on::before { left: -8px; }
+  body.ui-simples .nav-item .nav-badge:not(.hidden) { display: block !important; position: absolute; top: 6px; right: 12px; margin: 0; }
+  body.ui-simples .side-foot { justify-content: center; padding: 8px 4px; text-align: center; }
+  body.ui-simples .side-collapse { display: none; }
+  body.ui-simples #side-version { display: block !important; font-size: 10px; }
+}
+
+/* Painel de alertas ao lado do mosaico */
+.viewer.has-rail { grid-template-columns: 270px minmax(0, 1fr) 320px; }
+.viewer.has-rail.rail-closed { grid-template-columns: 270px minmax(0, 1fr) 54px; }
+.alert-rail { background: var(--bg-2); border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.ar-head { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-bottom: 1px solid var(--border); flex: 0 0 auto; }
+.ar-toggle { position: relative; padding: 7px; border-radius: 9px; background: var(--panel); border: 1px solid var(--border); color: var(--text); flex: 0 0 auto; }
+.ar-toggle .ico { width: 18px; height: 18px; display: block; }
+.ar-count { position: absolute; top: -7px; right: -9px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px; background: var(--accent); color: #fff; font-size: 11px; line-height: 18px; text-align: center; }
+.ar-count.alta { background: var(--danger); }
+.ar-title { display: grid; min-width: 0; line-height: 1.25; }
+.ar-title h3 { margin: 0; font-size: 14px; }
+.ar-title small { color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ar-list { flex: 1; min-height: 0; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.ar-item { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 10px; padding: 8px; border-radius: 10px; background: var(--panel); border: 1px solid var(--border); border-left: 3px solid var(--accent); cursor: pointer; flex: 0 0 auto; }
+.ar-item:hover, .ar-item:focus-visible { background: var(--panel-2); border-color: var(--border-2); border-left-color: var(--accent); outline: none; }
+.ar-item.p-alta, .ar-item.p-critica, .ar-item.p-alta:hover, .ar-item.p-critica:hover { border-left-color: var(--danger); }
+.ar-item.p-media, .ar-item.p-media:hover { border-left-color: var(--warn); }
+.ar-item > img, .ar-ico { width: 78px; height: 56px; border-radius: 6px; object-fit: cover; background: var(--video-bg); }
+.ar-ico { display: grid; place-items: center; color: var(--muted); }
+.ar-ico .ico { width: 20px; height: 20px; }
+.ar-text { min-width: 0; display: grid; gap: 2px; align-content: start; }
+.ar-text b { font-size: 12.5px; font-weight: 600; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ar-text small { color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ar-meta { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-top: 2px; min-height: 24px; }
+.ar-meta .badge { font-size: 10.5px; padding: 0 6px; }
+.ar-cam { margin-left: auto; padding: 3px 7px; border-radius: 7px; background: var(--panel-2); border: 1px solid var(--border-2); color: var(--text); }
+.ar-cam:hover { background: var(--accent-soft); border-color: var(--accent); }
+.ar-cam .ico { width: 15px; height: 15px; display: block; }
+.ar-item.novo { animation: ar-novo 2.6s ease-out 1; }
+@keyframes ar-novo { 0% { box-shadow: 0 0 0 2px var(--accent); background: var(--accent-soft); } 100% { box-shadow: 0 0 0 0 transparent; } }
+@media (prefers-reduced-motion: reduce) { .ar-item.novo { animation: none; } }
+.ar-empty { margin: 28px 8px; text-align: center; color: var(--muted); font-size: 13px; display: grid; gap: 6px; justify-items: center; }
+.ar-empty .ico { width: 26px; height: 26px; opacity: .6; }
+.ar-empty small { font-size: 11.5px; }
+.ar-more { margin: 4px 0; text-align: center; color: var(--muted); font-size: 11.5px; }
+.ar-all { margin: 8px; flex: 0 0 auto; }
+.rail-closed .ar-title, .rail-closed .ar-list, .rail-closed .ar-all { display: none; }
+.rail-closed .ar-head { justify-content: center; padding: 10px 0; border-bottom: 0; }
+/* As notificações do canto não cobrem o painel de alertas */
+body:has(.tab-panel:not(.hidden) .viewer.has-rail:not(.rail-closed)) .notifs { right: 332px; }
+body:has(.tab-panel:not(.hidden) .viewer.has-rail.rail-closed) .notifs { right: 66px; }
+@media (max-width: 1400px) {
+  .viewer.has-rail { grid-template-columns: 240px minmax(0, 1fr) 284px; }
+  .viewer.has-rail.rail-closed { grid-template-columns: 240px minmax(0, 1fr) 54px; }
+  body:has(.tab-panel:not(.hidden) .viewer.has-rail:not(.rail-closed)) .notifs { right: 296px; }
+}
+@media (max-width: 900px) {
+  .viewer.has-rail, .viewer.has-rail.rail-closed { grid-template-columns: 1fr; grid-template-rows: auto 1fr auto; }
+  .alert-rail { max-height: 34vh; border-left: 0; border-top: 1px solid var(--border); }
+  .rail-closed .ar-head { justify-content: flex-start; padding: 8px 12px; }
+  body:has(.tab-panel:not(.hidden) .viewer.has-rail) .notifs { right: 12px; }
+}

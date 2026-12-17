@@ -134,3 +134,61 @@ def test_auditoria_e_perfil_removido_vira_leitura(app_client, pf):
     acesso.invalidate_roles()
     login(app_client, "efemero", PW)
     assert app_client.get("/api/me").json()["perms"] == sorted(acesso.ROLES["leitura"]["perms"])
+
+
+def test_interface_simples_do_operador(app_client, pf):
+    """O operador entra na tela simples; o perfil define o padrão e o cadastro do usuário pode fixar outra."""
+    from app import acesso
+    login(app_client, *ADMIN)
+    roles = {x["id"]: x for x in app_client.get("/api/roles").json()["roles"]}
+    assert roles["operador"]["interface"] == "simples"
+    assert all(roles[k]["interface"] == "completa" for k in ("superadmin", "admin_empresa", "supervisor", "leitura"))
+    u = new_user(app_client, "op_tela", "operador")
+    row = next(x for x in app_client.get("/api/users").json() if x["id"] == u["id"])
+    assert row["interface"] == "" and row["interface_efetiva"] == "simples"
+    login(app_client, "op_tela", PW)
+    me = app_client.get("/api/me").json()
+    assert me["interface"] == "simples"
+    # a tela simples não tira permissão: a API continua valendo pelo perfil
+    assert "playback.view" in me["perms"] and app_client.get("/api/cameras").status_code == 200
+    assert app_client.get("/api/users").status_code == 403
+
+    # o administrador fixa a interface completa só para este operador, e depois devolve ao padrão do perfil
+    login(app_client, *ADMIN)
+    r = app_client.put(f"/api/users/{u['id']}", json={"role": "operador", "interface": "completa"})
+    assert r.status_code == 200 and r.json()["interface_efetiva"] == "completa", r.text
+    # alteração que não fala de interface (versão anterior do Cliente) não mexe nela
+    r = app_client.put(f"/api/users/{u['id']}", json={"role": "operador", "full_name": "Operador da tela"})
+    assert r.json()["interface"] == "completa"
+    login(app_client, "op_tela", PW)
+    assert app_client.get("/api/me").json()["interface"] == "completa"
+    login(app_client, *ADMIN)
+    r = app_client.put(f"/api/users/{u['id']}", json={"role": "operador", "interface": ""})
+    assert r.json()["interface"] == "" and r.json()["interface_efetiva"] == "simples"
+    assert app_client.put(f"/api/users/{u['id']}", json={"role": "operador", "interface": "outra"}).status_code == 422
+
+    # perfil próprio com a tela simples; a cópia leva a escolha; desmarcar vale na hora
+    r = _create(app_client, "Vigia noturno", ["live.view", "events.view", "events.handle"], interface="simples")
+    assert r.status_code == 200 and r.json()["interface"] == "simples", r.text
+    rid = r.json()["id"]
+    new_user(app_client, "vigia_n", rid)
+    login(app_client, "vigia_n", PW)
+    assert app_client.get("/api/me").json()["interface"] == "simples"
+    login(app_client, *ADMIN)
+    dup = app_client.post(f"/api/roles/{rid}/duplicate").json()
+    assert dup["interface"] == "simples"
+    assert app_client.post("/api/roles/operador/duplicate").json()["interface"] == "simples"
+    r = app_client.put(f"/api/roles/{rid}", json={"name": "Vigia noturno", "perms": ["live.view", "events.view"]})
+    assert r.json()["interface"] == "completa"
+    login(app_client, "vigia_n", PW)
+    assert app_client.get("/api/me").json()["interface"] == "completa"
+
+    # quem administra nunca fica preso na tela simples, mesmo que o cadastro peça
+    login(app_client, *ADMIN)
+    adm = next(x for x in app_client.get("/api/users").json() if x["username"] == "adm_pf")
+    r = app_client.put(f"/api/users/{adm['id']}", json={"role": "admin_empresa", "interface": "simples"})
+    assert r.json()["interface"] == "simples" and r.json()["interface_efetiva"] == "completa"
+    assert acesso.user_interface({"role": "superadmin", "interface": "simples"}) == "completa"
+    assert acesso.user_interface({"role": "leitura", "interface": "simples"}) == "simples"
+    assert acesso.user_interface({"role": "operador", "perm_grant": '["users.manage"]'}) == "completa"
+    assert acesso.clean_interface(" Simples ") == "simples" and acesso.clean_interface("x") == ""

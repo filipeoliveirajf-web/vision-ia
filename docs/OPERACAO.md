@@ -167,6 +167,39 @@ próprios da instalação.
 - Perfil em uso não pode ser excluído (troque o perfil dos usuários antes). Tudo é registrado na auditoria
   (perfil criado, alterado com permissões liberadas/removidas e usuários afetados, excluído).
 
+## Interface simples do operador (1.3.1)
+
+O perfil **Operador de CFTV** abre numa tela enxuta, feita para vigiar e atender:
+
+- **Menu com três telas:** Monitoramento, Eventos e Reprodução. *Minha conta* (trocar a senha) abre clicando no nome,
+  no alto. Não aparecem o Dashboard, os módulos de IA, os cadastros nem a engrenagem de Configurações; digitar o
+  endereço de uma dessas telas leva de volta ao Monitoramento.
+- **Painel de alertas** à direita do mosaico: alertas abertos (a mesma fila de atendimento da tela Eventos), os mais
+  graves primeiro. Clique no alerta para abrir o atendimento (comentar, mudar a situação, ver a gravação). O botão do
+  olho mostra a câmera do alerta no mosaico. O sino do painel recolhe e reabre a lista; o número é a quantidade de
+  alertas abertos (vermelho quando há algum de prioridade alta).
+- **Barra do mosaico** sem as opções técnicas (*Vídeo direto* e desenho de mosaico próprio). Formatos de mosaico,
+  favoritos, tour, PTZ, *Nova janela* e *Tela cheia* continuam.
+- **Em tela cheia** os alertas continuam aparecendo sobre o mosaico.
+
+Quem decide a interface de cada pessoa é o administrador, em **Usuários**:
+
+- no **perfil próprio**, a caixa *Interface simples do operador* (o perfil padrão Operador de CFTV já vem marcado;
+  duplicar um perfil leva a escolha junto);
+- no **cadastro do usuário**, o campo *Interface*: *Conforme o perfil*, *Simples (operador)* ou *Completa*. A lista de
+  usuários mostra o selo *tela simples*.
+
+A interface simples **não muda as permissões**: o que o usuário pode fazer continua definido pelo perfil e conferido
+no servidor. Para restringir de verdade o acesso (por exemplo, tirar a reprodução), ajuste as permissões. Quem tem
+permissão de administrar usuários, perfis, licença ou o servidor usa sempre a interface completa.
+
+As preferências de alerta (quais eventos abrem pop-up, som, volume) valem **por computador** e ficam em
+*Configurações*, que o operador não vê: o administrador entra uma vez na estação e ajusta.
+
+**Vision IA Cliente na estação do operador.** Com um servidor marcado para abrir sozinho (ou só um servidor na
+lista), o atalho do Cliente abre direto o monitoramento. A lista de servidores fica no menu Iniciar, em *Servidores
+do Vision IA Cliente*, e no botão *Servidores* da tela de espera, quando o servidor não responde.
+
 ## Cercas e analíticos (regras por câmera)
 
 Menu **Cercas e analíticos**. Em cima, as categorias: *Cercas virtuais*, *Linhas e contagem* (Vision Flow), *Placas* (Vision LPR), *Rostos* (Vision Face) e *Detecção geral*. À esquerda, as câmeras (busca, filtro ligadas/desligadas e interruptor). No centro, a imagem da câmera (atualiza sozinha enquanto *Ao vivo* está marcado) onde se desenha. À direita, os parâmetros. Embaixo, **Regras ativas** (todas as câmeras) e **Histórico de disparos**.

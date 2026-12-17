@@ -176,7 +176,7 @@ routes["usuarios"] = async () => {
   };
   $("#ul", el).innerHTML = table([
     ["username", "Usuário", (v, u) => `<b>${esc(v)}</b>${u.id === state.user.id ? ' <small class="muted">(você)</small>' : ""}<br><small class="muted">${esc(u.full_name || "")}</small>`],
-    ["role", "Perfil", (v, u) => `<span class="badge">${esc(roleName[v] || v)}</span>${(u.perm_grant?.length || u.perm_deny?.length) ? ' <span class="badge warn" title="Tem permissões individuais">ajustado</span>' : ""}`],
+    ["role", "Perfil", (v, u) => `<span class="badge">${esc(roleName[v] || v)}</span>${(u.perm_grant?.length || u.perm_deny?.length) ? ' <span class="badge warn" title="Tem permissões individuais">ajustado</span>' : ""}${u.interface_efetiva === "simples" ? ' <span class="badge" title="Interface simples: só Monitoramento com os alertas, Eventos e Reprodução">tela simples</span>' : ""}`],
     ...(state.user.superadmin ? [["company_id", "Empresa", (v) => esc(compName[v] || (v ? `#${v}` : "—"))]] : []),
     ["scope", "Acesso a câmeras", (v) => esc(scopeText(v))],
     ["active", "Situação", (v, u) => (v ? `<span class="badge ok">ativo</span>` : `<span class="badge">inativo</span>`) + (u.mfa_enabled ? ' <span class="badge">2 etapas</span>' : "") + (u.must_change ? ' <span class="badge warn">trocar senha</span>' : "")],
@@ -199,6 +199,8 @@ routes["usuarios"] = async () => {
         <div class="row">${u.id ? "" : `<label>Usuário<input name="username" required pattern="[A-Za-z0-9._@\\-]+" autocomplete="off"></label>`}
           <label>Nome completo<input name="full_name" value="${esc(u.full_name || "")}"></label><label>E-mail<input name="email" type="email" value="${esc(u.email || "")}"></label></div>
         <div class="row"><label>Perfil<select name="role">${roleOptions(u.role || "operador")}</select></label>
+          <label title="Simples: só Monitoramento com os alertas ao lado, Eventos e Reprodução, sem telas de configuração. Não muda as permissões.">Interface<select name="interface">
+            <option value="">Conforme o perfil</option><option value="simples" ${u.interface === "simples" ? "selected" : ""}>Simples (operador)</option><option value="completa" ${u.interface === "completa" ? "selected" : ""}>Completa</option></select></label>
           ${state.user.superadmin && comps.length ? `<label>Empresa<select name="company_id">${comps.map((c) => `<option value="${c.id}" ${c.id === u.company_id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>` : ""}
           ${u.id ? `<label class="inline"><input type="checkbox" name="active" ${u.active ? "checked" : ""}> Ativo</label>` : `<label>Senha (vazio = gerar temporária)<input name="password" type="password" autocomplete="new-password"></label>`}</div>
         <fieldset><legend>Câmeras que pode ver (vazio = todas da empresa)</legend>
@@ -208,8 +210,11 @@ routes["usuarios"] = async () => {
         </fieldset>
         <details class="pf-user" ${(u.perm_grant?.length || u.perm_deny?.length) ? "open" : ""}><summary>Permissões individuais <small class="muted" id="pf-ex"></small></summary>
           <p class="muted"><small>Parte do perfil escolhido. Marque ou desmarque para liberar ou bloquear algo só para este usuário.</small></p><div id="pf-up"></div></details>
+        <p class="muted" style="margin:0"><small>Interface simples: o usuário vê só Monitoramento (com os alertas ao lado), Eventos e Reprodução. Quem administra usuários, perfis, licença ou o servidor usa sempre a completa.</small></p>
         <button class="primary">Salvar</button></form>`);
     const roleOf = (id) => roles.find((r) => r.id === id);
+    const ifaceHint = () => { $("select[name=interface] option", body).textContent = `Conforme o perfil (${roleOf($("select[name=role]", body).value)?.interface === "simples" ? "simples" : "completa"})`; };
+    ifaceHint();
     const mineSet = state.user.superadmin ? null : new Set(rolesInfo.mine);
     let baseSet = new Set(roleOf(u.role || "operador")?.perms || []);
     const eff = new Set([...baseSet].filter((p) => !(u.perm_deny || []).includes(p)));
@@ -223,13 +228,13 @@ routes["usuarios"] = async () => {
     paintPerms();
     $("select[name=role]", body).addEventListener("change", (e) => {
       baseSet = new Set(roleOf(e.target.value)?.perms || []);
-      eff.clear(); baseSet.forEach((p) => eff.add(p)); paintPerms();
+      eff.clear(); baseSet.forEach((p) => eff.add(p)); paintPerms(); ifaceHint();
     });
     $("#uf", body).addEventListener("submit", async (e) => {
       e.preventDefault();
       const f = e.target;
       const multi = (n) => [...f[n].selectedOptions].map((o) => o.value);
-      const b = { full_name: f.full_name.value, email: f.email.value, role: f.role.value,
+      const b = { full_name: f.full_name.value, email: f.email.value, role: f.role.value, interface: f.interface.value,
         scope: { sectors: multi("sectors"), units: multi("units").map(Number), cameras: multi("cameras").map(Number) } };
       if (f.company_id) b.company_id = Number(f.company_id.value);
       b.perm_grant = f.role.value === "superadmin" ? [] : [...eff].filter((p) => !baseSet.has(p));

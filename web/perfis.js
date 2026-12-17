@@ -49,7 +49,7 @@ function perfisPanel(info, reload) {
     manage ? `<button class="primary" id="pf-new" style="margin-left:auto">Novo perfil</button>` : "");
 
   const rows = roles.map((r) => `<div class="pf-row" data-id="${esc(r.id)}">
-      <div class="pf-main"><b>${esc(r.name)}</b> ${r.builtin ? '<span class="badge">Padrão</span>' : '<span class="badge ok">Personalizado</span>'}
+      <div class="pf-main"><b>${esc(r.name)}</b> ${r.builtin ? '<span class="badge">Padrão</span>' : '<span class="badge ok">Personalizado</span>'}${r.interface === "simples" ? ' <span class="badge" title="Quem usa este perfil vê só Monitoramento com os alertas, Eventos e Reprodução">Tela simples</span>' : ""}
         <div class="muted"><small>${esc(r.description || "")}</small></div></div>
       <div class="pf-meta"><span>${r.perms.length} permissões</span><span>${r.users} usuário(s)</span></div>
       <div class="pf-act"><button data-act="open">${r.builtin || !manage ? "Ver" : "Editar"}</button>
@@ -66,6 +66,7 @@ function perfisPanel(info, reload) {
         <div class="row"><label>Nome do perfil<input name="name" required maxlength="60" value="${esc(role?.name || "")}" ${ro ? "disabled" : ""}></label>
           ${isNew ? `<label>Começar a partir de<select name="base"><option value="">Em branco</option>${roles.map((r) => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join("")}</select></label>` : ""}</div>
         <label>Descrição<input name="description" maxlength="240" value="${esc(role?.description || "")}" ${ro ? "disabled" : ""} placeholder="Para que serve este perfil"></label>
+        <label class="inline" title="Não muda as permissões: muda só o que a tela mostra. No cadastro de cada usuário dá para fixar a simples ou a completa."><input type="checkbox" name="simples" ${role?.interface === "simples" ? "checked" : ""} ${ro ? "disabled" : ""}> Interface simples do operador: só Monitoramento com os alertas ao lado, Eventos e Reprodução</label>
         ${role?.builtin ? `<div class="notice">Perfil padrão: não pode ser alterado. Use <b>Duplicar</b> para criar uma versão personalizada.</div>` : ""}
         ${!ro && mine ? `<div class="muted"><small>Você só pode marcar permissões que você mesmo possui.</small></div>` : ""}
         <div id="pf-perms"></div>
@@ -78,13 +79,14 @@ function perfisPanel(info, reload) {
       checked.clear();
       const b = roles.find((r) => r.id === base.value);
       (b?.perms || []).filter((p) => !mine || mine.has(p)).filter((p) => p !== "companies.manage").forEach((p) => checked.add(p));
+      $("input[name=simples]", body).checked = b?.interface === "simples";
       ed.redraw();
     });
     if (ro) return;
     $("#pf-form", body).addEventListener("submit", async (e) => {
       e.preventDefault();
       const f = e.target;
-      const payload = { name: f.name.value.trim(), description: f.description.value.trim(), perms: [...checked].sort(), base: f.base?.value || null };
+      const payload = { name: f.name.value.trim(), description: f.description.value.trim(), perms: [...checked].sort(), base: f.base?.value || null, interface: f.simples.checked ? "simples" : "" };
       if (!payload.perms.length && !confirm("Este perfil não terá nenhuma permissão. Salvar assim mesmo?")) return;
       try {
         if (role) await api(`/api/roles/${encodeURIComponent(role.id)}`, { method: "PUT", body: payload });

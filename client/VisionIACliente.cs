@@ -561,7 +561,8 @@ namespace VisionIA
             catch (Exception) { }
             var sub = new Label
             {
-                Text = "Servidores de monitoramento deste computador. Dê dois cliques (ou Conectar) para abrir. Marque a caixa para abrir sozinho ao entrar no Windows.",
+                Text = "Servidores de monitoramento deste computador. Dê dois cliques (ou Conectar) para abrir. Marque a caixa para abrir sozinho ao entrar no Windows. " +
+                       "Com um servidor marcado (ou só um na lista), o atalho do Vision IA Cliente abre direto o monitoramento; esta lista fica no menu Iniciar, em Servidores do Vision IA Cliente.",
                 AutoSize = true, MaximumSize = new Size(780, 0), ForeColor = Theme.Muted, Margin = new Padding(0, 0, 0, 12)
             };
             var top = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true, Margin = new Padding(0) };
@@ -954,16 +955,36 @@ namespace VisionIA
                 if (ctx.Count > 0) Application.Run(ctx);
                 return;
             }
-            if (args.Contains("--auto"))
+            if (!args.Contains("--servidores"))
             {
-                // Ao entrar no Windows: abre os servidores marcados (cada janela espera o seu servidor ligar)
-                foreach (var s in Store.Load().Where(s => s.Auto)) { PrepareTls(s); OpenServer(s, full); }
+                // Estação já configurada: o atalho abre direto o monitoramento, sem passar pela lista de servidores.
+                // Abre os servidores marcados (cada janela espera o seu servidor ligar) ou, sem nenhum marcado,
+                // o único servidor da lista. Ao entrar no Windows (--auto) valem só os marcados.
+                // A lista (adicionar, editar, remover) é de quem instala: atalho "Servidores do Vision IA Cliente"
+                // (--servidores) ou o botão "Servidores" da tela de espera, quando o servidor não responde.
+                var saved = Store.Load();
+                var toOpen = saved.Where(s => s.Auto).ToList();
+                if (toOpen.Count == 0 && saved.Count == 1 && !args.Contains("--auto")) toOpen = saved;
+                foreach (var s in toOpen) { PrepareTls(s); OpenServer(s, full); }
                 if (ctx.Count > 0) { Application.Run(ctx); return; }
             }
-            var main = new MainForm();
-            ctx.Track(main);
-            main.Show();
+            ShowServerList();
             Application.Run(ctx);
+        }
+
+        // Lista de servidores: uma só, mesmo se pedida mais de uma vez (atalho, tela de espera)
+        static MainForm listForm;
+        public static void ShowServerList()
+        {
+            if (listForm != null && !listForm.IsDisposed)
+            {
+                if (listForm.WindowState == FormWindowState.Minimized) listForm.WindowState = FormWindowState.Normal;
+                listForm.Activate();
+                return;
+            }
+            listForm = new MainForm();
+            AppContext.Current.Track(listForm);
+            listForm.Show();
         }
 
         // Teste automático da janela: abre o servidor, entra com o usuário de teste, fotografa a tela

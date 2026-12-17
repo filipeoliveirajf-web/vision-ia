@@ -106,6 +106,7 @@ namespace VisionIA
         public bool IsMain { get { return newWindow == null; } }
         readonly WebView2 web = new WebView2();
         readonly Label wait = new Label();
+        readonly Button servers = Theme.Btn("Servidores…");
         readonly Timer retry = new Timer { Interval = 4000 };
         readonly bool startFull;
         CoreWebView2NewWindowRequestedEventArgs newWindow;
@@ -153,6 +154,12 @@ namespace VisionIA
             wait.ForeColor = Theme.Muted;
             wait.Font = new Font("Segoe UI", 13f);
             wait.Text = "Abrindo " + s.Title + "…";
+            // Servidor fora do ar ou bloqueado: a lista de servidores fica a um clique, na própria tela de espera
+            servers.Visible = false;
+            servers.Margin = new Padding(0);
+            servers.Click += (o, e) => MainForm.ShowServerList();
+            wait.Controls.Add(servers);
+            wait.Resize += (o, e) => servers.Location = new Point(Math.Max(0, wait.ClientSize.Width - servers.Width - 24), Math.Max(0, wait.ClientSize.Height - servers.Height - 24));
             web.Dock = DockStyle.Fill;
             web.DefaultBackgroundColor = Theme.Bg;
             web.Visible = false;
@@ -175,6 +182,7 @@ namespace VisionIA
             {
                 if (deferral != null) { deferral.Complete(); deferral = null; }
                 wait.Text = "Não foi possível abrir a janela do Vision IA:\n" + ex.Message;
+                servers.Visible = IsMain;
                 if (Loaded != null) Loaded(this, false);
                 return;
             }
@@ -272,9 +280,10 @@ namespace VisionIA
             if (!IsMain) return;
             retry.Stop();
             offline = false;
-            wait.Text = why + "\n\nFeche esta janela e conecte pela lista de servidores do Vision IA Cliente para conferir o certificado " +
+            wait.Text = why + "\n\nFeche esta janela e conecte pela lista de servidores do Vision IA Cliente (botão Servidores) para conferir o certificado " +
                         "com o administrador (Manutenção → Rede, no servidor).";
             wait.ForeColor = Theme.Bad;
+            servers.Visible = true;
             wait.Visible = true;
             web.Visible = false;
         }
@@ -299,6 +308,7 @@ namespace VisionIA
             if (!IsMain) return; // janelas extras: a principal cuida de reconectar
             offline = true;
             wait.Text = why + "\n\nTentando de novo sozinho. Confira se o computador servidor está ligado e na rede.";
+            servers.Visible = true;
             wait.Visible = true;
             web.Visible = false;
             retry.Start();

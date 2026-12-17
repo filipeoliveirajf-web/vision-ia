@@ -58,7 +58,7 @@ def _out(role_id: str, r: dict) -> dict:
         extra = {"base": row.get("base"), "created_by": row.get("created_by"), "updated_at": row.get("updated_at")}
     return {"id": role_id, "name": r["name"], "perms": sorted(r["perms"]), "builtin": not custom,
             "description": r.get("description") or BUILTIN_DESC.get(role_id, ""), "users": _users_using(role_id),
-            **extra}
+            "interface": "simples" if r.get("interface") == "simples" else "completa", **extra}
 
 
 BUILTIN_DESC = {
@@ -111,6 +111,7 @@ class RoleIn(BaseModel):
     description: str = Field("", max_length=240)
     perms: list[str] = []
     base: str | None = None
+    interface: str = Field("", pattern=r"^(|simples|completa)$")     # "simples" = tela do operador
 
 
 def _name_free(name: str, exclude: int | None = None):
@@ -126,10 +127,10 @@ def create_role(body: RoleIn, ctx=need("roles.manage")):
     _name_free(name)
     perms = _clean_perms(ctx, body.perms)
     company = None if ctx.superadmin else ctx.company_id     # perfil da empresa de quem cria
-    rid = db.execute("INSERT INTO perfis (name, description, perms, base, created_at, created_by, company_id) "
-                     "VALUES (?,?,?,?,?,?,?)",
+    rid = db.execute("INSERT INTO perfis (name, description, perms, base, created_at, created_by, company_id, "
+                     "interface) VALUES (?,?,?,?,?,?,?,?)",
                      (name, body.description.strip(), json.dumps(sorted(perms)), body.base, time.time(),
-                      ctx.username, company))
+                      ctx.username, company, "simples" if body.interface == "simples" else None))
     acesso.invalidate_roles()
     auditoria.log_action(ctx, "perfil_criado", name, {"permissoes": len(perms), "base": body.base})
     return _out(acesso.CUSTOM_PREFIX + str(rid), acesso.get_role(acesso.CUSTOM_PREFIX + str(rid)))
@@ -162,11 +163,13 @@ def update_role(role_id: str, body: RoleIn, ctx=need("roles.manage")):
         # mexer num perfil que tem permissões acima das suas também seria escalada
         if set(old["perms"]) - ctx.perms:
             raise HTTPException(403, "Este perfil tem permissões que você não possui")
-    db.execute("UPDATE perfis SET name=?, description=?, perms=?, updated_at=?, updated_by=? WHERE id=?",
-               (name, body.description.strip(), json.dumps(sorted(new)), time.time(), ctx.username, rid))
+    db.execute("UPDATE perfis SET name=?, description=?, perms=?, updated_at=?, updated_by=?, interface=? WHERE id=?",
+               (name, body.description.strip(), json.dumps(sorted(new)), time.time(), ctx.username,
+                "simples" if body.interface == "simples" else None, rid))
     acesso.invalidate_roles()
     auditoria.log_action(ctx, "perfil_alterado", name, {
         "liberadas": sorted(new - old["perms"]), "removidas": sorted(old["perms"] - new),
+        "interface": "simples" if body.interface == "simples" else "completa",
         "usuarios_afetados": _users_using(role_id)})
     return _out(role_id, acesso.get_role(role_id))
 
@@ -198,4 +201,5 @@ def duplicate_role(role_id: str, ctx=need("roles.manage")):
             any(v["name"].lower() == name.lower() for v in acesso.ROLES.values()):
         name, n = f"{base} {n}", n + 1
     return create_role(RoleIn(name=name, description=src.get("description") or BUILTIN_DESC.get(role_id, ""),
-                              perms=sorted(perms), base=role_id), ctx)
+                              perms=sorted(perms), base=role_id,
+                              interface="simples" if src.get("interface") == "simples" else ""), ctx)

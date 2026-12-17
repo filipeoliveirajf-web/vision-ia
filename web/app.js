@@ -48,6 +48,9 @@ function today() { const d = new Date(); return `${d.getFullYear()}-${String(d.g
 // Permissões do perfil (o servidor confere de novo em cada chamada)
 function can(perm) { return !!state.user?.perms?.includes(perm); }
 function unlicensed(perm) { return !!state.user?.perms_unlicensed?.includes(perm); }
+// Interface simples (tela do operador): só Monitoramento com os alertas, Eventos e Reprodução.
+// Quem decide é o servidor, pelo perfil ou pelo cadastro do usuário (/api/me → interface).
+function simpleUI() { return state.user?.interface === "simples"; }
 function companyParam() { return state.company ? `empresa=${state.company}` : ""; }
 
 async function api(path, opts = {}) {
@@ -140,6 +143,7 @@ async function boot() {
   if (typeof licenseBanner === "function") licenseBanner();
   $("#user-avatar").textContent = (state.user.username || "?").slice(0, 1).toUpperCase();
   $("#sidenav").innerHTML = ""; // o menu depende do perfil do usuário
+  document.body.classList.toggle("ui-simples", simpleUI());
   $("#login").classList.add("hidden");
   $("#shell").classList.remove("hidden");
   try {

@@ -7,8 +7,37 @@ bibliotecas sem vulnerabilidades conhecidas, registros do servidor no Windows). 
 
 **Como atualizar:** execute o instalador completo `VisionIA-Servidor-Setup-1.3.1.exe` por cima da instalação (a
 partir de qualquer versão). Quem já está na 1.3.0 também pode usar o pacote de atualização offline (`.vupd`) gerado
-pelo fornecedor. O Vision IA Cliente das estações não mudou de função; atualize para manter a mesma versão.
+pelo fornecedor. Atualize também o Vision IA Cliente das estações (`VisionIA-Cliente-Setup-1.3.1.exe`): ele passa a
+abrir direto o monitoramento.
 
+### Tela do operador
+
+- **Interface simples para o operador.** Quem usa o perfil **Operador de CFTV** passa a ver só o que precisa para
+  vigiar e atender: **Monitoramento**, **Eventos** e **Reprodução**, num menu estreito que deixa a tela para o vídeo.
+  Saem da tela dele o Dashboard, os módulos de IA, os cadastros e a engrenagem de Configurações. As permissões não
+  mudam: muda só o que a tela mostra.
+- **Alertas ao lado do mosaico.** No Monitoramento do operador, um painel à direita lista os alertas abertos, os mais
+  graves primeiro, com foto, câmera e horário. Um clique abre o atendimento; o botão do olho traz a câmera do alerta
+  para o mosaico. O alerta novo entra na hora e sai quando alguém atende. O painel recolhe para dar mais espaço ao vídeo.
+- **Alertas também em tela cheia.** Com o mosaico em tela cheia, o pop-up de alerta, as notificações e a janela de
+  atendimento não apareciam (ficavam atrás do vídeo). Agora acompanham o mosaico. Vale para todos os perfis.
+- **Quem define a interface.** Em *Usuários*, cada perfil próprio pode marcar **Interface simples do operador**, e o
+  cadastro de cada usuário tem o campo **Interface** (*Conforme o perfil*, *Simples* ou *Completa*). Para devolver a
+  tela antiga a um operador, escolha *Completa* no cadastro dele. Quem administra usuários, perfis, licença ou o
+  servidor usa sempre a completa.
+- **Alertas sonoros e pop-ups são do computador, não do operador.** As preferências de alerta continuam em
+  *Configurações* e valem para a estação: o administrador entra uma vez naquele computador e ajusta.
+- **Vision IA Cliente abre direto o monitoramento.** Com a estação configurada (um servidor marcado para abrir
+  sozinho, ou só um servidor na lista), o atalho do Cliente abre a tela do servidor sem passar pela lista de
+  servidores. A lista (adicionar, editar, remover) fica no menu Iniciar, em **Servidores do Vision IA Cliente**, e no
+  botão **Servidores** da tela de espera quando o servidor não responde.
+
+### Servidor
+
+- **Miniaturas do Dashboard que paravam de atualizar — correção.** Com a câmera mandando um quadro-chave por segundo
+  (configuração comum), o pedido de miniatura do painel, que também é de um por segundo, podia cair sempre no meio
+  segundo em que o quadro-chave ainda não é usado. A miniatura ficava parada na imagem antiga por dezenas de
+  segundos. Agora o pedido espera o quadro-chave ficar pronto (no máximo meio segundo).
 - **O Windows não suspende mais por inatividade com o servidor no ar.** Um computador suspenso para de gravar e de
   atender as estações. Agora o servidor pede ao Windows para ficar acordado enquanto roda (aparece em *Painel do
   servidor > Serviços internos > Suspensão do Windows*). Não impede a suspensão pedida por alguém (menu Iniciar, botão

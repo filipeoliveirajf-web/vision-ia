@@ -450,6 +450,9 @@ CREATE TABLE IF NOT EXISTS face_models (
 
 # Colunas adicionadas depois da primeira versão (atualização automática do banco)
 MIGRATIONS = [
+    # 1.3.1: interface do usuário ("simples" = tela do operador; vazio = a do perfil) e a padrão de cada perfil
+    ("users", "interface", "TEXT"),
+    ("perfis", "interface", "TEXT"),
     # 1.1.1: perfis próprios por empresa (NULL = perfil do servidor, criado pelo superadministrador)
     ("perfis", "company_id", "INTEGER"),
     # 0.18: exceções de permissão por usuário (liberar / bloquear além do perfil)

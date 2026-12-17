@@ -464,6 +464,24 @@ class CameraWorker:
 
     THUMB_INTERVAL = 2.0  # no máximo uma miniatura nova a cada 2 s por câmera
 
+    @staticmethod
+    def _settled_keyframe(src) -> tuple[int, bytes]:
+        """Quadro-chave inteiro para a miniatura, esperando o que acabou de chegar em vez de desistir.
+
+        O quadro-chave só é usado 0,5 s depois de chegar. Com a câmera mandando um por segundo e o painel pedindo
+        uma miniatura por segundo, os dois ritmos podiam casar: todo pedido caía nesse meio segundo e a miniatura
+        ficava parada na imagem antiga por dezenas de segundos. Aqui o pedido espera o que falta (no máximo 0,5 s,
+        fora do laço do servidor). Câmera com quadro-chave a cada menos de 0,5 s: usa o mais recente como está."""
+        seq, ts = src.keyframe()
+        if seq:
+            return seq, ts
+        age = src.key_age()
+        if age is None:            # ainda não chegou nenhum quadro-chave
+            return 0, b""
+        time.sleep(min(src.KEY_SETTLE, max(0.0, src.KEY_SETTLE - age)) + 0.02)
+        seq, ts = src.keyframe()
+        return (seq, ts) if seq else src.keyframe(min_age=0.1)
+
     def thumb(self) -> tuple[object, bytes | None]:
         """Miniatura do painel sem ligar o decodificador da câmera.
 
@@ -481,7 +499,7 @@ class CameraWorker:
         if time.monotonic() - t < self.THUMB_INTERVAL or not self._thumb_lock.acquire(blocking=False):
             return mark, data
         try:
-            seq, ts = src.keyframe()
+            seq, ts = self._settled_keyframe(src)
             if not seq or ("k", src.url, seq) == mark:
                 return mark, data
             jpg = keyframe_jpeg(ts)

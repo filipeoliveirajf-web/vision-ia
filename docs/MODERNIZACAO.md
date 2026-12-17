@@ -917,3 +917,38 @@ Depois da 1.3.0 publicada, o código passou por uma varredura para uso em produ�
   desfaz ao parar (`VMS_MANTER_ACORDADO`, padrão `1`). O painel mostra o item *Suspensão do Windows*. Teste em
   `tests/test_infra.py`; na CI do Windows, o painel precisa mostrar o item em ordem e o passo imprime o
   `powercfg /requests`.
+- **Miniatura do Dashboard parada (achado ao rodar a suíte antes de publicar).** O teste
+  `test_miniatura_do_quadro_chave_sem_decodificar` falhava em parte das execuções, também no código da 1.3.0. Causa:
+  `keyframe()` só entrega o quadro-chave 0,5 s depois de ele chegar, e `thumb()` desistia quando caía nessa espera.
+  Com um quadro-chave por segundo e um pedido por segundo, os dois ritmos casavam e todo pedido desistia: a segunda
+  miniatura levava de 16 a 48 s (medido), ou não vinha nos 30 s do teste. Na CI passava quando o encaixe era outro.
+  `CameraWorker._settled_keyframe` espera o que falta (fora do laço do servidor) e, para câmeras com quadro-chave a
+  cada menos de 0,5 s, usa o mais recente. Depois da correção: 4,2 s em seis execuções seguidas. Teste novo, sem
+  depender de sorte: `test_miniatura_nao_para_com_quadro_chave_no_ritmo_do_painel`.
+
+**Interface simples do operador (pedido do cliente: o operador acessa só o básico para ver e receber alertas).**
+
+- **Como é decidido.** `acesso.user_interface()` devolve `simples` ou `completa`: vale o campo `users.interface`
+  (exceção por usuário), senão o do perfil (`ROLES["operador"]["interface"]` ou `perfis.interface`), senão a completa.
+  Quem tem `users.manage`, `roles.manage`, `settings.manage`, `companies.manage` ou `license.manage` fica sempre na
+  completa, para ninguém se trancar fora da administração. `/api/me` informa em `interface`. Duas colunas novas
+  (`users.interface`, `perfis.interface`), criadas pela migração automática; nada muda nas permissões nem na API.
+- **Na tela** (`web/shell.js`): `simpleUI()` troca o menu por `SIMPLE_NAV` (Monitoramento, Eventos, Reprodução),
+  esconde os demais módulos em `moduleState` (o endereço de uma tela escondida volta à tela de entrada) e a tela de
+  entrada passa a ser o Monitoramento (`homeModule`). No mosaico, `alertRail()` mostra a fila de atendimento
+  (`/api/events-queue`) ao lado do vídeo, atualizada a cada evento recebido, e `focusCam()` traz a câmera do alerta.
+  O visual é o mesmo do sistema (mesmas cores e componentes), com o menu em faixa estreita.
+- **Alertas em tela cheia** (`web/alerts.js`): com um elemento em tela cheia o navegador só desenha o que está dentro
+  dele. `overlayHost()` e o ouvinte de `fullscreenchange` levam o pop-up, as notificações, a janela de atendimento e
+  as mensagens para dentro do mosaico e os devolvem à página ao sair. Era um defeito para todos os perfis.
+- **Vision IA Cliente** (`client/VisionIACliente.cs`, `client/JanelaApp.cs`): sem argumentos, abre os servidores
+  marcados ou o único da lista; `--servidores` abre a lista; a tela de espera ganhou o botão *Servidores*. O
+  instalador cria o atalho *Servidores do Vision IA Cliente*.
+- **Testes.** `tests/test_perfis.py::test_interface_simples_do_operador` (padrão do perfil, exceção por usuário,
+  perfil próprio, cópia, administrador nunca na simples, API sem mudança). Teste de uso no navegador (Playwright,
+  35 verificações, todas aprovadas): menu do operador, telas de configuração inacessíveis pelo endereço, alerta novo
+  no painel e no pop-up, câmera do alerta no mosaico, atendimento, painel recolhido, alertas em tela cheia, e o
+  administrador trocando a interface de um usuário. Na CI do Windows, o passo do Cliente confere que o atalho abre o
+  monitoramento e que `--servidores` abre a lista.
+- **O que não foi testado aqui:** o botão *Servidores* da tela de espera do Cliente (só compilado; a CI não derruba
+  o servidor com a janela aberta).

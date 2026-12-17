@@ -85,7 +85,7 @@ ROLES = {
         "face.validate", "face.database", "face.verify", "lpr.view", "lpr.manage", "lpr.review", "vehicles.view", "vehicles.review", "vehicles.reid",
         "flow.view", "heatmap.view", "reports.view",
         "reports.export", "users.view", "servers.view"}},
-    "operador": {"name": "Operador de CFTV", "perms": {
+    "operador": {"name": "Operador de CFTV", "interface": "simples", "perms": {
         "dashboard.view", "live.view", "ptz.control", "playback.view", "cameras.view", "events.view",
         "events.handle", "face.view", "lpr.view", "lpr.review", "flow.view", "heatmap.view", "vehicles.view"}},
     "analista": {"name": "Analista", "perms": {
@@ -112,7 +112,7 @@ def _custom_roles() -> dict:
     if time.time() - _custom_cache["t"] > 5:
         roles = {}
         try:
-            for r in db.query("SELECT id, name, description, perms, company_id FROM perfis"):
+            for r in db.query("SELECT id, name, description, perms, company_id, interface FROM perfis"):
                 try:
                     perms = set(json.loads(r["perms"] or "[]")) & ALL
                 except ValueError:
@@ -120,7 +120,8 @@ def _custom_roles() -> dict:
                 perms.discard("companies.manage")   # nunca por perfil próprio: só o superadministrador
                 roles[CUSTOM_PREFIX + str(r["id"])] = {"name": r["name"], "perms": perms, "custom": True,
                                                        "description": r["description"] or "",
-                                                       "company_id": r["company_id"]}
+                                                       "company_id": r["company_id"],
+                                                       "interface": r["interface"] or ""}
         except Exception:  # noqa: BLE001  (banco ainda sem a tabela)
             pass
         _custom_cache.update(t=time.time(), roles=roles)
@@ -156,6 +157,33 @@ def user_perms(user: dict) -> set:
             extra = set()
         perms = perms | extra if op == "add" else perms - extra
     return perms
+
+
+# ------------------------------------------------------------------ interface de cada usuário
+# "simples" é a tela do operador: só Monitoramento (com os alertas ao lado), Eventos e Reprodução, sem telas
+# de configuração. Não muda as permissões (a API continua valendo pelo perfil): muda só o que a tela mostra.
+# O perfil define o padrão e o cadastro do usuário pode fixar uma ou outra.
+INTERFACES = ("simples", "completa")
+# Quem administra usuários, perfis, licença ou o servidor nunca fica na tela simples (não teria como voltar)
+ADMIN_PERMS = {"users.manage", "roles.manage", "settings.manage", "companies.manage", "license.manage"}
+
+
+def clean_interface(value: str | None) -> str:
+    """"simples", "completa" ou "" (segue o perfil)."""
+    value = (value or "").strip().lower()
+    return value if value in INTERFACES else ""
+
+
+def user_interface(user: dict, perms: set | None = None) -> str:
+    """Interface efetiva do usuário: a do cadastro dele, senão a do perfil, senão a completa."""
+    perms = user_perms(user) if perms is None else perms
+    if user.get("role") == "superadmin" or perms & ADMIN_PERMS:
+        return "completa"
+    own = clean_interface(user.get("interface"))
+    if own:
+        return own
+    role = get_role(user.get("role") or "") or {}
+    return "simples" if role.get("interface") == "simples" else "completa"
 
 
 # ------------------------------------------------------------------ contexto da requisição

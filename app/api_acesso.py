@@ -67,6 +67,7 @@ def _me(ctx: acesso.Ctx) -> dict:
         "role_name": _role_name(u["role"]), "perms": perms, "perms_unlicensed": blocked,
         "company": {"id": company["id"], "name": company["name"]} if company else None,
         "superadmin": ctx.superadmin, "must_change": bool(u.get("must_change")),
+        "interface": acesso.user_interface(u, ctx.perms),
         "mfa_enabled": bool(u.get("mfa_enabled")), "app_name": config.APP_NAME, "version": config.VERSION,
         "license": {"status": lic["status"], "dias": lic.get("dias"), "plano": lic.get("plano"),
                     "modulos": {m: i["ativo"] for m, i in lic["modulos"].items()},
@@ -188,6 +189,8 @@ def _user_out(u: dict) -> dict:
     out["scope"] = json.loads(u.get("scope") or "{}")
     out["perm_grant"] = _json_list(u.get("perm_grant"))
     out["perm_deny"] = _json_list(u.get("perm_deny"))
+    out["interface"] = acesso.clean_interface(u.get("interface"))      # "" = segue o perfil
+    out["interface_efetiva"] = acesso.user_interface(u)
     return out
 
 
@@ -209,6 +212,7 @@ class UserIn(BaseModel):
     must_change: bool = True
     perm_grant: list[str] = []
     perm_deny: list[str] = []
+    interface: str = Field("", pattern=r"^(|simples|completa)$")
 
 
 def _check_role(ctx: acesso.Ctx, role: str):
@@ -281,10 +285,10 @@ def create_user(body: UserIn, ctx=need("users.manage")):
         raise HTTPException(400, "Usuário já existe")
     uid = db.execute(
         "INSERT INTO users (username, password_hash, role, created_at, company_id, full_name, email, scope, active, "
-        "must_change, password_changed_at, perm_grant, perm_deny) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "must_change, password_changed_at, perm_grant, perm_deny, interface) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (body.username, auth.hash_password(password), body.role, time.time(), company, body.full_name.strip(),
          body.email.strip(), _scope_json(body.scope), int(body.active), int(body.must_change or bool(temp)),
-         time.time(), *_overrides(ctx, body.role, body.perm_grant, body.perm_deny)))
+         time.time(), *_overrides(ctx, body.role, body.perm_grant, body.perm_deny), body.interface or None))
     auditoria.log_action(ctx, "usuario_criado", body.username, {"perfil": body.role, "empresa": company})
     return {"id": uid, "temporary_password": temp}
 
@@ -298,6 +302,7 @@ class UserUpdate(BaseModel):
     active: bool = True
     perm_grant: list[str] = []
     perm_deny: list[str] = []
+    interface: str | None = Field(None, pattern=r"^(|simples|completa)$")    # None = não mexe
 
 
 def _overrides(ctx: acesso.Ctx, role: str, grant: list[str], deny: list[str]) -> tuple[str, str]:
@@ -325,15 +330,17 @@ def update_user(uid: int, body: UserUpdate, ctx=need("users.manage")):
         body.company_id if ctx.superadmin and body.company_id else (u["company_id"] or ctx.new_company_id()))
     _check_scope(ctx, json.loads(_scope_json(body.scope)))
     grant, deny = _overrides(ctx, body.role, body.perm_grant, body.perm_deny)
+    interface = acesso.clean_interface(u.get("interface")) if body.interface is None else body.interface
     db.execute("UPDATE users SET role=?, full_name=?, email=?, company_id=?, scope=?, active=?, perm_grant=?, "
-               "perm_deny=? WHERE id=?",
+               "perm_deny=?, interface=? WHERE id=?",
                (body.role, body.full_name.strip(), body.email.strip(), company, _scope_json(body.scope),
-                int(body.active), grant, deny, uid))
+                int(body.active), grant, deny, interface or None, uid))
     if not body.active:
         auth.revoke_user(uid)
     auditoria.log_action(ctx, "usuario_alterado", u["username"],
                          {"perfil": [u["role"], body.role], "ativo": body.active, "escopo": body.scope.model_dump(),
-                          "liberadas": json.loads(grant), "bloqueadas": json.loads(deny)})
+                          "liberadas": json.loads(grant), "bloqueadas": json.loads(deny),
+                          "interface": interface or "do perfil"})
     return _user_out(db.one("SELECT * FROM users WHERE id = ?", (uid,)))
 
 

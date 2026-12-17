@@ -384,12 +384,14 @@ class MainStream:
                     c.resync = True  # decodificador lento: retoma no próximo quadro-chave
                     _clear(c.q)
 
-    def keyframe(self, max_bytes: int = 4 << 20) -> tuple[int, bytes]:
+    KEY_SETTLE = 0.5   # segundos até o quadro-chave ser dado como inteiro
+
+    def keyframe(self, max_bytes: int = 4 << 20, min_age: float = KEY_SETTLE) -> tuple[int, bytes]:
         """Último quadro-chave como MPEG-TS (descrição + trecho desde ele), para decodificar uma imagem só.
 
         Espera 0,5 s depois do quadro-chave: até lá ele pode não ter chegado inteiro. (0, b"") = ainda não há."""
         with self.lock:
-            if not self._psi or not self._gop or time.monotonic() - self._key_t < 0.5:
+            if not self._psi or not self._gop or time.monotonic() - self._key_t < min_age:
                 return 0, b""
             out, size = [self._psi], len(self._psi)
             for piece in self._gop:
@@ -398,6 +400,11 @@ class MainStream:
                 out.append(piece)
                 size += len(piece)
             return self.key_seq, b"".join(out)
+
+    def key_age(self) -> float | None:
+        """Há quantos segundos chegou o último quadro-chave (None = ainda não chegou nenhum)."""
+        with self.lock:
+            return time.monotonic() - self._key_t if self._psi and self._gop else None
 
     def keep_open(self, seconds: float = 10):
         """Mantém a conexão com a câmera aberta mais um pouco, sem decodificar (miniaturas do painel)."""
