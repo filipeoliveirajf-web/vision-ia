@@ -345,8 +345,8 @@ const MODULES = {
   dispositivos: { title: "Dispositivos", icon: "pulse", sub: "Saúde, latência e disponibilidade", perm: "cameras.view" },
   analiticos: { title: "Cercas e analíticos", icon: "zone", sub: "Áreas, linhas, placas e rostos por câmera", perm: "analytics.manage" },
   eventos: { title: "Eventos", icon: "bell", sub: "Central de atendimento e histórico", perm: "events.view" },
-  pessoas: { title: "Reconhecimento Facial", icon: "face", sub: "Monitoramento, revisão, cadastro, busca e LGPD", perm: "face.view", lic: "FACE" },
-  placas: { title: "Vision LPR", icon: "plate", sub: "Placas, listas, regras, entradas e saídas", perm: "lpr.view", lic: "LPR" },
+  pessoas: { title: "Reconhecimento Facial", short: "Faces", icon: "face", sub: "Monitoramento, revisão, cadastro, busca e LGPD", perm: "face.view", lic: "FACE" },
+  placas: { title: "Vision LPR", short: "Placas", icon: "plate", sub: "Placas, listas, regras, entradas e saídas", perm: "lpr.view", lic: "LPR" },
   veiculos: { title: "Vision Vehicle", icon: "car", sub: "Marca, modelo, cor e categoria dos veículos", perm: "vehicles.view", lic: "LPR" },
   veiculos_admin: { title: "Vision Vehicle: administração", icon: "car", sub: "Modelos de IA, limiares, consulta externa e desempenho", perm: "settings.manage", lic: "LPR" },
   contagem: { title: "Vision Flow", icon: "chart", sub: "Fluxo por hora, dia, semana e mês", perm: "flow.view", lic: "FLOW" },
@@ -385,8 +385,9 @@ const NAVS = {
   ],
 };
 const ENV_DEFAULT = { cliente: "painel", servidor: "servidores" };
-// Interface simples (operador): o menu inteiro são estas telas; "Minha conta" abre pelo nome, no alto
-const SIMPLE_NAV = [[null, ["visualizacao", "eventos", "gravacoes"]]];
+// Interface simples (operador): o menu inteiro são estas telas; "Minha conta" abre pelo nome, no alto.
+// Placas e Faces só aparecem com a permissão e a licença do módulo (sem elas, somem do menu).
+const SIMPLE_NAV = [[null, ["visualizacao", "eventos", "gravacoes", "placas", "pessoas"]]];
 const SIMPLE_MODULES = new Set([...SIMPLE_NAV[0][1], "conta"]);
 // Tela de entrada: na interface simples, a primeira que o perfil pode abrir
 function homeModule() {
@@ -437,7 +438,7 @@ function moduleState(name) {
   if (simpleUI() && !SIMPLE_MODULES.has(name)) return "hidden";
   if (!m || !m.perm) return "ok";
   if (can(m.perm)) return "ok";
-  if (unlicensed(m.perm)) return "locked";
+  if (unlicensed(m.perm)) return simpleUI() ? "hidden" : "locked";   // o operador não vê cadeado: some do menu
   return "hidden";
 }
 
@@ -531,7 +532,7 @@ function renderNav() {
       for (const name of visible) {
         const m = MODULES[name];
         const locked = moduleState(name) === "locked";
-        const b = h(`<button class="nav-item ${locked ? "locked" : ""}" data-mod="${name}" title="${esc(m.title)}${locked ? " (não licenciado)" : ""}"><span class="ico" data-icon="${m.icon}"></span><span>${esc(m.title)}</span>${locked ? '<span class="nav-lock" title="Módulo não licenciado">🔒</span>' : ""}${name === "eventos" ? '<span class="nav-badge hidden" id="nav-badge"></span>' : ""}</button>`);
+        const b = h(`<button class="nav-item ${locked ? "locked" : ""}" data-mod="${name}" title="${esc(m.title)}${locked ? " (não licenciado)" : ""}"><span class="ico" data-icon="${m.icon}"></span><span>${esc(simpleUI() && m.short ? m.short : m.title)}</span>${locked ? '<span class="nav-lock" title="Módulo não licenciado">🔒</span>' : ""}${name === "eventos" ? '<span class="nav-badge hidden" id="nav-badge"></span>' : ""}</button>`);
         b.addEventListener("click", () => openModule(name, new URLSearchParams(), name === "painel"));
         nav.append(b);
       }

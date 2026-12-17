@@ -21,8 +21,12 @@
 | `face.forensics` | Identificação 1:N e busca forense |
 | `face.config` | Ajustes, modelos, chaves, política LGPD, relatório, RIPD, pedidos do titular |
 
-O perfil *Operador* não tem cadastro nem buscas; as permissões são combinadas com o acesso por câmera,
-setor ou unidade. Cada permissão também exige o recurso de licença correspondente.
+Desde a 1.3.2, o perfil *Operador de CFTV* tem cadastro (`face.database`, `face.manage`) e busca forense
+(`face.forensics`), além do monitoramento (`face.view`); não tem revisão, verificação 1:1 nem configurações. Para um
+operador sem cadastro ou sem busca, retire a permissão no cadastro dele (*Usuários → Permissões → negar*) ou use um
+perfil próprio. A busca forense e a identificação 1:N continuam exigindo justificativa, registrada na auditoria. As
+permissões são combinadas com o acesso por câmera, setor ou unidade, e cada uma exige o recurso de licença
+correspondente.
 
 ## Isolamento entre empresas
 

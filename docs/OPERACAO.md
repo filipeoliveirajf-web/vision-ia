@@ -171,9 +171,16 @@ próprios da instalação.
 
 O perfil **Operador de CFTV** abre numa tela enxuta, feita para vigiar e atender:
 
-- **Menu com três telas:** Monitoramento, Eventos e Reprodução. *Minha conta* (trocar a senha) abre clicando no nome,
-  no alto. Não aparecem o Dashboard, os módulos de IA, os cadastros nem a engrenagem de Configurações; digitar o
-  endereço de uma dessas telas leva de volta ao Monitoramento.
+- **Menu:** Monitoramento, Eventos, Reprodução e, desde a 1.3.2, **Placas** (Vision LPR: capturas de placas,
+  listas e entradas e saídas) e **Faces** (Reconhecimento Facial: monitoramento, histórico, cadastro de pessoas e
+  coleções, identificação 1:N e busca forense). Placas e Faces só aparecem quando o módulo está licenciado. *Minha
+  conta* (trocar a senha) abre clicando no nome, no alto. Não aparecem o Dashboard, Vision Vehicle, Flow, Heatmap,
+  câmeras, usuários nem a engrenagem de Configurações; digitar o endereço de uma dessas telas leva de volta ao
+  Monitoramento.
+- **Faces do operador:** monitora, consulta e cadastra pessoas e faz a busca forense. Toda busca pede justificativa e
+  fica na auditoria. Não revisa correspondências nem mexe nas configurações e na política LGPD do módulo. Para um
+  operador que não deve cadastrar ou buscar, negue `face.manage`, `face.database` ou `face.forensics` no cadastro
+  dele (*Usuários*) ou use um perfil próprio.
 - **Painel de alertas** à direita do mosaico: alertas abertos (a mesma fila de atendimento da tela Eventos), os mais
   graves primeiro. Clique no alerta para abrir o atendimento (comentar, mudar a situação, ver a gravação). O botão do
   olho mostra a câmera do alerta no mosaico. O sino do painel recolhe e reabre a lista; o número é a quantidade de

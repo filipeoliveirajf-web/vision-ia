@@ -2,8 +2,8 @@
 
 ## 1.3.2 — dezembro de 2026
 
-Instalação mais simples em rede: porta própria do Vision IA e Firewall do Windows liberado pelo instalador.
-Mesmo banco e mesma configuração.
+Instalação mais simples em rede (porta própria do Vision IA e Firewall do Windows liberado pelo instalador) e
+placas e faces no painel do operador. Mesmo banco e mesma configuração.
 
 **Como atualizar:** execute `VisionIA-Servidor-Setup-1.3.2.exe` por cima da instalação. **As portas de quem já usa
 o sistema não mudam** (continuam as do arquivo `vision-ia.env`, normalmente 8080 e 8443): as estações seguem
@@ -29,6 +29,12 @@ conectando sem reconfigurar nada. Atualize também o Vision IA Cliente (`VisionI
 - **Vision IA Cliente.** Ao adicionar um servidor pelo endereço, a porta sugerida passa a ser a 37080. Se o
   servidor não responder nela, o Cliente tenta a 8080 (servidores instalados antes da 1.3.2), e vice-versa, e
   guarda a que funcionou. *Procurar na rede* continua informando a porta certa sozinho.
+- **Placas e Faces no painel do operador.** A interface simples do operador ganha **Placas** (capturas de placas
+  do Vision LPR) e **Faces** (Reconhecimento Facial). O perfil **Operador de CFTV** passa a ter cadastro de pessoas e
+  coleções e a **busca forense** (foto contra o histórico de ocorrências e identificação 1:N), além do monitoramento
+  de faces que já tinha. Toda busca continua exigindo justificativa e fica na auditoria; revisão de
+  correspondências, configurações e LGPD do módulo continuam com o administrador. Para tirar o cadastro ou a busca
+  de um operador, negue a permissão no cadastro dele. Placas e Faces só aparecem com o módulo licenciado.
 - **Servidor.** Uma verificação periódica de câmera cancelada (câmera removida ou parada) podia rodar mais uma vez
   logo depois do cancelamento; agora não roda.
 

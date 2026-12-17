@@ -10,7 +10,7 @@ Sem os modelos ou o vídeo, os testes que dependem deles são pulados (com o mot
  4 falha do backend           12 isolamento entre empresas          20 criptografia e rotação de chave
  5 modelos: licença e hash    13 cadastro exige finalidade          21 backup com senha
  6 qualidade recusa rosto ruim 14 licença: recursos e limites       22 sem biometria nos logs
- 7 oclusão                    15 permissões (operador)              23 fila, atrasos, sem duplicidade, 32 câmeras
+ 7 oclusão                    15 permissões (operador, leitura)     23 fila, atrasos, sem duplicidade, 32 câmeras
  8 alinhamento e pose         16 revisão humana (estados)
 """
 import io
@@ -392,17 +392,32 @@ def test_14_licenca_por_recurso_limites_e_vencimento_sem_apagar(face, license_ke
 # ====================================================================== 15-16 permissões e revisão
 @needs_models
 @needs_video
-def test_15_operador_nao_navega_no_cadastro_nem_busca(face):
+def test_15_permissoes_do_operador_e_da_leitura(face):
+    # Operador de CFTV (desde a 1.3.2): monitora, cadastra e faz a busca forense; não mexe nas configurações
     new_user(face, "op_face", "operador", PW)
     login(face, "op_face", PW)
     try:
+        assert face.get("/api/persons").status_code == 200
+        assert face.get("/api/face/collections").status_code == 200
+        assert face.post("/api/face/identify", data={"reason": ""},
+                         files={"photo": ("b.jpg", jpg(frame(SAME_B)), "image/jpeg")}).status_code in (400, 422)
+        r = face.post("/api/face/identify", data={"reason": "Operador conferindo um visitante"},
+                      files={"photo": ("b.jpg", jpg(frame(SAME_B)), "image/jpeg")})
+        assert r.status_code == 200, r.text
+        assert face.get("/api/face/settings").status_code == 403
+        assert face.get("/api/face/matches").status_code == 200       # vê as ocorrências das suas câmeras
+    finally:
+        login(face, *ADMIN)
+    # Somente leitura: não navega no cadastro nem busca
+    new_user(face, "leit_face", "leitura", PW)
+    login(face, "leit_face", PW)
+    try:
         assert face.get("/api/persons").status_code == 403
         assert face.get("/api/face/collections").status_code == 403
-        r = face.post("/api/face/identify", data={"reason": "Operador tentando buscar"},
+        r = face.post("/api/face/identify", data={"reason": "Tentando buscar"},
                       files={"photo": ("b.jpg", jpg(frame(SAME_B)), "image/jpeg")})
         assert r.status_code == 403
         assert face.get("/api/face/settings").status_code == 403
-        assert face.get("/api/face/matches").status_code == 200       # vê as ocorrências das suas câmeras
     finally:
         login(face, *ADMIN)
 

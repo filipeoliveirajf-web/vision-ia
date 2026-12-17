@@ -289,7 +289,7 @@ FC_VIEWS.pessoas = async (body) => {
   const [colls, pol] = await Promise.all([api("/api/face/collections").catch(() => []), api("/api/face/policy")]);
   const isAdmin = can("face.manage");
   body.append(h(`<div class="stack">
-    ${pol.ready ? "" : `<div class="card warn-text">Registre a finalidade e a base legal na aba LGPD antes de cadastrar pessoas.</div>`}
+    ${pol.ready ? "" : `<div class="card warn-text">${can("face.config") ? "Registre a finalidade e a base legal na aba LGPD antes de cadastrar pessoas." : "O cadastro de pessoas fica liberado depois que o administrador registrar a finalidade e a base legal (Reconhecimento Facial → LGPD)."}</div>`}
     <form id="fc-pf" class="card fc-filters">
       <label>Nome ou código<input name="q" placeholder="buscar" autocomplete="off"></label>
       <label>Coleção<select name="collection"><option value="">Todas</option>${colls.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select></label>

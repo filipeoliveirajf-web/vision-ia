@@ -983,3 +983,20 @@ computadores a regra existia e não valia.
 - **O que não foi testado:** a tela de configuração do instalador (a CI instala em modo silencioso), firewalls de
   terceiros e uma estação de outra máquina atravessando o firewall (a CI tem um computador só; a regra é conferida
   pelo que o Windows registra, não por uma conexão de fora).
+
+**Placas e Faces no painel do operador (mesma versão).** Pedido: o operador precisa das capturas de placas, do
+cadastro e do monitoramento de faces e da busca forense sem sair da interface simples.
+
+- `web/shell.js`: `SIMPLE_NAV` ganhou `placas` e `pessoas`, com rótulos curtos (`short`: *Placas*, *Faces*) no menu
+  estreito. Na interface simples, um módulo sem licença some em vez de aparecer com cadeado.
+- `app/acesso.py`: o perfil `operador` ganhou `face.database`, `face.manage` e `face.forensics`. Isso desfaz uma
+  decisão anterior ("operador não tem cadastro nem buscas"), a pedido. As salvaguardas que ficam: justificativa
+  obrigatória e auditoria em toda busca 1:N e forense, licença do recurso FORENSICS, isolamento por empresa e acesso
+  por câmera; negar a permissão por usuário ou usar perfil próprio. Atualizados o texto do RIPD gerado
+  (`app/face/lgpd.py`) e `docs/vision_face/SEGURANCA.md`.
+- **Testes.** `tests/test_face.py::test_15_permissoes_do_operador_e_da_leitura` (operador consulta o cadastro e faz a
+  busca 1:N com justificativa, é recusado sem ela e não abre as configurações; *Somente leitura* continua sem
+  cadastro e sem busca). No navegador (Playwright, 24 verificações aprovadas): menu do operador com as cinco telas,
+  sem cadeado; Placas e Faces abrindo; abas Monitoramento, Histórico, Pessoas (com cadastrar), Coleções e
+  Verificação e busca (com a busca forense), sem Revisão, Configurações e LGPD; endereços de outras telas voltando
+  ao Monitoramento; administrador com os nomes completos.

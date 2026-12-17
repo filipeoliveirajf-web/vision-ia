@@ -87,7 +87,8 @@ ROLES = {
         "reports.export", "users.view", "servers.view"}},
     "operador": {"name": "Operador de CFTV", "interface": "simples", "perms": {
         "dashboard.view", "live.view", "ptz.control", "playback.view", "cameras.view", "events.view",
-        "events.handle", "face.view", "lpr.view", "lpr.review", "flow.view", "heatmap.view", "vehicles.view"}},
+        "events.handle", "face.view", "face.database", "face.manage", "face.forensics", "lpr.view", "lpr.review",
+        "flow.view", "heatmap.view", "vehicles.view"}},
     "analista": {"name": "Analista", "perms": {
         "dashboard.view", "playback.view", "cameras.view", "events.view", "lpr.view", "vehicles.view", "flow.view",
         "heatmap.view", "reports.view", "reports.export", "servers.view"}},

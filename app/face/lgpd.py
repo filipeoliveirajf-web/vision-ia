@@ -236,8 +236,9 @@ def ripd(company_id: int | None, author: str) -> str:
         "",
         "## 4. Medidas de segurança",
         "- Assinaturas faciais e fotos de referência cifradas em repouso (AES-256-GCM), chaves versionadas com rotação.",
-        "- Acesso por perfil: operador comum não consulta a base de pessoas; busca forense exige permissão própria e "
-        "justificativa registrada.",
+        "- Acesso por perfil: cada consulta à base de pessoas e cada busca exige permissão própria (o perfil "
+        "Operador de CFTV as tem desde a 1.3.2 e o administrador pode retirá-las por usuário); busca forense e "
+        "identificação 1:N exigem justificativa registrada.",
         "- Isolamento por empresa (cliente) em todas as consultas e buscas.",
         "- Auditoria de consultas, cadastros, alterações, revisões, exportações e exclusões.",
         "- Autenticação com senha forte, MFA disponível, sessões com expiração e bloqueio por tentativas.",
