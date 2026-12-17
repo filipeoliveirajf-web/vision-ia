@@ -124,6 +124,10 @@ Marcando **rascunho**, o workflow só prepara a versão: os mesmos arquivos fica
 apenas para quem administra o repositório, sem etiqueta e sem aparecer ao público. Serve para baixar e conferir os
 instaladores antes de publicar. Rodar de novo sem marcar substitui o rascunho pela versão publicada.
 
+Publique a execução do **commit mais recente da `main`** sempre que algum arquivo de `.github/workflows` tiver mudado
+depois dela: o GitHub recusa (erro 403, "Resource not accessible by integration") criar a versão num commit cujos
+workflows são diferentes dos da `main`. Mudanças só em código ou documentação não causam isso.
+
 O Gerador de Licenças não entra na versão publicada (o repositório é público e ele é de uso do fornecedor): fica só
 nos artefatos da execução, para quem tem acesso ao repositório.
 
