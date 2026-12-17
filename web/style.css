@@ -402,7 +402,8 @@ video { width: 100%; background: #000; border-radius: 8px; max-height: 70vh; }
 .ch-table td { padding: 5px 8px; }
 
 /* Janela extra (multitelas): só o mosaico */
-body.extra-window .shell { grid-template-columns: minmax(0, 1fr); }
+/* Janela extra sem menu lateral: uma coluna só, também na interface simples (que tem a própria largura de menu) */
+body.extra-window .shell, body.extra-window .shell.collapsed { grid-template-columns: minmax(0, 1fr) !important; }
 body.extra-window .sidebar, body.extra-window .top-actions .top-btn, body.extra-window .menu-btn { display: none !important; }
 
 /* Analíticos: lista de câmeras */

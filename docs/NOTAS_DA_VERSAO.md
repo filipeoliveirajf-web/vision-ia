@@ -1,5 +1,19 @@
 # Notas da versão
 
+## 1.3.3 — dezembro de 2026
+
+Correção da **Nova janela** do monitoramento na interface simples do operador. Mesmo banco e mesma configuração.
+
+**Como atualizar:** execute `VisionIA-Servidor-Setup-1.3.3.exe` por cima da instalação (a tela vem do servidor:
+as estações não precisam reinstalar o Cliente). Portas e configurações continuam as mesmas.
+
+- **Nova janela do operador abria quebrada.** Com a interface simples, a janela extra (*Nova janela*, multitelas)
+  espremia o mosaico e a lista de câmeras numa faixa de cerca de 100 pixels à esquerda e o restante da tela ficava
+  vazio: a regra de largura do menu da interface simples valia também para a janela extra, que não tem menu.
+  Agora a janela extra ocupa a tela inteira, com a lista de câmeras, o mosaico e a barra de formatos.
+- O teste automático do Vision IA Cliente no Windows passa a abrir a *Nova janela* também com um **operador na
+  interface simples** e confere que o mosaico ocupa a largura da janela.
+
 ## 1.3.2 — dezembro de 2026
 
 Instalação mais simples em rede (porta própria do Vision IA e Firewall do Windows liberado pelo instalador) e

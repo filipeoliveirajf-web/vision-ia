@@ -1083,7 +1083,10 @@ namespace VisionIA
             await Task.Delay(8000);
             say("nova janela endereco: " + await extra.Run("location.href"));
             say("nova janela titulo: " + extra.Text);
-            var ok = await extra.Run("!!document.querySelector('#bar') && document.querySelector('#login').classList.contains('hidden') && document.body.classList.contains('extra-window')");
+            say("nova janela largura do mosaico: " + await extra.Run("Math.round(100 * (document.querySelector('#vgrid') || {getBoundingClientRect: () => ({width: 0})}).getBoundingClientRect().width / window.innerWidth) + '%'"));
+            say("nova janela interface simples: " + await extra.Run("document.body.classList.contains('ui-simples')"));
+            // mosaico ocupando a maior parte da largura (a interface simples espremia tudo numa coluna de 104 px)
+            var ok = await extra.Run("!!document.querySelector('#bar') && document.querySelector('#login').classList.contains('hidden') && document.body.classList.contains('extra-window') && !document.querySelector('#new-win') && document.querySelector('#vgrid').getBoundingClientRect().width > window.innerWidth * 0.5");
             say("nova janela texto: " + await extra.Run("(document.body.innerText || '').replace(/\\s+/g, ' ').slice(0, 240)"));
             say("nova janela: " + (ok == "true" ? "ok" : "falhou (" + ok + ")"));
             try { await extra.CapturePng(output + "-janela2.png"); } catch (Exception ex) { say("foto da nova janela: " + ex.Message); }

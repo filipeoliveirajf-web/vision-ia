@@ -686,6 +686,18 @@ jobs:
           $s = New-Object Microsoft.PowerShell.Commands.WebRequestSession
           Invoke-RestMethod 'http://localhost:8080/api/login' -Method Post -WebSession $s -ContentType 'application/json' `
             -Body '{"username":"admin","password":"TesteCI12345"}' | Out-Null
+          # Operador na interface simples: a "Nova janela" tem de abrir com o mosaico na largura toda
+          Invoke-RestMethod 'http://localhost:8080/api/users' -Method Post -WebSession $s -ContentType 'application/json' `
+            -Body '{"username":"operador.ci","password":"OperadorCI2026","role":"operador","must_change":false,"interface":"simples"}' | Out-Null
+          $saida = 'C:\janela-operador'
+          $env:VISIONIA_TESTE_USUARIO = 'operador.ci'
+          $env:VISIONIA_TESTE_SENHA = 'OperadorCI2026'
+          $p = Start-Process -FilePath $prog -ArgumentList '--testar-janela', '127.0.0.1:8080', '--saida', $saida -PassThru
+          if (-not $p.WaitForExit(150000)) { Stop-Process -Id $p.Id -Force; throw 'Janela (operador) não terminou o teste' }
+          Get-Content "$saida.txt" | Out-Host
+          $txt = Get-Content "$saida.txt" -Raw
+          if ($txt -notmatch 'nova janela interface simples: true') { throw 'Operador de teste não entrou na interface simples' }
+          if ($txt -notmatch 'nova janela: ok') { throw 'Nova janela do operador (interface simples) não abriu certo' }
           $st = (Invoke-RestMethod 'http://localhost:8080/api/server' -WebSession $s).stations
           $st | Format-Table | Out-Host
           if (-not ($st | Where-Object { $_.client -eq 'Vision IA (programa)' })) { throw 'Servidor não identificou o programa' }
