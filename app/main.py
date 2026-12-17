@@ -1842,6 +1842,40 @@ def delete_view(vid: int, user=Depends(auth.current_user)):
     return {"ok": True}
 
 
+# Mosaico em uso em cada janela (1 = principal, 2+ = janelas extras), guardado por usuário: o operador encontra o
+# mesmo mosaico em qualquer estação, e operadores que dividem um computador não trocam o mosaico um do outro.
+MOSAIC_KEYS = {"layout", "cells", "overlay", "quality"}
+
+
+def _mosaic_window(janela: int) -> int:
+    if not 1 <= janela <= 49:
+        raise HTTPException(400, "Janela inválida")
+    return janela
+
+
+@app.get("/api/me/mosaico/{janela}")
+def get_mosaic(janela: int, user=Depends(auth.current_user)):
+    row = db.one("SELECT data, updated_at FROM user_mosaics WHERE user_id = ? AND window = ?",
+                 (user["id"], _mosaic_window(janela)))
+    return {"data": json.loads(row["data"]) if row else None, "updated_at": row["updated_at"] if row else None}
+
+
+@app.put("/api/me/mosaico/{janela}")
+def put_mosaic(janela: int, body: dict, user=Depends(auth.current_user)):
+    data = {k: v for k, v in body.items() if k in MOSAIC_KEYS}
+    cells = data.get("cells")
+    if cells is not None and (not isinstance(cells, list) or len(cells) > 64
+                              or any(c is not None and not isinstance(c, int) for c in cells)):
+        raise HTTPException(400, "Mosaico inválido")
+    text = db.dumps(data)
+    if len(text) > 20000:
+        raise HTTPException(400, "Mosaico grande demais")
+    db.execute("INSERT INTO user_mosaics (user_id, window, data, updated_at) VALUES (?,?,?,?) "
+               "ON CONFLICT(user_id, window) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
+               (user["id"], _mosaic_window(janela), text, time.time()))
+    return {"ok": True}
+
+
 # ====================================================================== abrir ao iniciar o Windows
 class AutostartIn(BaseModel):
     enabled: bool

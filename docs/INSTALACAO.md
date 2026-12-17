@@ -276,6 +276,7 @@ As variáveis ficam no `vision-ia.env` (Windows), no `.env` (Docker) ou no ambie
 | `VISIONIA_LIMITE_LOGIN` | 20 | Tentativas de login por minuto por IP |
 | `VISIONIA_LIMITE_REQUISICOES` | 900 | Requisições à API por minuto por IP (vídeo não conta) |
 | `VMS_DISCOVERY_PORT` | 37020 | Porta UDP da busca do servidor pelo Cliente (0 desliga) |
+| `VMS_MULTIEMPRESA` | (vazio: automático) | `1` mostra a gestão de clientes (várias empresas); `0` esconde; vazio: aparece só com mais de uma empresa cadastrada |
 
 ## Dados de demonstração
 

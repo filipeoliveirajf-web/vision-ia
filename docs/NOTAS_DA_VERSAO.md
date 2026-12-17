@@ -35,6 +35,18 @@ conectando sem reconfigurar nada. Atualize também o Vision IA Cliente (`VisionI
   de faces que já tinha. Toda busca continua exigindo justificativa e fica na auditoria; revisão de
   correspondências, configurações e LGPD do módulo continuam com o administrador. Para tirar o cadastro ou a busca
   de um operador, negue a permissão no cadastro dele. Placas e Faces só aparecem com o módulo licenciado.
+- **Mosaico salvo por operador.** O mosaico de cada janela de monitoramento (formato, câmeras de cada quadro,
+  desenhos e qualidade) passa a ficar **no servidor, por usuário**: o operador encontra o mesmo mosaico ao entrar
+  em qualquer estação, e cada operador tem o seu. Cada janela extra (*Nova janela*, multitelas) guarda o próprio.
+  A cópia local da estação continua como reserva se o servidor não responder. Ao excluir o usuário, os mosaicos dele
+  são apagados.
+- **Nova janela no Vision IA Cliente.** O teste automático do Cliente no Windows passa a abrir a *Nova janela* do
+  monitoramento (HTTP e HTTPS) e conferir que ela entra já logada e mostra o mosaico.
+- **Servidor de uma empresa só.** Quem usa o Vision IA numa empresa (e não atendendo várias) deixa de ver a gestão
+  de *Clientes*: some a tela Clientes, o seletor e a empresa ao lado do nome do usuário, e o botão do ambiente
+  "Cliente" passa a se chamar **Operação**. As **Unidades** (locais e prédios das câmeras) ganham tela própria em
+  Infraestrutura. Nada é apagado: com mais de uma empresa cadastrada, a gestão de clientes volta a aparecer
+  sozinha, e `VMS_MULTIEMPRESA=1` (ou `0`) em `vision-ia.env` força o modo.
 - **Servidor.** Uma verificação periódica de câmera cancelada (câmera removida ou parada) podia rodar mais uma vez
   logo depois do cancelamento; agora não roda.
 

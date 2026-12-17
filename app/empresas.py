@@ -28,6 +28,19 @@ def ensure_default() -> int:
     return cid
 
 
+def multi_company() -> bool:
+    """A interface mostra a gestão de clientes (várias empresas)? Ver config.MULTI_COMPANY."""
+    from . import config
+
+    mode = config.MULTI_COMPANY
+    if mode in ("1", "sim", "true", "yes"):
+        return True
+    if mode in ("0", "nao", "não", "false", "no"):
+        return False
+    row = db.one("SELECT COUNT(*) AS n FROM companies")
+    return bool(row and row["n"] > 1)
+
+
 def default_company_id() -> int:
     global _default
     if _default is None or not db.one("SELECT id FROM companies WHERE id = ?", (_default,)):

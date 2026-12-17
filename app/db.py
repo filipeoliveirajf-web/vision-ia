@@ -109,6 +109,14 @@ CREATE TABLE IF NOT EXISTS views (
     data TEXT NOT NULL,
     created_at REAL NOT NULL
 );
+-- 1.3.2: mosaico em uso em cada janela de monitoramento, por usuário (janela 1 = a principal)
+CREATE TABLE IF NOT EXISTS user_mosaics (
+    user_id INTEGER NOT NULL,
+    window INTEGER NOT NULL,
+    data TEXT NOT NULL,
+    updated_at REAL NOT NULL,
+    PRIMARY KEY (user_id, window)
+);
 -- ===== plataforma (0.12): empresas, acesso, auditoria, licenças, saúde, atendimento =====
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,

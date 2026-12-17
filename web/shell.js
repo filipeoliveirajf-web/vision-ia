@@ -356,6 +356,7 @@ const MODULES = {
   servidores: { title: "Painel do servidor", icon: "server", sub: "CPU, GPU, memória, disco, fps e filas", perm: "servers.view" },
   manutencao: { title: "Manutenção", icon: "download", sub: "Atualização offline, reversão, backup e pacote de suporte", perm: "settings.manage" },
   empresas: { title: "Clientes", icon: "building", sub: "Contratos, câmeras e módulos de cada cliente", perm: "companies.manage" },
+  unidades: { title: "Unidades", icon: "home", sub: "Locais e prédios das câmeras", perm: "cameras.manage" },
   usuarios: { title: "Usuários", icon: "users", sub: "Perfis, permissões e sessões", perm: "users.view" },
   licenciamento: { title: "Licenciamento", icon: "key", sub: "Licença, módulos e limites", perm: "license.view" },
   auditoria: { title: "Auditoria", icon: "list", sub: "Quem fez o quê e quando", perm: "audit.view" },
@@ -372,14 +373,14 @@ const NAVS = {
     [null, ["painel"]],
     ["Monitoramento", ["visualizacao", "gravacoes", "marcadores", "eventos"]],
     ["Inteligência Artificial", ["pessoas", "placas", "veiculos", "contagem", "heatmap", "analytics"]],
-    ["Gestão do cliente", ["cameras", "analiticos", "relatorios", "usuarios", "auditoria"]],
+    ["Gestão", ["cameras", "analiticos", "relatorios", "usuarios", "auditoria"]],
     ["Suporte", ["conta", "ajuda", "sobre"]],
   ],
   // Ambiente do servidor: infraestrutura, clientes e licenças (administrador master)
   servidor: [
     [null, ["servidores"]],
     ["Comercial", ["empresas", "licenciamento"]],
-    ["Infraestrutura", ["cameras", "gravadores", "dispositivos", "analiticos", "veiculos_admin", "manutencao", "sistema"]],
+    ["Infraestrutura", ["cameras", "unidades", "gravadores", "dispositivos", "analiticos", "veiculos_admin", "manutencao", "sistema"]],
     ["Acesso e segurança", ["usuarios", "auditoria"]],
     ["Suporte", ["conta", "ajuda", "sobre"]],
   ],
@@ -396,6 +397,8 @@ function homeModule() {
 }
 const fallbackModule = () => (simpleUI() ? homeModule() : can("dashboard.view") ? "painel" : "conta");
 const canServerEnv = () => !simpleUI() && (can("companies.manage") || can("license.manage") || can("settings.manage"));
+// Servidor de um local só (padrão): sem a gestão de clientes; as unidades ficam numa tela própria
+const multiCompany = () => !!state.user?.multiempresa;
 function currentEnv() {
   if (!state.env) {
     const saved = loadLocal("vision.env");
@@ -422,6 +425,14 @@ function renderEnvSwitch() {
   const show = canServerEnv();
   box.classList.toggle("hidden", !show);
   if (!show) return;
+  // Com várias empresas o ambiente do dia a dia é "do cliente"; num local só, é a operação
+  const cli = $("button[data-env=cliente]", box);
+  if (cli) {
+    cli.textContent = multiCompany() ? "Cliente" : "Operação";
+    cli.title = multiCompany() ? "Ambiente do cliente: operação diária" : "Operação diária: monitoramento, eventos e inteligência";
+  }
+  const srv = $("button[data-env=servidor]", box);
+  if (srv) srv.title = multiCompany() ? "Ambiente do servidor: clientes, licenças e infraestrutura" : "Servidor: licença, câmeras e infraestrutura";
   $$("button", box).forEach((b) => b.classList.toggle("on", b.dataset.env === currentEnv()));
 }
 // Atalhos (tela inicial): os mesmos módulos do ambiente atual
@@ -429,13 +440,15 @@ const HOME_GROUPS = [
   ["Monitoramento", ["painel", "visualizacao", "gravacoes", "marcadores", "eventos"], ""],
   ["Inteligência", ["pessoas", "placas", "contagem", "heatmap", "analytics", "relatorios"], ""],
   ["Dispositivos", ["cameras", "gravadores", "dispositivos", "analiticos"], "dark"],
-  ["Gestão", ["servidores", "manutencao", "empresas", "usuarios", "licenciamento", "auditoria", "sistema"], "dark"],
+  ["Gestão", ["servidores", "manutencao", "empresas", "unidades", "usuarios", "licenciamento", "auditoria", "sistema"], "dark"],
   ["Suporte", ["conta", "ajuda", "sobre"], "dark"],
 ];
 // Visível: sem permissão exigida, com permissão, ou com permissão mas sem licença (bloqueado)
 function moduleState(name) {
   const m = MODULES[name];
   if (simpleUI() && !SIMPLE_MODULES.has(name)) return "hidden";
+  if (name === "empresas" && !multiCompany()) return "hidden";   // a tela Clientes já inclui as unidades
+  if (name === "unidades" && multiCompany()) return "hidden";
   if (!m || !m.perm) return "ok";
   if (can(m.perm)) return "ok";
   if (unlicensed(m.perm)) return simpleUI() ? "hidden" : "locked";   // o operador não vê cadeado: some do menu
@@ -526,7 +539,9 @@ function renderNav() {
   renderEnvSwitch();
   if (!nav.childElementCount) {
     for (const [title, items] of navFor()) {
-      if (title) nav.append(h(`<div class="nav-sec">${esc(title)}</div>`));
+      // Num local só, o grupo "Comercial" fica apenas com a licença
+      const label = title === "Comercial" && !multiCompany() ? "Licença" : title;
+      if (title) nav.append(h(`<div class="nav-sec">${esc(label)}</div>`));
       const visible = items.filter((n) => moduleState(n) !== "hidden" && !(n === "cameras" && !can("cameras.manage")));
       if (!visible.length) { nav.lastElementChild?.classList.contains("nav-sec") && title && nav.lastElementChild.remove(); continue; }
       for (const name of visible) {
@@ -755,8 +770,14 @@ function alertRail(viewer, { showCam }) {
 routes["visualizacao"] = async (params) => {
   await loadCameras();
   await loadCustomLayouts();
+  // O mosaico de cada janela fica no servidor, por usuário (segue o operador em qualquer estação). A cópia local,
+  // também por usuário, é a reserva se o servidor não responder; a chave antiga (sem usuário) só é lida uma vez.
+  const winNo = EXTRA_WINDOW || 1;
   const viewKey = EXTRA_WINDOW ? `vision.view.${EXTRA_WINDOW}` : "vision.view";
-  const saved = loadLocal(viewKey);
+  const localKey = `${viewKey}.u${state.user?.id || 0}`;
+  let fromServer = true;
+  let saved = await api(`/api/me/mosaico/${winNo}`).then((r) => r?.data || null).catch(() => { fromServer = false; return null; });
+  if (!saved) saved = loadLocal(localKey) || loadLocal(viewKey);
   const v = {
     layout: saved && LAYOUTS[saved.layout] ? String(saved.layout) : "4",
     cells: saved && Array.isArray(saved.cells) ? saved.cells : [],
@@ -771,7 +792,23 @@ routes["visualizacao"] = async (params) => {
     v.layout = ids.length <= 1 ? "1" : ids.length <= 4 ? "4" : ids.length <= 9 ? "9" : "16";
     v.cells = ids.slice(0, LAYOUTS[v.layout].t.length);
   }
-  const save = () => saveLocal(viewKey, { layout: v.layout, cells: v.cells, overlay: v.overlay, quality: v.quality });
+  const snapshot = () => ({ layout: v.layout, cells: v.cells, overlay: v.overlay, quality: v.quality });
+  let saveTimer = null;
+  const pushMosaic = (keepalive = false) => {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    api(`/api/me/mosaico/${winNo}`, { method: "PUT", body: snapshot(), keepalive }).catch(() => { /* fica a cópia local */ });
+  };
+  const save = () => {
+    saveLocal(localKey, snapshot());
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(pushMosaic, 800);
+  };
+  // Fechar a janela logo depois de mexer no mosaico não perde a mudança
+  const flushMosaic = () => { if (saveTimer) pushMosaic(true); };
+  window.addEventListener("pagehide", flushMosaic);
+  // Primeira vez deste usuário no servidor: guarda o mosaico montado agora
+  if (fromServer) save();
 
   // Interface simples (operador): os alertas abertos ficam ao lado do mosaico, sem telas de configuração
   const simple = simpleUI();
@@ -1309,6 +1346,7 @@ routes["visualizacao"] = async (params) => {
 
   return {
     cleanup: () => {
+      flushMosaic(); window.removeEventListener("pagehide", flushMosaic);
       stopStreams(); stopTour(); clearInterval(statusTimer); rail?.stop();
       document.removeEventListener("vms-event", onEv); document.removeEventListener("vms-marker", onMk);
       for (const k of Object.keys(tls)) dropTl(k);

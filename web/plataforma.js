@@ -177,7 +177,7 @@ routes["usuarios"] = async () => {
   $("#ul", el).innerHTML = table([
     ["username", "Usuário", (v, u) => `<b>${esc(v)}</b>${u.id === state.user.id ? ' <small class="muted">(você)</small>' : ""}<br><small class="muted">${esc(u.full_name || "")}</small>`],
     ["role", "Perfil", (v, u) => `<span class="badge">${esc(roleName[v] || v)}</span>${(u.perm_grant?.length || u.perm_deny?.length) ? ' <span class="badge warn" title="Tem permissões individuais">ajustado</span>' : ""}${u.interface_efetiva === "simples" ? ' <span class="badge" title="Interface simples: só Monitoramento com os alertas, Eventos e Reprodução">tela simples</span>' : ""}`],
-    ...(state.user.superadmin ? [["company_id", "Empresa", (v) => esc(compName[v] || (v ? `#${v}` : "—"))]] : []),
+    ...(state.user.superadmin && state.user.multiempresa ? [["company_id", "Empresa", (v) => esc(compName[v] || (v ? `#${v}` : "—"))]] : []),
     ["scope", "Acesso a câmeras", (v) => esc(scopeText(v))],
     ["active", "Situação", (v, u) => (v ? `<span class="badge ok">ativo</span>` : `<span class="badge">inativo</span>`) + (u.mfa_enabled ? ' <span class="badge">2 etapas</span>' : "") + (u.must_change ? ' <span class="badge warn">trocar senha</span>' : "")],
     ["last_login", "Último acesso", (v) => (v ? fmtTime(v) : "—")],
@@ -201,7 +201,7 @@ routes["usuarios"] = async () => {
         <div class="row"><label>Perfil<select name="role">${roleOptions(u.role || "operador")}</select></label>
           <label title="Simples: só Monitoramento com os alertas ao lado, Eventos e Reprodução, sem telas de configuração. Não muda as permissões.">Interface<select name="interface">
             <option value="">Conforme o perfil</option><option value="simples" ${u.interface === "simples" ? "selected" : ""}>Simples (operador)</option><option value="completa" ${u.interface === "completa" ? "selected" : ""}>Completa</option></select></label>
-          ${state.user.superadmin && comps.length ? `<label>Empresa<select name="company_id">${comps.map((c) => `<option value="${c.id}" ${c.id === u.company_id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>` : ""}
+          ${state.user.superadmin && state.user.multiempresa && comps.length ? `<label>Empresa<select name="company_id">${comps.map((c) => `<option value="${c.id}" ${c.id === u.company_id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>` : ""}
           ${u.id ? `<label class="inline"><input type="checkbox" name="active" ${u.active ? "checked" : ""}> Ativo</label>` : `<label>Senha (vazio = gerar temporária)<input name="password" type="password" autocomplete="new-password"></label>`}</div>
         <fieldset><legend>Câmeras que pode ver (vazio = todas da empresa)</legend>
           <label>Setores<select name="sectors" multiple size="4">${org.sectors.map((s) => `<option ${sc.sectors?.includes(s) ? "selected" : ""}>${esc(s)}</option>`).join("")}</select></label>
@@ -279,6 +279,26 @@ const CONTRACT_STATE = { ativo: ["ok", "Ativo"], carencia: ["warn", "Em carênci
 const CONTRACT_ACTION = { criacao: "Criação", contrato: "Dados", ampliacao: "Ampliação", reducao: "Redução", renovacao: "Renovação", modulos: "Módulos de IA", suspensao: "Suspensão", reativacao: "Reativação", cancelamento: "Cancelamento" };
 const fmtDay = (d) => (d ? new Date(d + "T12:00").toLocaleDateString("pt-BR") : "—");
 const stateBadge = (st) => { const [c, t] = CONTRACT_STATE[st.state] || ["", st.state]; return `<span class="badge ${c}">${esc(t)}</span>${st.days != null && st.state === "ativo" && st.days <= 30 ? `<br><small class="muted">vence em ${st.days} dia(s)</small>` : ""}`; };
+
+routes["unidades"] = async () => {
+  const units = await api("/api/units");
+  const el = h(`<div class="stack" style="max-width:1100px"></div>`);
+  const u = panel("Unidades", "home", `<p class="muted" style="margin-top:0">Locais ou prédios atendidos por este servidor. Servem para agrupar as câmeras e limitar o que cada usuário vê (cadastro do usuário → acesso por unidade).</p>
+    <div id="unl"></div><form id="un" class="row" style="margin-top:10px"><label>Nome da unidade<input name="name" required></label>
+    <label>Endereço<input name="address"></label><button class="primary">Adicionar</button></form>`);
+  $("#unl", u).innerHTML = table([["name", "Unidade"], ["address", "Endereço"], ["cameras", "Câmeras"], ["id", "", (v) => `<button class="danger" data-u="${v}">Excluir</button>`]], units,
+    "Nenhuma unidade cadastrada.");
+  el.append(u);
+  page().append(el);
+  $("#un", el).addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try { await api("/api/units", { method: "POST", body: { name: e.target.name.value, address: e.target.address.value } }); renderTab(state.active); } catch (err) { showError(err); }
+  });
+  $$("[data-u]", el).forEach((b) => b.addEventListener("click", async () => {
+    if (!confirm("Excluir esta unidade? As câmeras ficam sem unidade.")) return;
+    await api(`/api/units/${b.dataset.u}`, { method: "DELETE" }).catch(showError); renderTab(state.active);
+  }));
+};
 
 routes["empresas"] = async () => {
   const [comps, units, lic] = await Promise.all([api("/api/companies"), api("/api/units"), api("/api/license")]);
@@ -415,7 +435,7 @@ routes["licenciamento"] = async () => {
     { k: "Câmeras", u: uso.cameras, l: lic.max_cameras || "—" },
     { k: "Câmeras com IA", u: uso.por_modulo?.IA, l: lic.max_cameras_ia || "—" },
     { k: "Usuários ativos", u: uso.usuarios, l: lic.max_usuarios || "—" },
-    { k: "Empresas", u: uso.empresas, l: lic.max_empresas || "—" },
+    ...(state.user.multiempresa ? [{ k: "Empresas", u: uso.empresas, l: lic.max_empresas || "—" }] : []),
   ]));
   const modules = panel("Módulos", "grid", table([
     ["m", "Módulo", (v) => `<b>${esc(MOD_NAMES[v] || v)}</b><br><small class="muted">${esc((lic.modulos_disponiveis || {})[v] || "")}</small>`],

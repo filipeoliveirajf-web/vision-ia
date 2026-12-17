@@ -1055,12 +1055,39 @@ namespace VisionIA
                     say("agente: " + await v.Run("navigator.userAgent.indexOf('VisionIA-App') >= 0"));
                     await v.CapturePng(output + ".png");
                     say("foto: " + output + ".png");
+                    await TestExtraWindow(v, output, say);
                 }
                 catch (Exception ex) { say("erro: " + ex.Message); }
                 finish();
             };
             f.Show();
             Application.Run(AppContext.Current);
+        }
+
+        // Multitelas: o botão "Nova janela" do Monitoramento abre outra janela do programa, já logada, com o mosaico
+        static async Task TestExtraWindow(ViewerForm v, string output, Action<string> say)
+        {
+            await v.Run("location.hash='#/visualizacao'");
+            await Task.Delay(4000);
+            say("botao nova janela: " + await v.Run("!!document.querySelector('#new-win')"));
+            await v.Run("document.querySelector('#new-win') && document.querySelector('#new-win').click()");
+            ViewerForm extra = null;
+            for (var i = 0; i < 40 && extra == null; i++)
+            {
+                await Task.Delay(500);
+                extra = AppContext.Current.Viewers.FirstOrDefault(x => !x.IsMain);
+            }
+            if (extra == null) { say("nova janela: nao abriu"); return; }
+            for (var i = 0; i < 40 && extra.Web.CoreWebView2 == null; i++) await Task.Delay(500);
+            if (extra.Web.CoreWebView2 == null) { say("nova janela: sem conteudo"); return; }
+            await Task.Delay(8000);
+            say("nova janela endereco: " + await extra.Run("location.href"));
+            say("nova janela titulo: " + extra.Text);
+            var ok = await extra.Run("!!document.querySelector('#bar') && document.querySelector('#login').classList.contains('hidden') && document.body.classList.contains('extra-window')");
+            say("nova janela texto: " + await extra.Run("(document.body.innerText || '').replace(/\\s+/g, ' ').slice(0, 240)"));
+            say("nova janela: " + (ok == "true" ? "ok" : "falhou (" + ok + ")"));
+            try { await extra.CapturePng(output + "-janela2.png"); } catch (Exception ex) { say("foto da nova janela: " + ex.Message); }
+            extra.Close();
         }
 
         static string Js(string s)

@@ -137,7 +137,8 @@ async function boot() {
   if (typeof windowTitle === "function") windowTitle(state.user.app_name);
   else document.title = state.user.app_name;
   $("#user-name").textContent = state.user.username;
-  $("#user-role").textContent = state.user.role_name + (state.user.company ? ` · ${state.user.company.name}` : "");
+  // Empresa ao lado do perfil só quando o servidor atende várias empresas
+  $("#user-role").textContent = state.user.role_name + (state.user.company && state.user.multiempresa ? ` · ${state.user.company.name}` : "");
   if (state.user.must_change) { forcePasswordChange(); return; }
   if (typeof setupCompanySwitch === "function") await setupCompanySwitch();
   if (typeof licenseBanner === "function") licenseBanner();

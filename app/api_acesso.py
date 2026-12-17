@@ -67,6 +67,7 @@ def _me(ctx: acesso.Ctx) -> dict:
         "role_name": _role_name(u["role"]), "perms": perms, "perms_unlicensed": blocked,
         "company": {"id": company["id"], "name": company["name"]} if company else None,
         "superadmin": ctx.superadmin, "must_change": bool(u.get("must_change")),
+        "multiempresa": empresas.multi_company(),
         "interface": acesso.user_interface(u, ctx.perms),
         "mfa_enabled": bool(u.get("mfa_enabled")), "app_name": config.APP_NAME, "version": config.VERSION,
         "license": {"status": lic["status"], "dias": lic.get("dias"), "plano": lic.get("plano"),
@@ -387,6 +388,8 @@ def delete_user(uid: int, ctx=need("users.manage")):
                                        or {"n": 0})["n"] <= 1:
         raise HTTPException(400, "Precisa existir ao menos um superadministrador")
     db.execute("DELETE FROM users WHERE id = ?", (uid,))
+    db.execute("DELETE FROM user_mosaics WHERE user_id = ?", (uid,))   # mosaicos e favoritos do usuário
+    db.execute("DELETE FROM views WHERE user_id = ?", (uid,))
     auditoria.log_action(ctx, "usuario_excluido", u["username"])
     return {"ok": True}
 

@@ -1,0 +1,231 @@
+# Vision IA Distributed Enterprise — auditoria do sistema atual e plano de migração
+
+Documento de partida do projeto de evolução arquitetural (dezembro de 2026, versão base **1.3.2**). Regra do
+projeto: **evoluir o Vision IA existente**, sem recriar, sem apagar funções e sem trocar tecnologia sem motivo
+técnico. Cada etapa abaixo é uma versão instalável por cima da anterior, com migração do banco, testes
+automáticos e operação local independente.
+
+---
+
+## 1. Auditoria do sistema existente
+
+### 1.1 Linguagens, frameworks e processos
+
+| Parte | Tecnologia | Onde |
+|---|---|---|
+| Servidor | Python 3.13, FastAPI + Uvicorn (HTTP e HTTPS no mesmo processo), cerca de 17,7 mil linhas | `app/` |
+| Supervisor | Python: reinicia o servidor, reverte atualização que não sobe | `vision_ia.py` |
+| Serviço do Windows | C# (.NET Framework 4.8): parada controlada, vigia de respostas, job do Windows | `servico/` |
+| Interface web | HTML/CSS/JavaScript sem framework e sem etapa de build (20 módulos) | `web/` |
+| Cliente operador | C# WinForms + WebView2 (janela própria, vários servidores, certificado fixado) | `client/` |
+| Instaladores | NSIS montado no Linux (`makensis`), scripts PowerShell de serviço, porta e firewall | `installer/` |
+| CI | GitHub Actions: testes, Docker, montagem e instalação real num Windows (atualização, porta, firewall, Cliente) | `.github/workflows/` |
+| Docker | `Dockerfile` + `docker-compose.yml` com Prometheus e Grafana | raiz |
+
+### 1.2 Backend (`app/`)
+
+- **API**: `main.py` (câmeras, ao vivo, gravações, analíticos, eventos, mosaicos), `api_acesso.py` (login, MFA,
+  sessões, usuários, perfis, empresas, unidades, licença, auditoria), `api_operacao.py` (central de eventos,
+  dispositivos, servidor, LPR, LGPD, fluxo, mapa de calor, relatórios, backups, `/metrics`), `face/api.py`.
+- **Tempo real**: WebSocket de vídeo (`/api/cameras/{id}/live/ts`, MPEG-TS sem recodificar), WebSocket de
+  desenhos dos analíticos e SSE de eventos.
+- **Laços de fundo vigiados** (`servicos.py`, `vigia.py`): verificação de câmeras, retenção, métricas, backups.
+- **Documentação da API** gerada do código em `/api/docs`.
+
+### 1.3 Banco de dados
+
+- **SQLite em modo WAL**, um arquivo por instalação (`app/db.py`), 38 tabelas: usuários, sessões, perfis,
+  empresas, unidades, câmeras, gravadores, gravações (só o índice; o vídeo fica em arquivos MP4), eventos e notas,
+  placas e passagens, veículos, pessoas e embeddings faciais (cifrados), coleções e correspondências faciais,
+  marcadores, exportações, auditoria, histórico de licença, métricas do sistema, saúde das câmeras, mosaicos.
+- Migrações aditivas no próprio `db.py` (colunas e tabelas novas na subida, sem apagar dados).
+- Identificadores são **inteiros locais** (autoincremento): únicos só dentro da instalação.
+- Vídeo **não** fica no banco (correto para o projeto). Fotos de evidência ficam em arquivos na pasta de dados.
+
+### 1.4 Vídeo e FFmpeg
+
+- FFmpeg 8.1 fixado por versão; **uma conexão por fluxo da câmera**, dividida entre gravação (trechos MP4 de
+  5 min), analíticos (quadros em memória) e o ao vivo direto (cópia MPEG-TS para o navegador).
+- Fluxo principal e secundário por câmera; reconexão automática com tempo de queda configurável.
+- Decodificação por hardware testada na instalação (`hardware.py`: NVIDIA, Intel, AMD, DXGI no Windows).
+- **JPG**: o problema dos milhares de arquivos JPG foi resolvido na 1.3 (quadros em memória, ao vivo sem JPEG).
+  Imagens só são gravadas como evidência de evento, placa, rosto e miniatura do painel.
+- Integrações: RTSP, ONVIF (descoberta e PTZ, `onvif.py`, `ptz.py`), DVR/NVR Intelbras e outros por RTSP e HTTP
+  (`nvr.py`, `rtsp_detect.py`), reprodução de gravações do próprio gravador (`reproducao.py`).
+
+### 1.5 Inteligência artificial
+
+- **Processo de IA separado** (`ai/processo.py`, `ai/trabalhador.py`): canal local autenticado + memória
+  compartilhada; se cair ou travar, só ele reinicia. Um processo por placa de vídeo, com failover entre placas.
+- **ONNX Runtime** com CUDA/TensorRT (NVIDIA), DirectML (qualquer placa no Windows, ordem DXGI), OpenVINO (Intel)
+  e CPU: placas diferentes em computadores diferentes já são aceitas.
+- Módulos: detecção de pessoas e veículos, rastreamento, cercas e linhas (intrusão, permanência, aglomeração,
+  contagem de fluxo), mapa de calor, LPR, Vision Vehicle (marca, modelo, cor, categoria), reconhecimento facial
+  (detecção, qualidade, galeria, busca forense, LGPD) — pesos não comerciais não são distribuídos.
+- **Agenda da IA** (`ai/agenda.py`, `ai/capacidade.py`): capacidade medida ao vivo, prioridade por câmera,
+  ritmo efetivo por câmera. **Falta**: ritmo independente por analítico na mesma câmera (detecção, rosto, LPR).
+
+### 1.6 Autenticação, permissões e segurança
+
+- Login com senha (política de senha), **MFA TOTP**, bloqueio por tentativas, limite de requisições, sessões
+  revogáveis, cookies seguros.
+- **RBAC** por perfis com permissões finas (`acesso.py`, `perfis.py`) e escopo por empresa, unidade, setor e
+  câmera.
+- Senhas das câmeras cifradas (AES-GCM); embeddings faciais cifrados; auditoria de acessos, buscas, exportações e
+  configurações; mapa de dados LGPD, pedidos do titular e apagamento automático.
+- HTTPS por padrão com certificado autoassinado ou da empresa, **impressão digital fixada no Cliente**.
+
+### 1.7 Licenciamento
+
+- Licença JSON **assinada com Ed25519**; chave pública no servidor (`app/licenca_publica.pem`), chave privada só no
+  Gerador de Licenças do fornecedor (fora do repositório).
+- Vinculada ao **identificador da instalação**; módulos (FACE, LPR, ...) com vencimento próprio, limites de
+  câmeras, câmeras com IA, usuários e empresas; avaliação, carência, histórico.
+- Funciona **offline** (verificação local). Distribuição da licença entre empresas por contratos assinados com a
+  chave da instalação (`contratos.py`).
+- **Falta**: licença por servidor de uma instalação com vários servidores, central de licenças, transferência
+  entre servidores.
+
+### 1.8 Instalação, atualização e manutenção
+
+- Instalador do Servidor (NSIS) com Python embutido, FFmpeg, modelos comerciais, serviço do Windows, porta própria
+  (37080/37443) e Firewall do Windows; instalador do Cliente operador.
+- Atualização por pacote assinado (`.vupd`), backup antes, **reversão automática** se a versão nova não subir.
+- Backup verificado com teste de restauração; pacote de suporte; diagnóstico.
+- Verificação de hardware (`hardware.py`): processador, memória, placas de vídeo, discos e velocidade, rede.
+
+### 1.9 O que já é "distribuído" hoje
+
+- O **Cliente** já conecta em vários servidores (lista de servidores, um perfil por servidor, busca na rede por
+  UDP 37020), mas cada servidor é isolado: não há visão única nem gerência central.
+- O servidor já se identifica (`server_id` em `/api/info`) e já mede o próprio hardware e a capacidade da IA.
+- Não existe central, agente, registro de servidores, sincronização, mensageria nem identidade global.
+
+---
+
+## 2. O que o projeto pede × o que existe
+
+| Item do projeto | Situação hoje | O que falta |
+|---|---|---|
+| Operação local independente | **Atende** (cada servidor é completo) | Manter assim em todas as etapas |
+| Central (Control Plane) | Não existe | Novo componente "Central de Infraestrutura" |
+| Agente local | Parcial (o servidor já mede hardware e saúde) | Registro seguro, heartbeat, fila offline, comandos |
+| Funções por máquina (vídeo, IA, gravação, banco, armazenamento, gateway) | Tudo num servidor; IA já em processo separado | Funções ativáveis por servidor; IA remota pela rede |
+| Distribuição de câmeras por capacidade | Agenda da IA dentro de um servidor | Gerenciador de atribuição entre servidores |
+| Ritmo por analítico | Por câmera | Por analítico dentro da câmera |
+| AI Task Manager | Parcial (agenda) | Tarefa com id, servidor, modelo, estado, erros |
+| PostgreSQL | SQLite local | PostgreSQL **na central** (ver decisão 3.1) |
+| Identificadores globais | Inteiros locais | UUID nas entidades que sobem para a central |
+| gRPC/Protobuf, mTLS | HTTPS + JSON, certificado fixado | Canal central↔servidor com mTLS (ver 3.2) |
+| Fila offline, idempotência, sequência | Não existe | Tabela de saída (outbox) com número de sequência |
+| NATS JetStream, Redis | Não existe | Só na central, quando ela tiver mais de uma instância (3.3) |
+| Licença distribuída | Licença por instalação | Licença da central + cotas assinadas por servidor (3.4) |
+| Interface central (15 telas) | Não existe (há painel do servidor local) | Novo módulo web, mesma identidade visual |
+| Operador com câmeras de vários servidores | Um servidor por janela | Catálogo único de câmeras via central |
+| Instalador com escolha de funções | Instalador único do servidor | Componentes selecionáveis + instalador da Central |
+| Testes de 32 a 1.024 câmeras | Teste de 128 câmeras simuladas | Bancada progressiva documentada |
+
+---
+
+## 3. Decisões de arquitetura (e por quê)
+
+### 3.1 Banco: SQLite continua no servidor local; PostgreSQL na central
+
+A instalação local precisa funcionar sem internet e sem a central, e hoje sobe sem nenhum serviço de banco à parte.
+Trocar o SQLite local por PostgreSQL obrigaria cada site a manter um servidor de banco e criaria um ponto de falha
+novo, sem ganho para um servidor só. Na **central** — muitas instalações, eventos em grande volume, consultas
+globais — o PostgreSQL é necessário: particionamento mensal da tabela de eventos, índices globais, replicação.
+
+Quando um site tiver **vários servidores gravando no mesmo banco** (função *Database Server*), esse banco do site
+passa a ser PostgreSQL. As consultas do Vision IA já são SQL padrão; a troca é feita por uma camada de acesso que
+aceita os dois.
+
+### 3.2 Comunicação central ↔ servidores: gRPC + Protocol Buffers sobre TLS 1.3 com mTLS
+
+- **Sempre o servidor local abre a conexão para a central** (saída). Funciona atrás de NAT e de firewall de
+  empresa, sem abrir porta no site. A conexão é um fluxo gRPC bidirecional: o servidor manda heartbeat, métricas e
+  eventos; a central manda comandos e configurações pelo mesmo canal.
+- **mTLS**: cada servidor tem certificado próprio, emitido pela autoridade da central no registro (token de uso
+  único). Revogar o certificado corta o servidor.
+- A interface web e o Cliente continuam em **FastAPI (HTTP/WebSocket)**, como hoje.
+
+### 3.3 Fila offline local; NATS e Redis só na central
+
+- No servidor local, a fila persistente é uma **tabela de saída (outbox) no próprio SQLite**: cada evento, alteração
+  ou registro de auditoria ganha um número de sequência e um UUID; só sai da fila quando a central confirma.
+  Reenvio após queda não duplica (a central descarta UUID repetido). Nenhum serviço novo para instalar no site.
+- Na central, **NATS JetStream** distribui o que chega entre as instâncias da central e **Redis** guarda o estado
+  temporário (presença dos servidores, sessões), quando a central rodar em mais de uma instância. Com uma
+  instância, a central funciona sem eles. Redis não tem versão oficial para Windows: a central com NATS/Redis é
+  instalada em Linux (Docker) ou, no Windows, com o Valkey/Memurai — decisão de implantação.
+
+### 3.4 Licenciamento distribuído sem levar a chave do fornecedor para a central
+
+A chave privada do fornecedor **nunca** sai do Gerador de Licenças. O fornecedor emite uma **licença de central**
+(assinada com a chave dele) que contém o total contratado (câmeras, servidores, módulos) e a chave pública da
+central. A central então assina **cotas por servidor** com a chave própria. Cada servidor confere a cadeia
+(fornecedor → central → cota) localmente, sem internet, com período de tolerância. É o mesmo princípio que já
+funciona nos contratos por empresa (`contratos.py`). Servidores sem central continuam aceitando a licença de
+instalação atual.
+
+### 3.5 Identidade de câmera independente do servidor
+
+Cada câmera ganha um **UUID global**. A atribuição "câmera → servidor de vídeo / servidor de IA / gravação" fica
+numa tabela própria; mover a câmera muda a atribuição, não a identidade, e os eventos e gravações continuam ligados
+a ela. A transferência para outro servidor **interrompe o vídeo por alguns segundos** (a conexão RTSP é refeita no
+servidor novo); o sistema não promete continuidade sem corte.
+
+### 3.6 Distribuição por capacidade real
+
+O gerenciador usa as medidas que o Vision IA já faz — capacidade do detector por placa (imagens/s, memória de
+vídeo), decodificação testada, uso de CPU/RAM/GPU, disco e rede — e não a quantidade de câmeras. Cada servidor tem
+limites e reserva configuráveis; uma atribuição que passaria do limite é recusada, inclusive na redistribuição
+automática depois de uma queda.
+
+---
+
+## 4. Plano de migração em etapas
+
+Cada etapa é uma versão instalável por cima da anterior, com backup antes da migração, reversão automática e
+testes na CI do Windows. **Um servidor que nunca for ligado a uma central continua funcionando exatamente como
+hoje.**
+
+| Etapa | Versão | Entrega | Testes principais |
+|---|---|---|---|
+| D1 | 1.4.0 | **Identidade e registro.** UUID global em servidores, câmeras, eventos e auditoria (migração aditiva). Componente *Central* (FastAPI + PostgreSQL) com autoridade certificadora. Agente local dentro do servidor: registro por token de uso único, certificado mTLS, canal gRPC de saída, heartbeat, inventário de hardware e serviços. Telas: Dashboard global, Instalações, Servidores, Monitoramento de recursos | Central + 2 servidores na CI; central fora do ar; queda e volta do canal; certificado revogado; servidor sem central igual a hoje |
+| D2 | 1.5.0 | **Sincronização confiável.** Outbox com sequência e confirmação; eventos, alertas e auditoria sobem para a central sem duplicar; eventos particionados por mês no PostgreSQL; alertas de falha e histórico de disponibilidade. Telas: Alertas, Auditoria, Sincronização | Internet caindo com eventos acontecendo; reenvio sem duplicar; ordem preservada; banco da central fora |
+| D3 | 1.6.0 | **Funções por servidor.** Funções ativáveis (vídeo, IA, gravação, armazenamento, gateway, agente); servidor de IA atendendo câmeras de outro servidor pela rede; instalador com escolha de componentes e instalador da Central; verificação de requisitos | Vídeo num servidor e IA em outro; IA remota caindo (o vídeo continua); instalação de cada combinação |
+| D4 | 1.7.0 | **Distribuição de câmeras e tarefas de IA.** Tabela de atribuição; modos automático, manual e assistido; transferência de câmera e de analítico; limites e reserva; AI Task Manager (tarefa, servidor, modelo, prioridade, ritmo, estado, erros); ritmo por analítico na câmera. Telas: Mapa de infraestrutura, Câmeras, Distribuição, Analíticos | Servidor cheio recusa; queda de servidor redistribui sem passar do limite; falha de GPU; transferência |
+| D5 | 1.8.0 | **License Manager.** Licença de central, cotas assinadas por servidor, transferência e expansão, tolerância offline; Gerador de Licenças emite licença de central. Tela: Licenciamento | Licença offline; central fora por dias; cota excedida; transferência; cadeia de assinatura adulterada |
+| D6 | 1.9.0 | **Operador multi-servidor.** Catálogo único de câmeras (instalação, setor, nome), vídeo direto do servidor certo com credencial emitida pela central; busca de eventos, placas e rosto (autorizada) em todos os servidores; o Cliente conecta na central | Operador vê câmeras de 2 servidores sem saber qual; permissões por instalação; servidor fora |
+| D7 | 2.0.0 | **Operação central.** Configurações sincronizadas, atualizações controladas por lote com reversão, usuários e permissões centrais, MFA obrigatório na central, backups cifrados. Telas: Usuários e permissões, Atualizações, Segurança | Atualização em lote com reversão; configuração aplicada com servidor offline (chega depois) |
+| D8 | contínua | **Bancada de carga** 32, 64, 128, 256, 512 e 1.024 câmeras simuladas (e reais quando houver), com relatório de capacidade por hardware. Nenhum número de capacidade é anunciado sem bancada | Relatório publicado em `docs/desempenho/` |
+
+Ordem pensada para que cada etapa já tenha uso real: depois da D1 a central já mostra todos os servidores e o
+hardware deles; depois da D2 já recebe todos os alertas mesmo com internet instável.
+
+---
+
+## 5. Limites do que consigo validar neste ambiente
+
+- A CI tem **um** computador Windows por execução: os testes de vários servidores rodam como processos separados
+  na mesma máquina (e em Linux), com portas e pastas diferentes. Rede entre cidades, NAT real e internet caindo são
+  simulados (corte do canal, atraso, perda).
+- Não há placa de vídeo na CI: falha de GPU é simulada no processo de IA (como já é hoje).
+- Carga acima de 128 câmeras depende de hardware de bancada; os testes progressivos ficam prontos para rodar no
+  seu servidor, e o relatório só é escrito com medidas reais.
+
+## 6. Decisões que dependem de você
+
+1. **Onde a Central roda**: num Windows Server seu (PostgreSQL para Windows; sem Redis/NATS até precisar de mais
+   de uma instância) ou num Linux/nuvem com Docker (PostgreSQL, NATS e Redis em contêineres).
+2. **Quem é dono das instalações**: uma empresa com vários sites, ou você (integrador) gerenciando sites de vários
+   clientes na mesma central. Isso define se a central separa as instalações por cliente (isolamento de
+   instalações) — o servidor local continua em modo de empresa única de qualquer jeito.
+
+## 7. Andamento
+
+| Etapa | Situação |
+|---|---|
+| Auditoria e plano | Concluídos (este documento) |
+| D1 a D8 | Não iniciadas |

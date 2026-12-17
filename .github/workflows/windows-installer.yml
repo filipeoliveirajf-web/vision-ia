@@ -680,6 +680,7 @@ jobs:
             if ($txt -notmatch 'entrou: true') { throw "Janela ($name) não entrou no sistema" }
             if ($txt -notmatch 'agente: true') { throw "Janela ($name) sem identificação do programa" }
             if (-not (Test-Path "$saida.png")) { throw "Janela ($name) sem foto" }
+            if ($txt -notmatch 'nova janela: ok') { throw "Nova janela do monitoramento ($name) não abriu certo" }
           }
           # O servidor reconhece a estação como o programa (e não como navegador)
           $s = New-Object Microsoft.PowerShell.Commands.WebRequestSession
@@ -710,6 +711,7 @@ jobs:
           $txt = Get-Content "$saida.txt" -Raw
           if ($txt -notmatch "conexao: https $($info.https_port) certificado $($info.tls_sha256.Substring(0, 16))") { throw 'Cliente não fixou o certificado anunciado' }
           if ($txt -notmatch 'entrou: true') { throw 'Janela (HTTPS) não entrou no sistema' }
+          if ($txt -notmatch 'nova janela: ok') { throw 'Nova janela do monitoramento (HTTPS) não abriu certo' }
           # Certificado fixado diferente do servidor: conexão bloqueada (nunca volta sozinha para HTTP)
           $dir = Join-Path $env:APPDATA 'Vision IA Cliente'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null

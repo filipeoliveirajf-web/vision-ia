@@ -118,6 +118,9 @@ AI_PROCESS = os.environ.get("VMS_IA_PROCESSO", "1") != "0"
 # No Windows, o servidor pede ao sistema para não suspender por inatividade enquanto está no ar ("1", padrão):
 # computador suspenso não grava. "0" deixa por conta do plano de energia do Windows.
 KEEP_AWAKE = os.environ.get("VMS_MANTER_ACORDADO", "1") != "0"
+# Gestão de várias empresas (clientes, contratos) na interface. Vazio: automático (só aparece se já houver mais de
+# uma empresa cadastrada, para não esconder dados de quem já usa); "1" sempre; "0" nunca (servidor de um local só).
+MULTI_COMPANY = os.environ.get("VMS_MULTIEMPRESA", "").strip().lower()
 # Com duas ou mais placas de vídeo: um processo de IA para cada placa ("1", padrão). Se o driver de uma placa
 # derrubar ou travar a IA, só o processo daquela placa reinicia; as outras continuam atendendo as câmeras.
 AI_PROCESS_PER_GPU = os.environ.get("VMS_IA_PROCESSO_POR_PLACA", "1") != "0"
