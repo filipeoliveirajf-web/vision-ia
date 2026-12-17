@@ -72,8 +72,46 @@ function mtAlertsPanel(d) {
 
 // ------------------------------------------------------------------ módulo Manutenção
 routes["manutencao"] = async () => {
-  const el = h(`<div class="stack" style="max-width:1200px"><div id="mt-up"></div><div id="mt-bk"></div><div id="mt-su"></div></div>`);
+  const el = h(`<div class="stack" style="max-width:1200px"><div id="mt-up"></div><div id="mt-ce"></div><div id="mt-bk"></div><div id="mt-su"></div></div>`);
   page().append(el);
+
+  // ---------------- Central de Infraestrutura (opcional: o servidor funciona igual sem ela)
+  const loadCentral = async () => {
+    const c = await api("/api/central");
+    const est = !c.registrado ? '<span class="badge">não registrado</span>'
+      : c.conectado ? '<span class="badge ok">conectado</span>' : '<span class="badge warn">sem conexão</span>';
+    const p = panel("Central de Infraestrutura", "server", `
+      <p class="muted" style="font-size:13px;margin-top:0">Registre este servidor numa Central Vision IA para que ela acompanhe hardware, câmeras, uso de recursos e alertas de vários servidores num só lugar.
+        O servidor abre a conexão até a Central (nada é aberto aqui), com certificado próprio dos dois lados. <b>Sem a Central, ou com ela fora do ar, este servidor continua gravando e monitorando normalmente.</b></p>
+      <div class="mt-box">Estado: ${est}${c.registrado ? ` · Central <b>${esc(c.central || "—")}</b> em <code>${esc(c.endereco)}:${esc(String(c.porta || ""))}</code> · instalação <b>${esc(c.instalacao || "—")}</b> · registrado em ${mtWhen(c.registrado_em)}` : ""}
+        ${c.registrado && c.conectado ? ` · conectado desde ${mtWhen(c.desde)}` : ""}
+        ${c.registrado && !c.conectado && c.erro ? `<div style="color:var(--warn);font-size:12px;margin-top:4px">${esc(c.erro)}${c.tentativas ? ` (tentativa ${c.tentativas}; tenta de novo sozinho)` : ""}</div>` : ""}
+        <div class="muted" style="font-size:11px;margin-top:4px">Identificador deste servidor: <code>${esc(c.servidor_uid)}</code></div></div>
+      <form id="mt-cf" class="mt-form" style="margin-top:10px">
+        <label style="flex:1;min-width:320px">Código de registro (gerado na Central, em Instalações) <input name="codigo" required placeholder="VIAC1-…" autocomplete="off"></label>
+        <label>Endereço da Central (opcional) <input name="endereco" placeholder="usa o do código" autocomplete="off"></label>
+        <button class="primary">${c.registrado ? "Registrar de novo" : "Registrar"}</button>
+      </form>
+      ${c.registrado ? '<div class="row-actions" style="margin-top:10px"><button class="btn" id="mt-cd">Desligar da Central</button></div>' : ""}`);
+    $("#mt-ce", el).replaceChildren(p);
+    paintIcons(p);
+    $("#mt-cf", p).addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      const b = e.target.querySelector("button");
+      b.disabled = true; b.textContent = "Registrando…";
+      try {
+        const r = await api("/api/central/registrar", { method: "POST", body: { codigo: f.get("codigo").trim(), endereco: (f.get("endereco") || "").trim() || null } });
+        toast(`Servidor registrado na Central ${r.central || ""} (instalação ${r.instalacao || ""})`);
+      } catch (err) { showError(err); }
+      await loadCentral();
+    });
+    $("#mt-cd", p)?.addEventListener("click", async () => {
+      if (!confirm("Desligar este servidor da Central?\n\nO certificado dele é apagado e a Central deixa de receber as informações. O monitoramento local não muda.")) return;
+      try { await api("/api/central", { method: "DELETE" }); toast("Servidor desligado da Central"); } catch (err) { showError(err); }
+      await loadCentral();
+    });
+  };
 
   // ---------------- atualização
   const loadUpdate = async () => {
@@ -231,5 +269,5 @@ routes["manutencao"] = async () => {
     e.target.disabled = false;
   });
 
-  await Promise.all([loadUpdate(), loadBackup()]);
+  await Promise.all([loadUpdate(), loadBackup(), loadCentral().catch(() => {})]);
 };

@@ -10,3 +10,6 @@ cryptography>=43
 qrcode>=7.4
 psutil>=5.9
 openpyxl>=3.1
+# canal com a Central de Infraestrutura (gRPC com TLS dos dois lados)
+grpcio>=1.86.1
+protobuf>=7.35.1

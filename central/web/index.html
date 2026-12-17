@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vision IA Central</title>
+  <link rel="icon" type="image/png" href="/static/favicon.png">
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/central/central.css">
+</head>
+<body>
+  <div id="login" class="login hidden">
+    <form id="login-form" class="card login-card">
+      <div class="login-logo"><img class="login-logo-img" src="/static/img/logo.png" alt="Vision IA - Monitoramento inteligente"></div>
+      <p class="muted">Central de Infraestrutura</p>
+      <label>Usuário<input name="usuario" autocomplete="username" required></label>
+      <label>Senha<input name="senha" type="password" autocomplete="current-password" required></label>
+      <button class="primary" type="submit">Entrar</button>
+      <p id="login-error" class="error"></p>
+    </form>
+  </div>
+
+  <div id="troca" class="login hidden">
+    <form id="troca-form" class="card login-card">
+      <div class="login-logo"><img class="login-logo-img" src="/static/img/logo.png" alt="Vision IA"></div>
+      <h3>Troque a senha inicial</h3>
+      <p class="muted">A senha usada na instalação precisa ser trocada antes do primeiro uso.</p>
+      <label>Senha atual<input name="atual" type="password" autocomplete="current-password" required></label>
+      <label>Nova senha<input name="nova" type="password" autocomplete="new-password" required minlength="10"></label>
+      <label>Repita a nova senha<input name="nova2" type="password" autocomplete="new-password" required minlength="10"></label>
+      <p class="muted login-info">Pelo menos 10 caracteres, com letras e números.</p>
+      <button class="primary" type="submit">Trocar e entrar</button>
+      <p id="troca-error" class="error"></p>
+    </form>
+  </div>
+
+  <div id="shell" class="shell hidden">
+    <aside class="sidebar">
+      <a class="brand" href="#/painel" title="Painel global">
+        <img class="brand-logo" src="/static/img/logo.png" alt="Vision IA">
+        <img class="brand-mark" src="/static/img/logo-olho.png" alt="Vision IA">
+      </a>
+      <nav id="sidenav" class="sidenav" aria-label="Menu da Central"></nav>
+      <div class="side-foot"><span id="side-version"></span></div>
+    </aside>
+    <div class="main-col">
+      <header class="topbar">
+        <div class="page-head"><h1 id="page-title">Painel global</h1><span class="page-sub" id="page-sub"></span></div>
+        <div class="top-actions">
+          <span class="top-server" id="top-central" title="Central"></span>
+          <span class="top-user"><span class="avatar" id="user-avatar">A</span><span class="top-user-text"><b id="user-name"></b><small id="user-role"></small></span></span>
+          <button class="top-btn" id="logout" title="Sair" aria-label="Sair">Sair</button>
+        </div>
+      </header>
+      <main id="page" class="page"><div class="tab-panel" id="conteudo"></div></main>
+    </div>
+  </div>
+
+  <div id="toasts" class="toasts"></div>
+  <div id="modal" class="modal hidden"><div class="modal-body card"><button class="modal-close" aria-label="Fechar">×</button><div id="modal-content"></div></div></div>
+  <div id="dica" class="vc-dica hidden" role="tooltip"></div>
+
+  <script src="/central/central.js"></script>
+</body>
+</html>

@@ -541,7 +541,13 @@ MIGRATIONS = [
     ("face_embeddings", "model_version", "TEXT"),
     ("face_embeddings", "quality", "REAL"),
     ("face_embeddings", "key_version", "INTEGER"),
+    ("cameras", "uid", "TEXT"),                                 # identificador global (UUID), igual em toda a plataforma
 ]
+
+# UUID versão 4 gerado pelo próprio SQLite (cada randomblob é sorteado por linha)
+UUID_SQL = ("lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || "
+            "substr(lower(hex(randomblob(2))), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || "
+            "substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6)))")
 
 # Ajustes de dados feitos uma vez (depois das colunas novas)
 DATA_MIGRATIONS = [
@@ -574,6 +580,13 @@ DATA_MIGRATIONS = [
     # Vision Face 1.2: o limiar por câmera era do modelo antigo (EdgeFace) e não vale para o SFace
     ("face_120", [
         "UPDATE cameras SET analytics = json_remove(analytics, '$.face.threshold') WHERE json_valid(analytics)",
+    ]),
+    # 1.4: identificador global da câmera (independe do servidor que a processa); toda câmera nova ganha o seu
+    ("uid_140", [
+        f"UPDATE cameras SET uid = {UUID_SQL} WHERE uid IS NULL",
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_cameras_uid ON cameras(uid)",
+        f"CREATE TRIGGER IF NOT EXISTS cameras_uid AFTER INSERT ON cameras WHEN NEW.uid IS NULL "
+        f"BEGIN UPDATE cameras SET uid = {UUID_SQL} WHERE id = NEW.id; END",
     ]),
 ]
 

@@ -1,0 +1,550 @@
+"""API e interface da Central de Infraestrutura (FastAPI, HTTPS).
+
+Usuários próprios da Central (administrador e leitura), sessão por cookie seguro, limite de tentativas de login
+e histórico de todas as alterações (operações).
+"""
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import hmac
+import logging
+import secrets
+import threading
+import time
+import uuid
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import config
+from .nucleo import Central, ErroRegistro
+
+log = logging.getLogger("central.web")
+COOKIE = "vc_sessao"
+SESSAO_H = 12
+WEB = config.ROOT / "central" / "web"
+ESTILO = config.ROOT / "web"
+
+
+# ---------------------------------------------------------------------- senhas
+def hash_senha(senha: str) -> str:
+    sal = secrets.token_bytes(16)
+    h = hashlib.scrypt(senha.encode(), salt=sal, n=2 ** 14, r=8, p=1)
+    return f"scrypt${sal.hex()}${h.hex()}"
+
+
+def confere_senha(senha: str, guardada: str) -> bool:
+    try:
+        _, sal, h = guardada.split("$")
+        calc = hashlib.scrypt(senha.encode(), salt=bytes.fromhex(sal), n=2 ** 14, r=8, p=1)
+        return hmac.compare_digest(calc.hex(), h)
+    except ValueError:
+        return False
+
+
+def problema_senha(senha: str, usuario: str = "") -> str | None:
+    if len(senha) < 10:
+        return "A senha precisa de pelo menos 10 caracteres"
+    if not any(c.isalpha() for c in senha) or not any(c.isdigit() for c in senha):
+        return "A senha precisa ter letras e números"
+    if usuario and usuario.lower() in senha.lower():
+        return "A senha não pode conter o nome do usuário"
+    return None
+
+
+class Limitador:
+    """Tentativas por origem numa janela de tempo (login e registro)."""
+
+    def __init__(self, maximo: int, janela_s: float):
+        self.maximo, self.janela = maximo, janela_s
+        self._t: dict[str, list[float]] = {}
+        self._lock = threading.Lock()
+
+    def permitido(self, chave: str) -> bool:
+        agora = time.time()
+        with self._lock:
+            lista = [t for t in self._t.get(chave, []) if agora - t < self.janela]
+            self._t[chave] = lista
+            return len(lista) < self.maximo
+
+    def falhou(self, chave: str) -> None:
+        with self._lock:
+            self._t.setdefault(chave, []).append(time.time())
+
+    def limpar(self, chave: str) -> None:
+        with self._lock:
+            self._t.pop(chave, None)
+
+
+# ---------------------------------------------------------------------- modelos
+class LoginIn(BaseModel):
+    usuario: str
+    senha: str
+
+
+class TrocaSenhaIn(BaseModel):
+    atual: str
+    nova: str
+
+
+class InstalacaoIn(BaseModel):
+    nome: str = Field(min_length=1, max_length=120)
+    cliente: str = Field("", max_length=120)
+    endereco: str = Field("", max_length=200)
+    cidade: str = Field("", max_length=80)
+    observacoes: str = Field("", max_length=1000)
+
+
+class CodigoIn(BaseModel):
+    horas: int = 24
+
+
+class ServidorIn(BaseModel):
+    instalacao_uid: str | None = None
+
+
+class ComandoIn(BaseModel):
+    tipo: str
+
+
+class UsuarioIn(BaseModel):
+    usuario: str = Field(min_length=3, max_length=40, pattern=r"^[A-Za-z0-9._-]+$")
+    nome: str = Field("", max_length=80)
+    senha: str
+    papel: str = Field("leitura", pattern="^(admin|leitura)$")
+
+
+class UsuarioAlt(BaseModel):
+    nome: str | None = None
+    senha: str | None = None
+    papel: str | None = Field(None, pattern="^(admin|leitura)$")
+    ativo: bool | None = None
+
+
+class ConfigIn(BaseModel):
+    nome: str | None = Field(None, max_length=80)
+    endereco_publico: str | None = Field(None, max_length=200)
+
+
+class RegistroIn(BaseModel):
+    token: str = Field(max_length=200)
+    csr_pem: str = Field(max_length=8000)
+    servidor_uid: str = Field(max_length=40)
+    nome: str = Field("", max_length=120)
+    versao: str = Field("", max_length=20)
+    id_local: str = Field("", max_length=40)
+    codigo_instalacao: str = Field("", max_length=40)
+
+
+COMANDOS = {"inventario": "Enviar o inventário de hardware e câmeras de novo"}
+
+
+def _ts(v):
+    return v.timestamp() if isinstance(v, dt.datetime) else v
+
+
+def _linha(r: dict | None) -> dict | None:
+    if r is None:
+        return None
+    return {k: (_ts(v) if isinstance(v, dt.datetime) else str(v) if isinstance(v, uuid.UUID) else v) for k, v in r.items()}
+
+
+def criar_app(central: Central) -> FastAPI:
+    app = FastAPI(title="Vision IA — Central de Infraestrutura", version=config.VERSAO, docs_url="/api/docs",
+                  redoc_url=None, openapi_url="/api/openapi.json")
+    limite_login = Limitador(8, 300)
+    limite_registro = Limitador(20, 600)
+    banco = central.banco
+
+    def ip_de(request: Request) -> str:
+        return request.client.host if request.client else ""
+
+    # ------------------------------------------------------------------ sessão
+    def usuario_atual(request: Request) -> dict:
+        sid = request.cookies.get(COOKIE)
+        if not sid:
+            raise HTTPException(401, "Entre com usuário e senha")
+        u = banco.um("SELECT u.id, u.usuario, u.nome, u.papel, u.trocar_senha FROM sessoes s "
+                     "JOIN usuarios u ON u.id = s.usuario_id WHERE s.id = %s AND s.expira > now() AND u.ativo",
+                     (hashlib.sha256(sid.encode()).hexdigest(),))
+        if not u:
+            raise HTTPException(401, "Sessão encerrada: entre de novo")
+        return u
+
+    def admin(u=Depends(usuario_atual)) -> dict:
+        if u["papel"] != "admin":
+            raise HTTPException(403, "Só administradores da Central")
+        return u
+
+    @app.middleware("http")
+    async def cabecalhos(request: Request, call_next):
+        resp = await call_next(request)
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("X-Frame-Options", "DENY")
+        resp.headers.setdefault("Referrer-Policy", "no-referrer")
+        resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+        if request.url.path.startswith("/api/"):
+            resp.headers.setdefault("Cache-Control", "no-store")
+        return resp
+
+    # ------------------------------------------------------------------ público
+    @app.get("/api/central/info")
+    def info():
+        return {"nome": central.nome(), "versao": config.VERSAO, "ac_impressao": central.ac.ac_impressao,
+                "porta_grpc": config.PORTA_GRPC}
+
+    @app.get("/api/agente/ac.pem")
+    def ac_pem():
+        return PlainTextResponse(central.ac.ac_pem.decode(), media_type="application/x-pem-file")
+
+    @app.post("/api/agente/registrar")
+    def registrar(body: RegistroIn, request: Request):
+        ip = ip_de(request)
+        if not limite_registro.permitido(ip):
+            raise HTTPException(429, "Tentativas demais: aguarde alguns minutos")
+        try:
+            return central.registrar(body.model_dump(), ip)
+        except ErroRegistro as e:
+            limite_registro.falhou(ip)
+            central.operacao("", "registro recusado", body.nome or body.servidor_uid, {"motivo": str(e)}, ip)
+            raise HTTPException(400, str(e)) from None
+
+    @app.get("/api/saude")
+    def saude():
+        try:
+            banco.um("SELECT 1")
+            ok = True
+        except Exception:  # noqa: BLE001
+            ok = False
+        return {"ok": ok, "versao": config.VERSAO, "schema": banco.versao_schema() if ok else None}
+
+    # ------------------------------------------------------------------ login
+    @app.post("/api/login")
+    def login(body: LoginIn, request: Request, response: Response):
+        ip = ip_de(request)
+        chave = f"{ip}|{body.usuario.lower()}"
+        if not limite_login.permitido(chave):
+            raise HTTPException(429, "Tentativas demais: aguarde 5 minutos")
+        u = banco.um("SELECT id, usuario, senha, ativo FROM usuarios WHERE lower(usuario) = lower(%s)", (body.usuario,))
+        if not u or not u["ativo"] or not confere_senha(body.senha, u["senha"]):
+            limite_login.falhou(chave)
+            central.operacao(body.usuario[:40], "login recusado", "", None, ip)
+            raise HTTPException(401, "Usuário ou senha incorretos")
+        limite_login.limpar(chave)
+        sid = secrets.token_urlsafe(32)
+        banco.executar("INSERT INTO sessoes (id, usuario_id, expira, ip) VALUES (%s, %s, now() + %s * interval '1 hour', %s)",
+                       (hashlib.sha256(sid.encode()).hexdigest(), u["id"], SESSAO_H, ip))
+        banco.executar("UPDATE usuarios SET ultimo_login = now() WHERE id = %s", (u["id"],))
+        response.set_cookie(COOKIE, sid, max_age=SESSAO_H * 3600, httponly=True, secure=True, samesite="strict")
+        central.operacao(u["usuario"], "login", "", None, ip)
+        return {"ok": True}
+
+    @app.post("/api/logout")
+    def logout(request: Request, response: Response):
+        sid = request.cookies.get(COOKIE)
+        if sid:
+            banco.executar("DELETE FROM sessoes WHERE id = %s", (hashlib.sha256(sid.encode()).hexdigest(),))
+        response.delete_cookie(COOKIE)
+        return {"ok": True}
+
+    @app.get("/api/eu")
+    def eu(u=Depends(usuario_atual)):
+        return {**u, "central": central.nome(), "versao": config.VERSAO}
+
+    @app.post("/api/eu/senha")
+    def trocar_senha(body: TrocaSenhaIn, request: Request, u=Depends(usuario_atual)):
+        atual = banco.um("SELECT senha FROM usuarios WHERE id = %s", (u["id"],))
+        if not atual or not confere_senha(body.atual, atual["senha"]):
+            raise HTTPException(400, "Senha atual incorreta")
+        p = problema_senha(body.nova, u["usuario"])
+        if p:
+            raise HTTPException(400, p)
+        banco.executar("UPDATE usuarios SET senha = %s, trocar_senha = FALSE WHERE id = %s", (hash_senha(body.nova), u["id"]))
+        sid = hashlib.sha256((request.cookies.get(COOKIE) or "").encode()).hexdigest()
+        banco.executar("DELETE FROM sessoes WHERE usuario_id = %s AND id <> %s", (u["id"], sid))
+        central.operacao(u["usuario"], "senha trocada", u["usuario"], None, ip_de(request))
+        return {"ok": True}
+
+    # ------------------------------------------------------------------ painel global
+    @app.get("/api/painel")
+    def painel(_=Depends(usuario_atual)):
+        s = banco.um("""
+            SELECT count(*) FILTER (WHERE NOT revogado) AS servidores,
+                   count(*) FILTER (WHERE conectado AND NOT revogado) AS online,
+                   count(*) FILTER (WHERE revogado) AS revogados,
+                   COALESCE(sum((metricas->>'cameras_total')::int) FILTER (WHERE NOT revogado), 0) AS cameras,
+                   COALESCE(sum((metricas->>'cameras_online')::int) FILTER (WHERE conectado AND NOT revogado), 0) AS cameras_online,
+                   avg((metricas->>'cpu')::float) FILTER (WHERE conectado) AS cpu,
+                   avg((metricas->>'ram')::float) FILTER (WHERE conectado) AS ram
+            FROM servidores""")
+        inst = banco.um("SELECT count(*) AS n FROM instalacoes")["n"]
+        alertas = banco.todos("SELECT a.id, a.ts, a.tipo, a.nivel, a.mensagem, s.nome AS servidor, i.nome AS instalacao "
+                              "FROM alertas a LEFT JOIN servidores s ON s.uid = a.servidor_uid "
+                              "LEFT JOIN instalacoes i ON i.uid = a.instalacao_uid "
+                              "WHERE a.resolvido_em IS NULL ORDER BY a.ts DESC LIMIT 20")
+        por_inst = banco.todos("""
+            SELECT i.uid, i.nome, i.cliente, i.cidade, count(s.uid) FILTER (WHERE NOT s.revogado) AS servidores,
+                   count(s.uid) FILTER (WHERE s.conectado AND NOT s.revogado) AS online,
+                   COALESCE(sum((s.metricas->>'cameras_total')::int) FILTER (WHERE NOT s.revogado), 0) AS cameras,
+                   COALESCE(sum((s.metricas->>'cameras_online')::int) FILTER (WHERE s.conectado AND NOT s.revogado), 0) AS cameras_online
+            FROM instalacoes i LEFT JOIN servidores s ON s.instalacao_uid = i.uid
+            GROUP BY i.uid ORDER BY i.nome""")
+        return {"instalacoes": inst, **_linha(s), "alertas": [_linha(a) for a in alertas],
+                "por_instalacao": [_linha(r) for r in por_inst]}
+
+    # ------------------------------------------------------------------ instalações
+    @app.get("/api/instalacoes")
+    def instalacoes(_=Depends(usuario_atual)):
+        rows = banco.todos("""
+            SELECT i.*, count(s.uid) FILTER (WHERE NOT s.revogado) AS servidores,
+                   count(s.uid) FILTER (WHERE s.conectado AND NOT s.revogado) AS online
+            FROM instalacoes i LEFT JOIN servidores s ON s.instalacao_uid = i.uid GROUP BY i.uid ORDER BY i.nome""")
+        return [_linha(r) for r in rows]
+
+    @app.post("/api/instalacoes")
+    def criar_instalacao(body: InstalacaoIn, request: Request, u=Depends(admin)):
+        r = banco.um("INSERT INTO instalacoes (nome, cliente, endereco, cidade, observacoes) VALUES (%s,%s,%s,%s,%s) "
+                     "RETURNING *", (body.nome.strip(), body.cliente.strip(), body.endereco.strip(), body.cidade.strip(),
+                                     body.observacoes))
+        central.operacao(u["usuario"], "instalação criada", body.nome, body.model_dump(), ip_de(request))
+        return _linha(r)
+
+    @app.put("/api/instalacoes/{uid}")
+    def alterar_instalacao(uid: uuid.UUID, body: InstalacaoIn, request: Request, u=Depends(admin)):
+        r = banco.um("UPDATE instalacoes SET nome=%s, cliente=%s, endereco=%s, cidade=%s, observacoes=%s WHERE uid=%s "
+                     "RETURNING *", (body.nome.strip(), body.cliente.strip(), body.endereco.strip(), body.cidade.strip(),
+                                     body.observacoes, uid))
+        if not r:
+            raise HTTPException(404, "Instalação não encontrada")
+        central.operacao(u["usuario"], "instalação alterada", body.nome, body.model_dump(), ip_de(request))
+        return _linha(r)
+
+    @app.delete("/api/instalacoes/{uid}")
+    def apagar_instalacao(uid: uuid.UUID, request: Request, u=Depends(admin)):
+        n = banco.um("SELECT count(*) AS n FROM servidores WHERE instalacao_uid = %s", (uid,))["n"]
+        if n:
+            raise HTTPException(409, "A instalação tem servidores: mova ou remova os servidores antes")
+        r = banco.um("DELETE FROM instalacoes WHERE uid = %s RETURNING nome", (uid,))
+        if not r:
+            raise HTTPException(404, "Instalação não encontrada")
+        central.operacao(u["usuario"], "instalação removida", r["nome"], None, ip_de(request))
+        return {"ok": True}
+
+    @app.post("/api/instalacoes/{uid}/codigo")
+    def codigo(uid: uuid.UUID, body: CodigoIn, u=Depends(admin)):
+        try:
+            return central.criar_codigo(str(uid), u["usuario"], body.horas)
+        except ErroRegistro as e:
+            raise HTTPException(404, str(e)) from None
+
+    # ------------------------------------------------------------------ servidores
+    CAMPOS_SRV = ("s.uid, s.instalacao_uid, i.nome AS instalacao, s.nome, s.id_local, s.codigo_instalacao, s.versao, "
+                  "s.funcoes, s.revogado, s.registrado, s.conectado, s.conectado_desde, s.ultimo_contato, s.origem, "
+                  "s.metricas, s.cert_vence, s.inventario_em")
+
+    @app.get("/api/servidores")
+    def servidores(instalacao: uuid.UUID | None = None, _=Depends(usuario_atual)):
+        sql = f"SELECT {CAMPOS_SRV} FROM servidores s JOIN instalacoes i ON i.uid = s.instalacao_uid"
+        args: tuple = ()
+        if instalacao:
+            sql += " WHERE s.instalacao_uid = %s"
+            args = (instalacao,)
+        rows = banco.todos(sql + " ORDER BY i.nome, s.nome", args)
+        out = []
+        for r in rows:
+            d = _linha(r)
+            d["online"] = central.online(d["uid"])
+            out.append(d)
+        return out
+
+    @app.get("/api/servidores/{uid}")
+    def servidor(uid: uuid.UUID, _=Depends(usuario_atual)):
+        r = banco.um(f"SELECT {CAMPOS_SRV}, s.inventario FROM servidores s JOIN instalacoes i ON i.uid = s.instalacao_uid "
+                     "WHERE s.uid = %s", (uid,))
+        if not r:
+            raise HTTPException(404, "Servidor não encontrado")
+        d = _linha(r)
+        d["online"] = central.online(d["uid"])
+        d["comandos"] = [_linha(c) for c in banco.todos(
+            "SELECT id, tipo, criado, criado_por, enviado_em, concluido_em, ok, detalhe FROM comandos "
+            "WHERE servidor_uid = %s ORDER BY criado DESC LIMIT 20", (uid,))]
+        d["alertas"] = [_linha(a) for a in banco.todos(
+            "SELECT id, ts, tipo, nivel, mensagem, resolvido_em FROM alertas WHERE servidor_uid = %s "
+            "ORDER BY ts DESC LIMIT 30", (uid,))]
+        return d
+
+    @app.get("/api/servidores/{uid}/metricas")
+    def metricas(uid: uuid.UUID, horas: float = 24, _=Depends(usuario_atual)):
+        horas = max(0.25, min(horas, 24 * 90))
+        passo = max(15, int(horas * 3600 / 400))  # no máximo ~400 pontos por série
+        rows = banco.todos("""
+            SELECT to_timestamp(floor(extract(epoch FROM ts) / %s) * %s) AS t,
+                   avg(cpu) AS cpu, avg(ram) AS ram, avg(disco) AS disco, avg(gpu) AS gpu, avg(gpu_mem) AS gpu_mem,
+                   avg(cameras_online) AS cameras_online, max(cameras_total) AS cameras_total,
+                   avg(rede_rx) AS rede_rx, avg(rede_tx) AS rede_tx
+            FROM metricas WHERE servidor_uid = %s AND ts > now() - %s * interval '1 hour'
+            GROUP BY 1 ORDER BY 1""", (passo, passo, uid, horas))
+        return {"passo_s": passo, "pontos": [_linha(r) for r in rows]}
+
+    @app.put("/api/servidores/{uid}")
+    def mover_servidor(uid: uuid.UUID, body: ServidorIn, request: Request, u=Depends(admin)):
+        if not body.instalacao_uid:
+            raise HTTPException(400, "Informe a instalação")
+        inst = banco.um("SELECT nome FROM instalacoes WHERE uid = %s", (body.instalacao_uid,))
+        if not inst:
+            raise HTTPException(404, "Instalação não encontrada")
+        r = banco.um("UPDATE servidores SET instalacao_uid = %s WHERE uid = %s RETURNING nome", (body.instalacao_uid, uid))
+        if not r:
+            raise HTTPException(404, "Servidor não encontrado")
+        central.operacao(u["usuario"], "servidor movido de instalação", r["nome"], {"para": inst["nome"]}, ip_de(request))
+        return {"ok": True}
+
+    @app.post("/api/servidores/{uid}/revogar")
+    def revogar(uid: uuid.UUID, request: Request, u=Depends(admin)):
+        if not central.revogar(str(uid), u["usuario"], ip_de(request)):
+            raise HTTPException(404, "Servidor não encontrado")
+        return {"ok": True}
+
+    @app.delete("/api/servidores/{uid}")
+    def remover(uid: uuid.UUID, request: Request, u=Depends(admin)):
+        r = banco.um("SELECT nome, revogado FROM servidores WHERE uid = %s", (uid,))
+        if not r:
+            raise HTTPException(404, "Servidor não encontrado")
+        if not r["revogado"]:
+            raise HTTPException(409, "Revogue o certificado do servidor antes de removê-lo")
+        banco.executar("DELETE FROM metricas WHERE servidor_uid = %s", (uid,))
+        banco.executar("DELETE FROM servidores WHERE uid = %s", (uid,))
+        central.operacao(u["usuario"], "servidor removido", r["nome"], {"servidor": str(uid)}, ip_de(request))
+        return {"ok": True}
+
+    @app.post("/api/servidores/{uid}/comandos")
+    def comando(uid: uuid.UUID, body: ComandoIn, request: Request, u=Depends(admin)):
+        if body.tipo not in COMANDOS:
+            raise HTTPException(400, "Comando desconhecido")
+        r = banco.um("SELECT nome, revogado FROM servidores WHERE uid = %s", (uid,))
+        if not r or r["revogado"]:
+            raise HTTPException(404, "Servidor não encontrado")
+        cid = central.criar_comando(str(uid), body.tipo, {}, u["usuario"])
+        central.operacao(u["usuario"], "comando enviado", r["nome"], {"comando": body.tipo, "id": cid}, ip_de(request))
+        return {"id": cid, "online": central.online(str(uid))}
+
+    @app.get("/api/recursos")
+    def recursos(_=Depends(usuario_atual)):
+        rows = banco.todos("SELECT s.uid, s.nome, i.nome AS instalacao, s.conectado, s.ultimo_contato, s.metricas, "
+                           "s.inventario->'gpus' AS gpus, s.inventario->>'processador' AS processador, "
+                           "s.inventario->>'ram_total_gb' AS ram_total_gb FROM servidores s "
+                           "JOIN instalacoes i ON i.uid = s.instalacao_uid WHERE NOT s.revogado ORDER BY i.nome, s.nome")
+        return [_linha(r) | {"online": central.online(str(r["uid"]))} for r in rows]
+
+    # ------------------------------------------------------------------ alertas e operações
+    @app.get("/api/alertas")
+    def alertas(abertos: bool = True, limite: int = 200, _=Depends(usuario_atual)):
+        sql = ("SELECT a.*, s.nome AS servidor, i.nome AS instalacao FROM alertas a "
+               "LEFT JOIN servidores s ON s.uid = a.servidor_uid LEFT JOIN instalacoes i ON i.uid = a.instalacao_uid")
+        if abertos:
+            sql += " WHERE a.resolvido_em IS NULL"
+        return [_linha(r) for r in banco.todos(sql + " ORDER BY a.ts DESC LIMIT %s", (max(1, min(limite, 1000)),))]
+
+    @app.post("/api/alertas/{aid}/reconhecer")
+    def reconhecer(aid: int, request: Request, u=Depends(usuario_atual)):
+        r = banco.um("UPDATE alertas SET reconhecido_por = %s, reconhecido_em = now() WHERE id = %s RETURNING mensagem",
+                     (u["usuario"], aid))
+        if not r:
+            raise HTTPException(404, "Alerta não encontrado")
+        central.operacao(u["usuario"], "alerta reconhecido", r["mensagem"], None, ip_de(request))
+        return {"ok": True}
+
+    @app.get("/api/operacoes")
+    def operacoes(limite: int = 300, _=Depends(usuario_atual)):
+        return [_linha(r) for r in banco.todos("SELECT * FROM operacoes ORDER BY ts DESC, id DESC LIMIT %s",
+                                               (max(1, min(limite, 2000)),))]
+
+    # ------------------------------------------------------------------ usuários da Central
+    @app.get("/api/usuarios")
+    def usuarios(_=Depends(admin)):
+        return [_linha(r) for r in banco.todos("SELECT id, usuario, nome, papel, ativo, criado, ultimo_login "
+                                               "FROM usuarios ORDER BY usuario")]
+
+    @app.post("/api/usuarios")
+    def criar_usuario(body: UsuarioIn, request: Request, u=Depends(admin)):
+        p = problema_senha(body.senha, body.usuario)
+        if p:
+            raise HTTPException(400, p)
+        if banco.um("SELECT 1 AS x FROM usuarios WHERE lower(usuario) = lower(%s)", (body.usuario,)):
+            raise HTTPException(409, "Já existe um usuário com esse nome")
+        r = banco.um("INSERT INTO usuarios (usuario, nome, senha, papel) VALUES (%s,%s,%s,%s) RETURNING id",
+                     (body.usuario, body.nome, hash_senha(body.senha), body.papel))
+        central.operacao(u["usuario"], "usuário criado", body.usuario, {"papel": body.papel}, ip_de(request))
+        return {"id": r["id"]}
+
+    @app.put("/api/usuarios/{uid}")
+    def alterar_usuario(uid: int, body: UsuarioAlt, request: Request, u=Depends(admin)):
+        alvo = banco.um("SELECT id, usuario, papel, ativo FROM usuarios WHERE id = %s", (uid,))
+        if not alvo:
+            raise HTTPException(404, "Usuário não encontrado")
+        tira_admin = (body.papel == "leitura" or body.ativo is False) and alvo["papel"] == "admin"
+        if tira_admin and banco.um("SELECT count(*) AS n FROM usuarios WHERE papel='admin' AND ativo")["n"] <= 1:
+            raise HTTPException(409, "A Central precisa de pelo menos um administrador ativo")
+        if body.senha is not None:
+            p = problema_senha(body.senha, alvo["usuario"])
+            if p:
+                raise HTTPException(400, p)
+            banco.executar("UPDATE usuarios SET senha = %s WHERE id = %s", (hash_senha(body.senha), uid))
+            banco.executar("DELETE FROM sessoes WHERE usuario_id = %s", (uid,))
+        if body.nome is not None:
+            banco.executar("UPDATE usuarios SET nome = %s WHERE id = %s", (body.nome[:80], uid))
+        if body.papel is not None:
+            banco.executar("UPDATE usuarios SET papel = %s WHERE id = %s", (body.papel, uid))
+        if body.ativo is not None:
+            banco.executar("UPDATE usuarios SET ativo = %s WHERE id = %s", (body.ativo, uid))
+            if not body.ativo:
+                banco.executar("DELETE FROM sessoes WHERE usuario_id = %s", (uid,))
+        central.operacao(u["usuario"], "usuário alterado", alvo["usuario"],
+                         {k: v for k, v in body.model_dump().items() if v is not None and k != "senha"}
+                         | ({"senha": "trocada"} if body.senha else {}), ip_de(request))
+        return {"ok": True}
+
+    # ------------------------------------------------------------------ configurações
+    @app.get("/api/config")
+    def ver_config(_=Depends(usuario_atual)):
+        return {"nome": central.nome(), "endereco_publico": central.endereco_publico(), "porta_web": config.PORTA_WEB,
+                "porta_grpc": config.PORTA_GRPC, "ac_impressao": central.ac.ac_impressao,
+                "retencao_metricas_dias": config.RETENCAO_METRICAS_DIAS, "limite_silencio_s": config.LIMITE_SILENCIO_S,
+                "schema": banco.versao_schema(), "versao": config.VERSAO}
+
+    @app.put("/api/config")
+    def alterar_config(body: ConfigIn, request: Request, u=Depends(admin)):
+        if body.nome is not None:
+            central.set_config("nome", body.nome.strip() or "Central Vision IA")
+        if body.endereco_publico is not None:
+            end = body.endereco_publico.strip()
+            if not end or any(c in end for c in " /\\?#@"):
+                raise HTTPException(400, "Endereço inválido: use só o nome ou o IP do computador da Central")
+            central.set_config("endereco_publico", end)
+            central.ac.garantir([end])  # certificado da Central passa a valer para o novo nome
+        central.operacao(u["usuario"], "configuração alterada", "", body.model_dump(exclude_none=True), ip_de(request))
+        return ver_config(u)
+
+    # ------------------------------------------------------------------ interface
+    app.mount("/static", StaticFiles(directory=str(ESTILO)), name="estilo")
+    app.mount("/central", StaticFiles(directory=str(WEB)), name="central")
+
+    @app.get("/")
+    def raiz():
+        return FileResponse(WEB / "index.html")
+
+    return app
+
+
+def garantir_admin(central: Central) -> str | None:
+    """Cria o primeiro administrador. Devolve a senha gerada (quando não veio da configuração)."""
+    if central.banco.um("SELECT 1 AS x FROM usuarios LIMIT 1"):
+        return None
+    senha = config.SENHA_ADMIN or secrets.token_urlsafe(12)
+    central.banco.executar("INSERT INTO usuarios (usuario, nome, senha, papel, trocar_senha) VALUES "
+                           "('admin', 'Administrador', %s, 'admin', %s)", (hash_senha(senha), not config.SENHA_ADMIN))
+    central.operacao("", "administrador inicial criado", "admin")
+    return None if config.SENHA_ADMIN else senha

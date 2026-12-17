@@ -1,5 +1,17 @@
 # Notas da versão
 
+## 1.4.0 — em preparação (ainda não publicada)
+
+Primeira etapa da arquitetura distribuída (D1): **Central de Infraestrutura** opcional, que acompanha vários
+servidores Vision IA num só lugar. Detalhes e testes em `docs/ARQUITETURA_DISTRIBUIDA.md` (seção 7).
+
+- **Servidor:** nova área *Manutenção › Central de Infraestrutura* para registrar o servidor numa Central com um
+  código de uso único. A conexão sai do servidor até a Central (gRPC com certificado dos dois lados); **sem Central,
+  tudo continua como antes**. Migração aditiva: cada câmera ganha um identificador global.
+- **Central:** painel global, instalações, servidores (inventário, câmeras, gráficos de uso, alertas e comandos),
+  recursos, alertas automáticos, histórico de operações, usuários e configurações, com banco PostgreSQL.
+- Falta para publicar: o instalador da Central para Windows (com PostgreSQL) e o teste dele na CI.
+
 ## 1.3.3 — dezembro de 2026
 
 Correção da **Nova janela** do monitoramento na interface simples do operador. Mesmo banco e mesma configuração.

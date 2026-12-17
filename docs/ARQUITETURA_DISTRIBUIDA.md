@@ -217,15 +217,68 @@ hardware deles; depois da D2 já recebe todos os alertas mesmo com internet inst
 
 ## 6. Decisões que dependem de você
 
-1. **Onde a Central roda**: num Windows Server seu (PostgreSQL para Windows; sem Redis/NATS até precisar de mais
-   de uma instância) ou num Linux/nuvem com Docker (PostgreSQL, NATS e Redis em contêineres).
+1. **Onde a Central roda**: decidido — **Windows** (PostgreSQL para Windows; sem Redis/NATS até precisar de mais
+   de uma instância).
 2. **Quem é dono das instalações**: uma empresa com vários sites, ou você (integrador) gerenciando sites de vários
-   clientes na mesma central. Isso define se a central separa as instalações por cliente (isolamento de
-   instalações) — o servidor local continua em modo de empresa única de qualquer jeito.
+   clientes na mesma central. Ainda em aberto. Enquanto isso, cada instalação tem um campo opcional **Cliente**
+   (só informativo); a separação de acesso por cliente, se for o caso, entra na D7 junto com usuários e permissões
+   centrais. O servidor local continua em modo de empresa única de qualquer jeito.
 
 ## 7. Andamento
 
 | Etapa | Situação |
 |---|---|
 | Auditoria e plano | Concluídos (este documento) |
-| D1 a D8 | Não iniciadas |
+| D1a — Central, agente e registro | **Pronta no código e testada** (ver abaixo) |
+| D1b — instalador da Central no Windows | Próxima: PostgreSQL para Windows baixado na CI de fonte oficial com hash conferido, serviço do Windows, Firewall nas portas 37500/37501 e teste na CI instalando Central + servidor e registrando |
+| D2 a D8 | Não iniciadas |
+
+### 7.1 O que a D1a entrega
+
+**Central de Infraestrutura** (`central/`, `python -m central`):
+
+- Banco **PostgreSQL** com migrações versionadas e protegidas por trava (`schema_versao`, `pg_advisory_xact_lock`);
+  métricas particionadas por mês (partições criadas com dois meses de antecedência; a retenção, 90 dias por padrão,
+  apaga partições inteiras, sem `DELETE` linha a linha).
+- **Autoridade certificadora própria** (ECDSA P-256, 20 anos) e certificado da Central (825 dias, renovado sozinho
+  60 dias antes de vencer ou quando o endereço muda). A chave da AC fica só no computador da Central (permissão
+  restrita); **a chave do fornecedor de licenças não passa pela Central**.
+- **Registro do servidor**: o administrador cria uma instalação e gera um **código de registro** de uso único
+  (validade de 1 hora a 30 dias; guardado só como hash). O código leva o endereço da Central e a **impressão digital
+  da AC**: o servidor baixa a AC, confere a impressão e só então manda o pedido de certificado (chave gerada no
+  próprio servidor; a chave privada nunca sai dele). O registro vai por HTTPS; o canal de dados, por gRPC.
+- **Canal gRPC com TLS dos dois lados (mTLS)** na porta 37501: aberto sempre pelo servidor (nada precisa ser aberto
+  no firewall do servidor). A Central confere, a cada conexão, se o certificado é o último emitido para aquele
+  servidor e se não foi revogado. Mensagens com número de sequência e confirmação.
+- Recebe **inventário** (sistema, processador, memória, placas de vídeo, discos, redes, serviços, câmeras com
+  identificador global, aceleração de IA) e **métricas** a cada 15 s (CPU, memória, disco, GPU, câmeras on-line,
+  quadros por segundo, fila de IA, rede, serviços com falha).
+- **Alertas automáticos** que abrem e fecham sozinhos: servidor sem comunicação (90 s), disco ≥ 92%, memória ≥ 95%,
+  serviço interno com falha, câmeras sem imagem. **Comandos** para o servidor (nesta etapa: atualizar inventário),
+  guardados em fila até ele voltar.
+- **Interface web** (HTTPS, porta 37500), com a identidade visual do Vision IA: Painel global, Instalações (com o
+  código de registro), Servidores (detalhe com inventário, câmeras, alertas, comandos e gráficos de 1 hora a
+  30 dias), Recursos, Alertas, Operações (histórico de tudo o que foi feito), Usuários (administrador ou só
+  leitura) e Configurações. Senha inicial gerada na instalação e troca obrigatória no primeiro acesso; senhas com
+  scrypt; sessão em cookie `HttpOnly`/`Secure`/`SameSite=Strict`; bloqueio temporário após senhas erradas.
+
+**Servidor Vision IA** (agente local, `app/agente.py`):
+
+- *Manutenção › Central de Infraestrutura*: colar o código, ver o estado da conexão, registrar de novo ou desligar.
+- O agente roda como mais um serviço vigiado do servidor (*central*, não crítico). **Sem Central, ou com ela fora
+  do ar, o servidor funciona exatamente como antes**; o agente tenta de novo sozinho (espera de 2 s a 60 s).
+- Migração aditiva no SQLite: cada câmera ganha um **identificador global** (UUID v4) preenchido nas câmeras
+  existentes e gerado por gatilho nas novas; o servidor ganha um identificador próprio.
+
+**Testes** (`tests/test_central.py`, PostgreSQL real numa pasta temporária; obrigatórios na CI):
+migrações repetidas e partições; código de uso único, vencido, de outro servidor e com impressão digital falsa;
+servidor Vision IA completo registrando, conectando e enviando inventário e métricas; comando executado pelo
+servidor; **Central fora do ar** (o servidor continua atendendo, a Central marca o servidor sem comunicação e abre
+alerta sem duplicar, e o servidor **reconecta sozinho** quando ela volta, fechando o alerta); segundo servidor
+falando o protocolo direto; certificado de outra AC recusado; **certificado revogado recusado**; certificado antigo
+recusado depois de novo registro; permissões da interface (só leitura não altera nada) e bloqueio de senha;
+desligar da Central; migração do identificador das câmeras num banco da versão anterior.
+
+Também conferido num navegador de verdade (Chromium): troca da senha inicial, criação de instalação, código gerado
+na Central e colado na tela de Manutenção do servidor, servidor conectado, gráficos com dados reais e dica ao passar
+o mouse, comando concluído, todas as telas e largura de celular sem rolagem lateral.

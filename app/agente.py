@@ -1,0 +1,523 @@
+"""Agente local: liga este servidor à Central de Infraestrutura (opcional).
+
+* **Registro** (uma vez): o administrador cola o *código de registro* gerado na Central. O código traz o endereço
+  da Central, um segredo de uso único e a impressão digital da autoridade certificadora da Central. O agente baixa a
+  autoridade, confere a impressão digital, gera a própria chave (que nunca sai deste computador) e recebe o
+  certificado assinado pela Central.
+* **Canal**: conexão gRPC aberta daqui para a Central (saída: funciona atrás de NAT), com certificado dos dois lados.
+  Manda Olá, inventário (hardware, serviços, câmeras com identificador global) e métricas a cada 15 s; recebe
+  comandos pelo mesmo canal. Cai a conexão: tenta de novo com espera crescente (até 1 min).
+* **Independência**: nada do monitoramento, da gravação ou dos analíticos depende da Central. Sem Central, sem
+  internet ou com o agente desligado, o servidor funciona exatamente igual.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import logging
+import os
+import queue
+import random
+import ssl
+import threading
+import time
+import urllib.request
+
+from . import config, db
+
+log = logging.getLogger("agente")
+
+PASTA = config.DATA_DIR / "central"
+ESTADO = PASTA / "estado.json"
+CHAVE = PASTA / "chave.pem"
+CERT = PASTA / "certificado.pem"
+AC = PASTA / "ac.pem"
+NOME_CENTRAL = "visionia-central"
+INTERVALO_METRICAS = float(os.environ.get("VISIONIA_AGENTE_INTERVALO", "15"))
+INTERVALO_INVENTARIO = 6 * 3600
+FUNCOES = ["video", "ia", "gravacao", "banco", "armazenamento", "agente"]  # servidor completo (D3 separa)
+
+
+class ErroAgente(Exception):
+    pass
+
+
+_status = {"conectado": False, "erro": "", "desde": None, "ultimo_contato": None, "confirmado": 0, "tentativas": 0}
+_lock = threading.Lock()
+_desligar = threading.Event()   # pedido para largar o canal atual (registro novo ou desligamento)
+_chamada = None                 # chamada gRPC aberta (para cancelar)
+
+
+# ------------------------------------------------------------------ estado
+def estado() -> dict | None:
+    try:
+        return json.loads(ESTADO.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def registrado() -> bool:
+    return bool(estado()) and CHAVE.exists() and CERT.exists() and AC.exists()
+
+
+def status() -> dict:
+    e = estado() or {}
+    with _lock:
+        s = dict(_status)
+    return {"registrado": registrado(), "central": e.get("central_nome", ""), "endereco": e.get("host", ""),
+            "porta": e.get("porta_grpc"), "instalacao": e.get("instalacao_nome", ""),
+            "registrado_em": e.get("registrado_em"), "servidor_uid": _uid(), **s}
+
+
+def _set(**kw) -> None:
+    with _lock:
+        _status.update(kw)
+
+
+def _uid() -> str:
+    from . import server
+
+    return server.identity()["uid"]
+
+
+def _gravar(path, data: bytes, secreto: bool = False) -> None:
+    PASTA.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_bytes(data)
+    if secreto:
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+    tmp.replace(path)
+
+
+# ------------------------------------------------------------------ código de registro
+def decodificar(codigo: str) -> dict:
+    codigo = (codigo or "").strip().replace("\n", "").replace("\r", "").replace(" ", "")
+    if not codigo.startswith("VIAC1-"):
+        raise ErroAgente("Código de registro inválido: copie o código inteiro da Central (começa com VIAC1-)")
+    corpo = codigo[6:]
+    try:
+        dados = json.loads(base64.urlsafe_b64decode(corpo + "=" * (-len(corpo) % 4)))
+        dados = {"h": str(dados["h"]), "w": int(dados["w"]), "g": int(dados["g"]), "t": str(dados["t"]),
+                 "f": str(dados["f"]).lower()}
+    except (ValueError, KeyError, TypeError):
+        raise ErroAgente("Código de registro incompleto ou corrompido") from None
+    if len(dados["f"]) != 64:
+        raise ErroAgente("Código de registro sem a impressão digital da Central")
+    return dados
+
+
+def _url(host: str, porta: int, caminho: str) -> str:
+    h = f"[{host}]" if ":" in host and not host.startswith("[") else host
+    return f"https://{h}:{porta}{caminho}"
+
+
+def _baixar_ac(host: str, porta: int, impressao: str) -> bytes:
+    """Baixa a autoridade da Central e confere com a impressão digital do código (sem confiar na conexão)."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import serialization
+    import hashlib
+
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE  # ainda não conhecemos a autoridade: o que vale é a impressão digital abaixo
+    try:
+        with urllib.request.urlopen(_url(host, porta, "/api/agente/ac.pem"), context=ctx, timeout=15) as r:
+            pem = r.read(20000)
+        cert = x509.load_pem_x509_certificate(pem)
+    except (OSError, ValueError) as e:
+        raise ErroAgente(f"Não foi possível falar com a Central em {host}:{porta} ({e})") from None
+    fp = hashlib.sha256(cert.public_bytes(serialization.Encoding.DER)).hexdigest()
+    if fp != impressao:
+        raise ErroAgente("A Central que respondeu não é a do código de registro (impressão digital diferente). "
+                         "Confira o endereço ou gere outro código.")
+    return pem
+
+
+def _contexto_confiavel(ac_pem: bytes) -> ssl.SSLContext:
+    ctx = ssl.create_default_context(cadata=ac_pem.decode())
+    ctx.check_hostname = False  # o endereço muda (NAT, VPN, DNS); vale o certificado emitido pela autoridade fixada
+    ctx.verify_mode = ssl.CERT_REQUIRED
+    return ctx
+
+
+def registrar(codigo: str, endereco: str | None = None) -> dict:
+    """Registra este servidor na Central. ``endereco`` substitui o endereço que veio no código (NAT/VPN)."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    from . import licenca, server
+
+    d = decodificar(codigo)
+    host = (endereco or "").strip() or d["h"]
+    if any(c in host for c in " /\\?#@"):
+        raise ErroAgente("Endereço da Central inválido: use só o nome ou o IP")
+    ac_pem = _baixar_ac(host, d["w"], d["f"])
+    uid = _uid()
+    chave = ec.generate_private_key(ec.SECP256R1())
+    csr = (x509.CertificateSigningRequestBuilder()
+           .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, uid)]))
+           .sign(chave, hashes.SHA256()))
+    ident = server.identity()
+    pedido = {"token": d["t"], "csr_pem": csr.public_bytes(serialization.Encoding.PEM).decode(), "servidor_uid": uid,
+              "nome": ident.get("name", ""), "versao": config.VERSION, "id_local": ident.get("id", ""),
+              "codigo_instalacao": licenca.installation_id()}
+    req = urllib.request.Request(_url(host, d["w"], "/api/agente/registrar"), data=json.dumps(pedido).encode(),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, context=_contexto_confiavel(ac_pem), timeout=30) as r:
+            resp = json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        try:
+            msg = json.loads(e.read()).get("detail") or str(e)
+        except ValueError:
+            msg = str(e)
+        raise ErroAgente(f"A Central recusou o registro: {msg}") from None
+    except (OSError, ValueError) as e:
+        raise ErroAgente(f"Não foi possível concluir o registro na Central ({e})") from None
+    # para o canal antigo (se houver) antes de trocar as credenciais
+    _parar_canal()
+    _gravar(CHAVE, chave.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                       serialization.NoEncryption()), secreto=True)
+    _gravar(CERT, resp["certificado_pem"].encode())
+    _gravar(AC, resp["ac_pem"].encode())
+    _gravar(ESTADO, json.dumps({"host": host, "porta_web": d["w"], "porta_grpc": int(resp.get("porta_grpc") or d["g"]),
+                                "instalacao_uid": resp["instalacao_uid"], "instalacao_nome": resp["instalacao_nome"],
+                                "central_nome": resp.get("central_nome", ""), "registrado_em": time.time()},
+                               ensure_ascii=False).encode())
+    _desligar.clear()
+    _set(erro="", tentativas=0)
+    log.info("servidor registrado na Central %s (%s), instalação %s", resp.get("central_nome"), host,
+             resp["instalacao_nome"])
+    return status()
+
+
+def desligar() -> None:
+    """Desliga este servidor da Central: apaga as credenciais locais (a Central passa a vê-lo fora do ar)."""
+    _parar_canal()
+    for f in (ESTADO, CERT, CHAVE, AC):
+        try:
+            f.unlink()
+        except OSError:
+            pass
+    _set(conectado=False, erro="", desde=None)
+
+
+def _parar_canal() -> None:
+    _desligar.set()
+    c = _chamada
+    if c is not None:
+        try:
+            c.cancel()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+# ------------------------------------------------------------------ o que é enviado
+def _num(v, padrao=-1.0) -> float:
+    try:
+        return float(v) if v is not None else padrao
+    except (TypeError, ValueError):
+        return padrao
+
+
+def inventario_pb():
+    import psutil
+
+    from . import hardware, servicos
+    from .camera import manager
+    from .protocolo import agente_pb2 as pb
+
+    hw = hardware.detect()
+    gpus = [pb.Gpu(nome=g.get("name") or "", fabricante=g.get("vendor") or "",
+                   memoria_total_mb=_num(g.get("vram_mb"), 0)) for g in hw.get("gpus") or []]
+    discos = [pb.Disco(caminho=d.get("caminho", ""), total_gb=_num(d.get("total_gb"), 0),
+                       livre_gb=_num(d.get("livre_gb"), 0), tipo=d.get("uso", "")) for d in hw.get("discos") or []]
+    enderecos = psutil.net_if_addrs()
+    redes = [pb.Rede(nome=r["nome"], velocidade_mbps=_num(r.get("velocidade_mbps"), 0),
+                     enderecos=[a.address for a in enderecos.get(r["nome"], [])
+                                if a.family.name in ("AF_INET", "AF_INET6") and not a.address.startswith("fe80")])
+             for r in hw.get("rede") or []]
+    online = {w.id: bool(w.online) for w in list(manager.workers.values())}
+    cams = []
+    for c in db.query("SELECT id, uid, name, enabled, record, analytics, sector FROM cameras ORDER BY name"):
+        try:
+            ia = bool(json.loads(c.get("analytics") or "{}").get("enabled"))
+        except ValueError:
+            ia = False
+        cams.append(pb.Camera(uid=c.get("uid") or "", nome=c["name"], ativa=bool(c["enabled"]),
+                              online=online.get(c["id"], False), grava=bool(c["record"]), ia=ia,
+                              setor=c.get("sector") or ""))
+    ativos = [s.label for s in list(servicos._services.values()) if s.state == "ok"]  # noqa: SLF001
+    try:
+        from .ai.runtime import providers
+        acel = ", ".join(providers())
+    except Exception:  # noqa: BLE001
+        acel = ""
+    cpu = hw.get("cpu") or {}
+    return pb.Inventario(
+        sistema=hw.get("so", ""), processador=cpu.get("modelo") or "", nucleos=int(cpu.get("nucleos_fisicos") or 0),
+        threads=int(cpu.get("threads") or 0), ram_total_gb=_num((hw.get("ram") or {}).get("total_gb"), 0),
+        gpus=gpus, discos=discos, redes=redes, servicos_ativos=ativos, cameras=cams, aceleracao_ia=acel,
+        json_extra=json.dumps({"ffmpeg": (hw.get("ffmpeg") or {}).get("version", ""),
+                               "aceleracao_video": (hw.get("ffmpeg") or {}).get("hwaccels", [])}))
+
+
+class _Rede:
+    """Taxa de rede (Mb/s) entre duas leituras."""
+
+    def __init__(self):
+        self.antes = None
+
+    def taxa(self) -> tuple[float, float]:
+        import psutil
+
+        agora = (time.monotonic(), psutil.net_io_counters())
+        if not self.antes:
+            self.antes = agora
+            return 0.0, 0.0
+        (t0, a), (t1, b) = self.antes, agora
+        self.antes = agora
+        dt = max(t1 - t0, 0.001)
+        return (round((b.bytes_recv - a.bytes_recv) * 8 / dt / 1e6, 2),
+                round((b.bytes_sent - a.bytes_sent) * 8 / dt / 1e6, 2))
+
+
+def metricas_pb(rede: _Rede):
+    from . import saude, servicos
+    from .protocolo import agente_pb2 as pb
+
+    s = saude.last() or saude.sample()
+    disco = s.get("disk") or {}
+    gpus = [pb.Gpu(nome=g.get("name") or "", fabricante=g.get("vendor") or "", uso=_num(g.get("util")),
+                   memoria_usada_mb=_num(g.get("vram_used_mb"), 0), memoria_total_mb=_num(g.get("vram_total_mb"), 0))
+            for g in s.get("gpus") or []]
+    rx, tx = rede.taxa()
+    falhas = sum(1 for x in list(servicos._services.values()) if x.state == "falhou")  # noqa: SLF001
+    return pb.Metricas(
+        cpu=_num(s.get("cpu"), 0), ram=_num(s.get("ram_percent"), 0), ram_usada_gb=_num(s.get("ram_used"), 0) / 1e9,
+        disco=_num(disco.get("percent"), 0), disco_livre_gb=_num(disco.get("free"), 0) / 1e9, gpus=gpus,
+        cameras_total=int(s.get("cameras_total") or 0), cameras_online=int(s.get("cameras_online") or 0),
+        fps=_num(s.get("fps"), 0), fila_ia=_num(s.get("ai_queue"), 0), rede_rx_mbps=rx, rede_tx_mbps=tx,
+        temperatura=_num(s.get("temp")), api_ms=_num((s.get("api") or {}).get("avg_ms"), 0),
+        servicos_com_falha=falhas, ativo_ha_s=_num(s.get("uptime"), 0))
+
+
+# ------------------------------------------------------------------ canal
+def _canal_uma_vez(stop: threading.Event) -> None:
+    """Abre o canal e fica nele até cair. Exceções sobem para o laço (que espera e tenta de novo)."""
+    global _chamada
+    import grpc
+
+    from . import server
+    from .protocolo import agente_pb2 as pb
+    from .protocolo import agente_pb2_grpc as rpc
+
+    e = estado() or {}
+    creds = grpc.ssl_channel_credentials(root_certificates=AC.read_bytes(), private_key=CHAVE.read_bytes(),
+                                         certificate_chain=CERT.read_bytes())
+    host = e["host"]
+    alvo = f"[{host}]:{e['porta_grpc']}" if ":" in host and not host.startswith("[") else f"{host}:{e['porta_grpc']}"
+    canal = grpc.secure_channel(alvo, creds, options=[
+        ("grpc.ssl_target_name_override", NOME_CENTRAL), ("grpc.keepalive_time_ms", 30000),
+        ("grpc.keepalive_timeout_ms", 10000), ("grpc.keepalive_permit_without_calls", 1),
+        ("grpc.http2.max_pings_without_data", 0)])
+    saida: queue.Queue = queue.Queue()
+    seq = [0]
+    fim = object()
+
+    def mandar(**corpo):
+        seq[0] += 1
+        saida.put(pb.MensagemAgente(seq=seq[0], ts=time.time(), **corpo))
+
+    def mensagens():
+        while True:
+            m = saida.get()
+            if m is fim:
+                return
+            yield m
+
+    ident = server.identity()
+    from . import licenca
+
+    mandar(ola=pb.Ola(servidor_uid=_uid(), nome=ident.get("name", ""), versao=config.VERSION, funcoes=FUNCOES,
+                      id_local=ident.get("id", ""), codigo_instalacao=licenca.installation_id(),
+                      fuso=time.strftime("%z")))
+    parar_envio = threading.Event()
+    inventario_agora = threading.Event()
+    inventario_agora.set()
+
+    acordar = threading.Event()
+
+    def produtor():
+        from . import servicos
+
+        rede = _Rede()
+        prox_inv = 0.0
+        while not parar_envio.is_set():
+            servicos.beat("central")
+            try:
+                if inventario_agora.is_set() or time.time() >= prox_inv:
+                    inventario_agora.clear()
+                    mandar(inventario=inventario_pb())
+                    prox_inv = time.time() + INTERVALO_INVENTARIO
+                mandar(metricas=metricas_pb(rede))
+            except Exception:  # noqa: BLE001 — uma leitura que falha não derruba o canal
+                log.exception("coleta para a Central")
+            acordar.wait(INTERVALO_METRICAS)
+            acordar.clear()
+
+    def tratar_comando(c) -> None:
+        ok, detalhe = True, ""
+        if c.tipo == "inventario":
+            inventario_agora.set()
+            detalhe = "inventário enviado"
+        else:
+            ok, detalhe = False, f"comando desconhecido nesta versão ({config.VERSION})"
+        mandar(resultado=pb.ResultadoComando(comando_id=c.id, ok=ok, detalhe=detalhe))
+        if c.tipo == "inventario":
+            acordar.set()  # manda já, sem esperar a próxima volta
+
+    t = threading.Thread(target=produtor, daemon=True, name="agente-envio")
+    try:
+        _chamada = rpc.AgenteStub(canal).Canal(mensagens())
+        t.start()
+        for resp in _chamada:
+            if stop.is_set() or _desligar.is_set():
+                break
+            corpo = resp.WhichOneof("corpo")
+            agora = time.time()
+            if corpo == "confirmacao":
+                if not _status["conectado"]:
+                    _set(conectado=True, desde=agora, erro="", tentativas=0)
+                    log.info("canal com a Central aberto (%s)", alvo)
+                _set(ultimo_contato=agora, confirmado=resp.confirmacao.seq)
+            elif corpo == "comando":
+                tratar_comando(resp.comando)
+    finally:
+        parar_envio.set()
+        acordar.set()
+        saida.put(fim)
+        if _chamada is not None:
+            try:
+                _chamada.cancel()
+            except Exception:  # noqa: BLE001
+                pass
+        _chamada = None
+        canal.close()
+        _set(conectado=False)
+
+
+def _laco(stop: threading.Event) -> None:
+    from . import servicos
+
+    espera = 2.0
+    while not stop.is_set():
+        servicos.beat("central")
+        if not registrado():
+            stop.wait(5)
+            continue
+        _desligar.clear()
+        inicio = time.time()
+        try:
+            _canal_uma_vez(stop)
+            erro = "a Central encerrou a conexão"
+        except Exception as e:  # noqa: BLE001
+            erro = _explicar(e)
+        if stop.is_set():
+            break
+        if _desligar.is_set():
+            continue  # registro novo ou desligamento: volta já
+        if time.time() - inicio > 60:
+            espera = 2.0
+        with _lock:
+            _status["tentativas"] += 1
+        _set(conectado=False, erro=erro)
+        log.warning("canal com a Central: %s (nova tentativa em %.0f s)", erro, espera)
+        stop.wait(espera + random.uniform(0, espera / 2))
+        espera = min(espera * 2, 60.0)
+
+
+def _explicar(e: Exception) -> str:
+    try:
+        import grpc
+
+        if isinstance(e, grpc.RpcError):
+            code = e.code()
+            if code == grpc.StatusCode.PERMISSION_DENIED:
+                return "a Central não reconhece mais este servidor (revogado ou registrado de novo): registre outra vez"
+            if code == grpc.StatusCode.UNAVAILABLE:
+                return "Central fora do ar ou inacessível pela rede"
+            if code == grpc.StatusCode.CANCELLED:
+                return "conexão cancelada"
+            return f"{code.name}: {e.details()}"
+    except Exception:  # noqa: BLE001
+        pass
+    return str(e) or e.__class__.__name__
+
+
+def iniciar(stop: threading.Event) -> None:
+    """Liga o laço do agente (vigiado pelos serviços internos; não é crítico para o servidor)."""
+    from . import servicos
+
+    servicos.register_loop("central", "Central de Infraestrutura", _laco, (stop,), critical=False, stale_after=180,
+                           description="Canal com a Central (opcional): inventário, métricas e comandos. "
+                                       "O monitoramento não depende dele")
+
+
+# ------------------------------------------------------------------ API local (Manutenção → Central)
+from fastapi import APIRouter, HTTPException  # noqa: E402
+from pydantic import BaseModel, Field  # noqa: E402
+
+from .acesso import need  # noqa: E402
+
+router = APIRouter()
+_stop_servidor: threading.Event | None = None
+
+
+class RegistroIn(BaseModel):
+    codigo: str = Field(min_length=10, max_length=2000)
+    endereco: str | None = Field(None, max_length=200)
+
+
+@router.get("/api/central")
+def api_status(ctx=need("settings.manage")):
+    return status()
+
+
+@router.post("/api/central/registrar")
+def api_registrar(body: RegistroIn, ctx=need("settings.manage")):
+    from . import auditoria
+
+    try:
+        r = registrar(body.codigo, body.endereco or None)
+    except ErroAgente as e:
+        auditoria.log_action(ctx, "central_registro_recusado", body.endereco or "", {"motivo": str(e)})
+        raise HTTPException(400, str(e)) from None
+    auditoria.log_action(ctx, "central_registrado", r.get("endereco", ""),
+                         {"central": r.get("central"), "instalacao": r.get("instalacao")})
+    if _stop_servidor is not None:
+        iniciar(_stop_servidor)
+    return r
+
+
+@router.delete("/api/central")
+def api_desligar(ctx=need("settings.manage")):
+    from . import auditoria
+
+    e = estado() or {}
+    desligar()
+    auditoria.log_action(ctx, "central_desligado", e.get("host", ""), {"central": e.get("central_nome", "")})
+    return status()
+
+
+def ao_subir(stop: threading.Event) -> None:
+    """Na subida do servidor: guarda o sinal de parada e liga o agente se já houver registro."""
+    global _stop_servidor
+    _stop_servidor = stop
+    if registrado():
+        iniciar(stop)

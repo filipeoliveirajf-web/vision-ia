@@ -1,0 +1,78 @@
+"""Configuração da Central de Infraestrutura.
+
+Valores vêm de variáveis de ambiente ou do arquivo ``central.env`` (CHAVE=valor) na pasta de dados da Central.
+No Windows a pasta é ``C:\\ProgramData\\Vision IA Central``. Variáveis de ambiente têm prioridade.
+"""
+from __future__ import annotations
+
+import os
+import socket
+from pathlib import Path
+
+VERSAO = "1.4.0"
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _pasta_padrao() -> Path:
+    if os.name == "nt":
+        return Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "Vision IA Central"
+    return ROOT / "data-central"
+
+
+DIR = Path(os.environ.get("VISIONIA_CENTRAL_DIR") or _pasta_padrao())
+ARQUIVO = Path(os.environ.get("VISIONIA_CENTRAL_CONFIG") or DIR / "central.env")
+
+
+def _ler_arquivo() -> dict:
+    valores = {}
+    try:
+        data = ARQUIVO.read_bytes()
+    except OSError:
+        return valores
+    try:
+        texto = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        texto = data.decode("cp1252", errors="replace")
+    for linha in texto.splitlines():
+        linha = linha.strip()
+        if not linha or linha.startswith("#") or "=" not in linha:
+            continue
+        k, v = linha.split("=", 1)
+        valores[k.strip()] = v.strip()
+    return valores
+
+
+_arquivo = _ler_arquivo()
+
+
+def valor(nome: str, padrao: str = "") -> str:
+    v = os.environ.get(nome)
+    if v is None:
+        v = _arquivo.get(nome, padrao)
+    return v
+
+
+def _int(nome: str, padrao: int) -> int:
+    try:
+        return int(valor(nome, str(padrao)))
+    except ValueError:
+        return padrao
+
+
+# Banco PostgreSQL da Central (obrigatório). Ex.: postgresql://visionia:senha@127.0.0.1:5432/visionia_central
+BANCO = valor("VISIONIA_CENTRAL_BANCO")
+PORTA_WEB = _int("VISIONIA_CENTRAL_PORTA", 37500)        # interface e API (HTTPS)
+PORTA_GRPC = _int("VISIONIA_CENTRAL_PORTA_GRPC", 37501)  # canal dos servidores (gRPC com mTLS)
+OUVIR = valor("VISIONIA_CENTRAL_OUVIR", "0.0.0.0")
+# Endereço pelo qual os servidores chegam à Central (vai no código de registro); pode ser trocado na interface
+ENDERECO_PADRAO = valor("VISIONIA_CENTRAL_ENDERECO") or socket.gethostname()
+SENHA_ADMIN = valor("VISIONIA_CENTRAL_SENHA_ADMIN")
+RETENCAO_METRICAS_DIAS = _int("VISIONIA_CENTRAL_RETENCAO_METRICAS", 90)
+# Sem notícia do servidor por este tempo: considerado fora do ar (alerta)
+LIMITE_SILENCIO_S = _int("VISIONIA_CENTRAL_SILENCIO", 90)
+
+
+def garantir_pastas() -> None:
+    DIR.mkdir(parents=True, exist_ok=True)
+    (DIR / "certificados").mkdir(exist_ok=True)
+    (DIR / "logs").mkdir(exist_ok=True)

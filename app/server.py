@@ -39,6 +39,8 @@ def identity() -> dict:
             pass
         if not data.get("id"):
             data["id"] = uuid.uuid4().hex[:12]
+        if not data.get("uid"):  # identificador global (Central de Infraestrutura); o "id" curto continua igual
+            data["uid"] = str(uuid.uuid4())
         if not (data.get("name") or "").strip():
             data["name"] = socket.gethostname() or "Servidor"
         _identity = data

@@ -1,0 +1,164 @@
+"""Canal gRPC dos servidores (mTLS obrigatório).
+
+Cada servidor mantém uma conexão bidirecional aberta: manda Olá, inventário e métricas; a Central confirma cada
+mensagem gravada (número de sequência) e manda comandos pelo mesmo canal. A identidade vem do certificado do
+cliente (CN = identificador global do servidor), conferido a cada conexão contra o banco (número de série atual
+e não revogado).
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import logging
+import queue
+import threading
+from concurrent import futures
+
+import grpc
+from google.protobuf.json_format import MessageToDict
+
+from app.protocolo import agente_pb2 as pb
+from app.protocolo import agente_pb2_grpc as rpc
+
+from .ac import dados_do_certificado
+from .nucleo import Central
+
+log = logging.getLogger("central.canal")
+
+_FIM = object()
+
+
+class Sessao:
+    def __init__(self, uid: str, nome: str):
+        self.uid = uid
+        self.nome = nome
+        self.saida: queue.Queue = queue.Queue()
+        self.motivo = ""
+        self.encerrada = threading.Event()
+
+    def enviar(self, msg: pb.MensagemCentral) -> None:
+        self.saida.put(msg)
+
+    def comandos_novos(self) -> None:
+        self.saida.put("comandos")
+
+    def encerrar(self, motivo: str) -> None:
+        if not self.encerrada.is_set():
+            self.motivo = motivo
+            self.encerrada.set()
+            self.saida.put(_FIM)
+
+
+def _metricas_dict(m: pb.Metricas) -> dict:
+    d = MessageToDict(m, preserving_proto_field_name=True, always_print_fields_with_no_presence=True)
+    return d
+
+
+class Servico(rpc.AgenteServicer):
+    def __init__(self, central: Central):
+        self.central = central
+
+    def Canal(self, request_iterator, context):
+        auth = context.auth_context()
+        cn = (auth.get("x509_common_name") or [b""])[0].decode()
+        pem = (auth.get("x509_pem_cert") or [b""])[0]
+        try:
+            serial = dados_do_certificado(pem)["serial"] if pem else ""
+        except ValueError:
+            serial = ""
+        srv = self.central.certificado_valido(cn, serial) if cn and serial else None
+        if not srv:
+            log.warning("conexão recusada (certificado não reconhecido ou revogado): %s", cn or context.peer())
+            context.abort(grpc.StatusCode.PERMISSION_DENIED, "certificado não reconhecido ou revogado")
+        uid = str(srv["uid"])
+        sessao = Sessao(uid, srv["nome"])
+        self.central.abrir_sessao(uid, sessao)
+        origem = context.peer()
+        context.add_callback(lambda: sessao.encerrar("conexão encerrada"))
+        leitor = threading.Thread(target=self._ler, args=(request_iterator, sessao, origem), daemon=True,
+                                  name=f"canal-{uid[:8]}")
+        leitor.start()
+        self._enviar_pendentes(sessao)
+        try:
+            while True:
+                item = sessao.saida.get()
+                if item is _FIM:
+                    break
+                if item == "comandos":
+                    self._enviar_pendentes(sessao)
+                    continue
+                yield item
+        finally:
+            sessao.encerrar(sessao.motivo or "fim")
+            if self.central.fechar_sessao(uid, sessao):
+                self.central.operacao("", "servidor desconectado", sessao.nome or uid,
+                                      {"servidor": uid, "motivo": sessao.motivo})
+
+    def _enviar_pendentes(self, sessao: Sessao) -> None:
+        try:
+            for c in self.central.comandos_pendentes(sessao.uid):
+                sessao.enviar(pb.MensagemCentral(comando=pb.Comando(
+                    id=str(c["id"]), tipo=c["tipo"], json=json.dumps(c["dados"] or {}))))
+                self.central.comando_enviado(str(c["id"]))
+        except Exception:  # noqa: BLE001
+            log.exception("comandos pendentes de %s", sessao.uid)
+
+    def _ler(self, request_iterator, sessao: Sessao, origem: str) -> None:
+        uid = sessao.uid
+        try:
+            for msg in request_iterator:
+                if sessao.encerrada.is_set():
+                    break
+                corpo = msg.WhichOneof("corpo")
+                try:
+                    if corpo == "ola":
+                        sessao.nome = msg.ola.nome or sessao.nome
+                        self.central.ola(uid, msg.ola, origem)
+                        self.central.operacao("", "servidor conectado", sessao.nome or uid,
+                                              {"servidor": uid, "versao": msg.ola.versao, "origem": origem})
+                    elif corpo == "inventario":
+                        inv = MessageToDict(msg.inventario, preserving_proto_field_name=True)
+                        extra = inv.pop("json_extra", "")
+                        if extra:
+                            try:
+                                inv["extra"] = json.loads(extra)
+                            except ValueError:
+                                pass
+                        self.central.inventario(uid, inv)
+                    elif corpo == "metricas":
+                        ts = dt.datetime.fromtimestamp(msg.ts, dt.timezone.utc) if msg.ts else None
+                        # relógio do servidor muito diferente: vale a hora da Central
+                        if ts and abs((ts - dt.datetime.now(dt.timezone.utc)).total_seconds()) > 300:
+                            ts = None
+                        self.central.metricas(uid, _metricas_dict(msg.metricas), ts)
+                    elif corpo == "resultado":
+                        r = msg.resultado
+                        self.central.comando_concluido(uid, r.comando_id, r.ok, r.detalhe)
+                except Exception:  # noqa: BLE001 — sem confirmação: o servidor reenvia depois
+                    log.exception("mensagem %s de %s", corpo, uid)
+                    continue
+                sessao.enviar(pb.MensagemCentral(confirmacao=pb.Confirmacao(seq=msg.seq)))
+        except grpc.RpcError:
+            pass
+        except Exception:  # noqa: BLE001
+            log.exception("canal de %s", uid)
+        finally:
+            sessao.encerrar(sessao.motivo or "servidor fechou a conexão")
+
+
+def iniciar(central: Central, ouvir: str, porta: int, trabalhadores: int = 64) -> tuple[grpc.Server, int]:
+    """Sobe o servidor gRPC com mTLS. Cada servidor conectado ocupa uma thread enquanto o canal está aberto."""
+    servidor = grpc.server(
+        futures.ThreadPoolExecutor(max_workers=trabalhadores, thread_name_prefix="grpc"),
+        maximum_concurrent_rpcs=trabalhadores - 4,
+        options=[("grpc.keepalive_time_ms", 30000), ("grpc.keepalive_timeout_ms", 10000),
+                 ("grpc.http2.min_ping_interval_without_data_ms", 10000),
+                 ("grpc.keepalive_permit_without_calls", 1), ("grpc.max_receive_message_length", 8 * 1024 * 1024)])
+    rpc.add_AgenteServicer_to_server(Servico(central), servidor)
+    creds = grpc.ssl_server_credentials([(central.ac.key_file.read_bytes(), central.ac.cert_file.read_bytes())],
+                                        root_certificates=central.ac.ac_pem, require_client_auth=True)
+    p = servidor.add_secure_port(f"{ouvir}:{porta}", creds)
+    if not p:
+        raise RuntimeError(f"não foi possível abrir a porta {porta} do canal dos servidores")
+    servidor.start()
+    return servidor, p

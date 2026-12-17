@@ -26,7 +26,12 @@ jobs:
           # modelos faciais (licença comercial, hash conferido) e vídeos de teste do reconhecimento facial
           ./scripts/baixar_modelos.sh
           ./scripts/baixar_videos_teste.sh
-          python -m pytest -q
+          # Central de Infraestrutura: o teste sobe um PostgreSQL próprio (o do runner) numa pasta temporária;
+          # aqui ele é obrigatório (sem PostgreSQL o teste falha em vez de ser pulado)
+          ls -d /usr/lib/postgresql/*/bin
+          VISIONIA_EXIGIR_PG=1 python -m pytest -q
+          # o código gerado do protocolo (gRPC) corresponde ao .proto
+          bash scripts/gerar_protocolo.sh && git diff --exit-code app/protocolo/
       - name: Avaliação FAR/FRR (amostra de vídeo, só conferência)
         run: python scripts/face_avaliacao.py video testdata/face-demographics-walking-and-pause.mp4 --saida avaliacao.md && cat avaliacao.md | head -40
       - name: Teste de integração (sistema inteiro com falhas provocadas, Etapa 8)

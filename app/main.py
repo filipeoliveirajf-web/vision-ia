@@ -87,6 +87,8 @@ async def lifespan(app: FastAPI):
     from . import manutencao, saude
     saude.set_provider(_health_provider)
     manutencao.start(_stop)  # liga e vigia os serviços internos (gravação, saúde, backup, descoberta)
+    from . import agente
+    agente.ao_subir(_stop)  # Central de Infraestrutura (opcional): só liga se o servidor estiver registrado
     from . import energia
     energia.start()          # Windows: não suspender por inatividade enquanto o servidor grava
     threading.Thread(target=_face_startup, daemon=True, name="face-migracao").start()
@@ -120,6 +122,7 @@ from .cercas import router as _cercas_router  # noqa: E402
 from .manutencao import router as _manutencao_router  # noqa: E402
 from .veiculos import router as _veiculos_router  # noqa: E402
 from .face.api import router as _face_router  # noqa: E402
+from .agente import router as _agente_router  # noqa: E402
 from .face.ajustes import get as _face_settings  # noqa: E402
 from . import saude as _saude  # noqa: E402
 
@@ -1933,6 +1936,7 @@ def _health_provider() -> dict:
 
 # Rotas da plataforma (depois das antigas: /api/events/stream precisa vir antes de /api/events/{id})
 app.include_router(_acesso_router)
+app.include_router(_agente_router)
 app.include_router(_operacao_router)
 app.include_router(_marcadores_router)
 app.include_router(_contratos_router)

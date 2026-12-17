@@ -1,0 +1,126 @@
+// Canal entre os servidores Vision IA (agente local) e a Central de Infraestrutura.
+//
+// O servidor local sempre abre a conexão (saída): funciona atrás de NAT e de firewall de empresa.
+// O registro (uma vez só) é feito pelo HTTPS da Central (POST /api/agente/registrar), com a autoridade
+// certificadora da Central conferida pela impressão digital que vem no código de registro. A porta gRPC só aceita
+// conexões com certificado de servidor emitido por essa autoridade (mTLS, TLS 1.3); a Central reconhece o
+// servidor pelo certificado.
+//
+// Compatibilidade: campos só são acrescentados (nunca renumerados nem reaproveitados). Para gerar o código
+// Python: scripts/gerar_protocolo.sh
+syntax = "proto3";
+
+package visionia.agente.v1;
+
+service Agente {
+  rpc Canal(stream MensagemAgente) returns (stream MensagemCentral);
+}
+
+message MensagemAgente {
+  uint64 seq = 1;                // número de sequência do agente nesta conexão (a Central confirma)
+  double ts = 2;                 // hora do servidor local (segundos desde 1970)
+  oneof corpo {
+    Ola ola = 10;
+    Inventario inventario = 11;
+    Metricas metricas = 12;
+    ResultadoComando resultado = 13;
+  }
+}
+
+message Ola {
+  string servidor_uid = 1;
+  string nome = 2;
+  string versao = 3;
+  repeated string funcoes = 4;   // video, ia, gravacao, banco, armazenamento, gateway, agente
+  string id_local = 5;
+  string codigo_instalacao = 6;
+  string fuso = 7;
+}
+
+message Gpu {
+  string nome = 1;
+  string fabricante = 2;
+  double memoria_total_mb = 3;
+  double memoria_usada_mb = 4;
+  double uso = 5;                // % (negativo: não informado)
+}
+
+message Disco {
+  string caminho = 1;
+  double total_gb = 2;
+  double livre_gb = 3;
+  string tipo = 4;
+}
+
+message Rede {
+  string nome = 1;
+  repeated string enderecos = 2;
+  double velocidade_mbps = 3;
+}
+
+message Camera {
+  string uid = 1;                // identificador global da câmera
+  string nome = 2;
+  bool ativa = 3;
+  bool online = 4;
+  bool grava = 5;
+  bool ia = 6;
+  string setor = 7;
+}
+
+message Inventario {
+  string sistema = 1;
+  string processador = 2;
+  int32 nucleos = 3;
+  int32 threads = 4;
+  double ram_total_gb = 5;
+  repeated Gpu gpus = 6;
+  repeated Disco discos = 7;
+  repeated Rede redes = 8;
+  repeated string servicos_ativos = 9;
+  repeated Camera cameras = 10;
+  string aceleracao_ia = 11;     // provedores do ONNX Runtime em uso
+  string json_extra = 12;        // detalhes adicionais (JSON)
+}
+
+message Metricas {
+  double cpu = 1;                // %
+  double ram = 2;                // %
+  double ram_usada_gb = 3;
+  double disco = 4;              // % ocupado do disco das gravações
+  double disco_livre_gb = 5;
+  repeated Gpu gpus = 6;
+  int32 cameras_total = 7;
+  int32 cameras_online = 8;
+  double fps = 9;
+  double fila_ia = 10;
+  double rede_rx_mbps = 11;
+  double rede_tx_mbps = 12;
+  double temperatura = 13;       // °C (negativo: não informado)
+  double api_ms = 14;
+  int32 servicos_com_falha = 15;
+  double ativo_ha_s = 16;
+}
+
+message ResultadoComando {
+  string comando_id = 1;
+  bool ok = 2;
+  string detalhe = 3;
+}
+
+message MensagemCentral {
+  oneof corpo {
+    Confirmacao confirmacao = 1;
+    Comando comando = 2;
+  }
+}
+
+message Confirmacao {
+  uint64 seq = 1;                // tudo até este número foi gravado na Central
+}
+
+message Comando {
+  string id = 1;
+  string tipo = 2;               // "inventario" (enviar o inventário de novo)
+  string json = 3;
+}
