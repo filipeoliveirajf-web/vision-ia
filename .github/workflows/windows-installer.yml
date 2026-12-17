@@ -1071,6 +1071,9 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           Push-Location 'C:\Program Files\Vision IA Central'
+          # saída do Python por pipe em UTF-8 (sem isso sai na página de código do Windows)
+          $env:PYTHONIOENCODING = 'utf-8'
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
           $out = & '.\python\python.exe' -m central --senha-admin 2>&1 | Out-String
           $code = $LASTEXITCODE
           Pop-Location
