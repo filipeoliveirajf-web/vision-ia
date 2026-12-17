@@ -25,7 +25,9 @@ def _make_segment(cid, start, seconds=12):
     subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
                     "testsrc2=size=640x360:rate=15", "-t", str(seconds), "-c:v", "libx264", "-preset", "ultrafast",
                     "-g", "15", "-movflags", "+frag_keyframe+empty_moov+default_base_moof", str(path)], check=True)
-    db.execute("INSERT INTO recordings (camera_id, path, start_ts, end_ts, size) VALUES (?,?,?,?,?)",
+    # o indexador de gravações (laço do servidor) pode ter registrado o arquivo enquanto o FFmpeg gravava
+    db.execute("INSERT INTO recordings (camera_id, path, start_ts, end_ts, size) VALUES (?,?,?,?,?) "
+               "ON CONFLICT(path) DO UPDATE SET start_ts=excluded.start_ts, end_ts=excluded.end_ts, size=excluded.size",
                (cid, rel, start, start + seconds, path.stat().st_size))
 
 
