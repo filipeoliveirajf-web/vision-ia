@@ -230,8 +230,11 @@ hardware deles; depois da D2 já recebe todos os alertas mesmo com internet inst
 |---|---|
 | Auditoria e plano | Concluídos (este documento) |
 | D1a — Central, agente e registro | **Pronta no código e testada** (ver abaixo) |
-| D1b — instalador da Central no Windows | **Pronta no código**; teste da instalação de verdade na CI do Windows (ver 7.2) |
-| D2 a D8 | Não iniciadas |
+| D1b — instalador da Central no Windows | **Pronta e testada** na CI do Windows (instalação, servidor registrado, atualização por cima, desinstalação; ver 7.2) |
+| D2 — sincronização confiável | **Pronta no código e testada** (ver 7.3) |
+| D3 a D8 | Não iniciadas |
+
+D1 e D2 saem juntas na versão **1.5.0** (a 1.4.0 não chegou a ser publicada).
 
 ### 7.1 O que a D1a entrega
 
@@ -314,4 +317,59 @@ permissões dos segredos; troca a senha inicial; cria instalação e código; **
 na Central** até aparecer on-line com inventário; reinicia o serviço conferindo a parada limpa do banco e a volta do
 servidor; redefine a senha pelo console; **atualiza por cima** conferindo que AC, senha do banco e servidor continuam;
 desinstala.
+
+### 7.3 O que a D2 entrega
+
+**No servidor** (`app/sincronizacao.py`, migração `sync_150` em `app/db.py`, tudo aditivo):
+
+- **Fila de saída (outbox) no próprio SQLite** (`sync_outbox`), alimentada por **gatilhos do banco** na mesma
+  transação da gravação — nenhum caminho do código escapa: evento novo; alteração de atendimento, prioridade,
+  revisão, título ou dados de um evento (inclusive a **anonimização da LGPD**); registro de auditoria; e evento de
+  **reconhecimento facial apagado** (pedido do titular ou retenção da LGPD), que apaga também a cópia da Central.
+  A retenção comum de eventos no servidor não apaga nada na Central (ela tem retenção própria).
+- Os gatilhos só agem com o servidor **registrado numa Central**; sem Central nada é enfileirado. Desligar da
+  Central esvazia a fila.
+- Eventos e auditoria ganham **identificador global (UUID v4)** por gatilho; registros antigos recebem o seu no
+  primeiro envio (a atualização não varre tabelas grandes).
+- O agente manda **lotes de até 200 itens em ordem**, no máximo 4 sem confirmação. O conteúdo é lido na hora do
+  envio (o estado mais recente; o mesmo evento alterado várias vezes no lote vai uma vez). Cada item só sai da fila
+  quando a Central confirma a mensagem do lote. Queda: o que não foi confirmado é reenviado na próxima conexão.
+- **Sem internet**, a fila guarda até 500 mil itens ou 30 dias (`VISIONIA_SYNC_MAX_PENDENTES`,
+  `VISIONIA_SYNC_MAX_DIAS`); passou disso, descarta os mais antigos, conta, e a Central recebe a contagem e abre
+  alerta. O servidor nunca enche o disco por causa da Central.
+- Compatibilidade: a Central 1.5 anuncia o recurso na abertura do canal (`BoasVindas`); com uma **Central 1.4**,
+  o servidor não manda a fila (ela confirmaria sem gravar) e só manda métricas, como antes.
+
+**Na Central** (migração 2 do PostgreSQL):
+
+- Tabelas `eventos` e `auditoria` **particionadas por mês** (partição criada na hora para eventos de meses passados
+  que chegam depois de muito tempo fora; retenção de 365 e 730 dias apagando partições inteiras).
+- **Sem duplicar**: chave pelo identificador global; reenvio de algo já gravado é contado como *reenvio ignorado*;
+  evento já gravado só muda se o atendimento, a prioridade, a revisão ou os dados mudaram; um servidor não altera
+  evento de outro. Dados inválidos (identificador malformado, tipo desconhecido de versão mais nova) são ignorados
+  sem travar a fila.
+- **Lote inteiro numa transação e confirmação só depois do commit.** Se o banco da Central falhar no meio, nada do
+  lote fica gravado, a Central **não confirma** e encerra o canal com `UNAVAILABLE` ("banco da Central
+  indisponível"): o servidor guarda tudo e reenvia a partir dali quando o banco volta. A confirmação continua
+  valendo como "tudo até aqui está gravado".
+- **Histórico de disponibilidade** (`conexoes`): cada período conectado, com o motivo do fim; porcentagem de 24 h,
+  7 e 30 dias (medida desde o início do histórico) e lista de quedas.
+- **Alertas novos**: eventos chegando com atraso (item mais antigo na fila há mais de 10 min,
+  `VISIONIA_CENTRAL_ATRASO_SYNC`; fecha sozinho quando a fila esvazia) e dados descartados no servidor (fica aberto
+  até alguém marcar como visto).
+- **Telas**: *Alertas* (infraestrutura e, à parte, os eventos de prioridade alta/crítica dos servidores, com a
+  situação do atendimento feito no servidor); *Eventos* (filtros por período, servidor, prioridade, situação e
+  busca; detalhe de cada evento; paginação sem pular empates); *Auditoria* (dos servidores e da Central — a antiga
+  tela Operações virou a aba "Na Central"); *Sincronização* (fila de cada servidor, item mais antigo, último lote e
+  atraso, recebidos, reenvios ignorados, descartados, disponibilidade); no detalhe do servidor, cartões de
+  sincronização e de disponibilidade com as quedas. A foto do evento continua no servidor local.
+
+**Testes** (`tests/test_sincronizacao.py`, PostgreSQL real; obrigatórios na CI):
+gatilhos, limites e montagem do lote; migração num banco da versão anterior; Central gravando lote repetido sem
+duplicar, em ordem, com partição de dois meses atrás criada na hora e identificador inválido ignorado; alteração e
+apagamento LGPD propagados; alertas de atraso e de descarte; **internet caindo com eventos acontecendo** (250 eventos
+e auditoria durante a queda chegam todos, uma vez, na ordem, e a queda aparece na disponibilidade);
+**confirmação perdida** (a Central gravou mas a conexão caiu antes de confirmar: reenvio sem duplicar); **banco da
+Central fora do ar** (o servidor mostra o motivo, guarda tudo e envia quando o banco volta); **Central antiga sem o
+recurso** (nada é mandado e nada se perde); API das telas novas. As telas foram conferidas num navegador de verdade.
 

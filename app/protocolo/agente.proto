@@ -24,6 +24,7 @@ message MensagemAgente {
     Inventario inventario = 11;
     Metricas metricas = 12;
     ResultadoComando resultado = 13;
+    LoteSincronizacao lote = 14;   // D2: eventos e auditoria da fila de saída (outbox) do servidor
   }
 }
 
@@ -100,6 +101,68 @@ message Metricas {
   double api_ms = 14;
   int32 servicos_com_falha = 15;
   double ativo_ha_s = 16;
+  // D2: situação da fila de saída (o que ainda não foi confirmado pela Central)
+  uint64 sync_pendentes = 17;
+  double sync_mais_antigo = 18;  // hora do item mais antigo na fila (0: fila vazia)
+  uint64 sync_descartados = 19;  // itens apagados da fila por limite de tamanho/idade (total desde o registro)
+}
+
+// ------------------------------------------------------------------ D2: sincronização
+// A fila de saída do servidor numera cada item (seq da fila, crescente). Um lote leva itens em ordem; a Central
+// grava o lote inteiro numa transação e só então confirma a mensagem. Reenvio após queda não duplica: eventos e
+// auditoria têm identificador global (uid) e a Central ignora o que já tem.
+message LoteSincronizacao {
+  repeated ItemSincronizacao itens = 1;
+  uint64 ate_seq = 2;            // o lote cobre a fila até este número (itens sem conteúdo já apagados também)
+  uint64 pendentes = 3;          // quantos ficam na fila depois deste lote
+  double mais_antigo_ts = 4;
+  uint64 descartados = 5;
+}
+
+message ItemSincronizacao {
+  uint64 seq = 1;                // posição na fila de saída
+  double enfileirado = 2;        // quando entrou na fila (servidor)
+  oneof corpo {
+    Evento evento = 10;
+    RegistroAuditoria auditoria = 11;
+    EventoApagado evento_apagado = 12;  // apagado por regra da LGPD (biometria): a Central apaga a cópia
+  }
+}
+
+message Evento {
+  string uid = 1;
+  int64 id_local = 2;
+  double ts = 3;
+  string camera_uid = 4;
+  string camera_nome = 5;
+  string tipo = 6;
+  string tipo_nome = 7;
+  string titulo = 8;
+  string categoria = 9;
+  string prioridade = 10;
+  string situacao = 11;
+  string atendido_por = 12;
+  string validacao = 13;
+  bool tem_foto = 14;            // a foto fica no servidor local
+  string json_dados = 15;
+}
+
+message RegistroAuditoria {
+  string uid = 1;
+  int64 id_local = 2;
+  double ts = 3;
+  string usuario = 4;
+  string ip = 5;
+  string acao = 6;
+  string acao_nome = 7;
+  string alvo = 8;
+  bool ok = 9;
+  string json_detalhes = 10;
+}
+
+message EventoApagado {
+  string uid = 1;
+  double ts = 2;
 }
 
 message ResultadoComando {
@@ -112,7 +175,15 @@ message MensagemCentral {
   oneof corpo {
     Confirmacao confirmacao = 1;
     Comando comando = 2;
+    BoasVindas boas_vindas = 3;  // primeira mensagem da Central (1.5+): o que ela sabe receber
   }
+}
+
+// Uma Central antiga (sem BoasVindas) confirmaria lotes que não entende; o agente só manda a fila de saída a uma
+// Central que anunciou o recurso "sincronizacao".
+message BoasVindas {
+  string versao = 1;
+  repeated string recursos = 2;
 }
 
 message Confirmacao {

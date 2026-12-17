@@ -9,7 +9,7 @@ import os
 import socket
 from pathlib import Path
 
-VERSAO = "1.4.0"
+VERSAO = "1.5.0"
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -74,6 +74,10 @@ OUVIR = valor("VISIONIA_CENTRAL_OUVIR", "0.0.0.0")
 ENDERECO_PADRAO = valor("VISIONIA_CENTRAL_ENDERECO") or socket.gethostname()
 SENHA_ADMIN = valor("VISIONIA_CENTRAL_SENHA_ADMIN")
 RETENCAO_METRICAS_DIAS = _int("VISIONIA_CENTRAL_RETENCAO_METRICAS", 90)
+RETENCAO_EVENTOS_DIAS = _int("VISIONIA_CENTRAL_RETENCAO_EVENTOS", 365)
+RETENCAO_AUDITORIA_DIAS = _int("VISIONIA_CENTRAL_RETENCAO_AUDITORIA", 730)
+# Fila de saída de um servidor com item mais antigo que isto (servidor conectado): alerta de atraso
+LIMITE_ATRASO_SYNC_S = _int("VISIONIA_CENTRAL_ATRASO_SYNC", 600)
 # Sem notícia do servidor por este tempo: considerado fora do ar (alerta)
 LIMITE_SILENCIO_S = _int("VISIONIA_CENTRAL_SILENCIO", 90)
 

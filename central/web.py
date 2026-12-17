@@ -139,6 +139,7 @@ class RegistroIn(BaseModel):
     codigo_instalacao: str = Field("", max_length=40)
 
 
+SITUACOES_FECHADAS = ("resolvido", "falso_positivo", "encerrado")  # as mesmas do servidor (app/events.py)
 COMANDOS = {"inventario": "Enviar o inventário de hardware e câmeras de novo"}
 
 
@@ -343,7 +344,8 @@ def criar_app(central: Central) -> FastAPI:
     # ------------------------------------------------------------------ servidores
     CAMPOS_SRV = ("s.uid, s.instalacao_uid, i.nome AS instalacao, s.nome, s.id_local, s.codigo_instalacao, s.versao, "
                   "s.funcoes, s.revogado, s.registrado, s.conectado, s.conectado_desde, s.ultimo_contato, s.origem, "
-                  "s.metricas, s.cert_vence, s.inventario_em")
+                  "s.metricas, s.cert_vence, s.inventario_em, s.sync_seq, s.sync_em, s.sync_pendentes, s.sync_mais_antigo, "
+                  "s.sync_descartados, s.sync_recebidos, s.sync_repetidos, s.sync_atraso_s")
 
     @app.get("/api/servidores")
     def servidores(instalacao: uuid.UUID | None = None, _=Depends(usuario_atual)):
@@ -450,12 +452,111 @@ def criar_app(central: Central) -> FastAPI:
 
     @app.post("/api/alertas/{aid}/reconhecer")
     def reconhecer(aid: int, request: Request, u=Depends(usuario_atual)):
-        r = banco.um("UPDATE alertas SET reconhecido_por = %s, reconhecido_em = now() WHERE id = %s RETURNING mensagem",
-                     (u["usuario"], aid))
+        # descarte de dados não tem como "voltar ao normal": visto, ele se encerra (um descarte novo abre outro)
+        r = banco.um("UPDATE alertas SET reconhecido_por = %s, reconhecido_em = now(), "
+                     "resolvido_em = CASE WHEN tipo = 'descarte' THEN now() ELSE resolvido_em END "
+                     "WHERE id = %s RETURNING mensagem", (u["usuario"], aid))
         if not r:
             raise HTTPException(404, "Alerta não encontrado")
         central.operacao(u["usuario"], "alerta reconhecido", r["mensagem"], None, ip_de(request))
         return {"ok": True}
+
+    # ------------------------------------------------------------------ D2: eventos, auditoria, sincronização
+    def _filtro_periodo(where: list, args: list, horas: float, antes: float | None, antes_uid, servidor, instalacao,
+                        q: str, campos_busca: tuple, tabela: str) -> None:
+        horas = max(0.25, min(horas, 24 * 400))
+        where.append(f"{tabela}.ts > now() - make_interval(secs => %s)")
+        args.append(horas * 3600)
+        if antes:  # página seguinte: depois do último item mostrado (hora e uid, para não pular empates)
+            if antes_uid:
+                where.append(f"({tabela}.ts, {tabela}.uid) < (to_timestamp(%s), %s)")
+                args.extend([antes, antes_uid])
+            else:
+                where.append(f"{tabela}.ts < to_timestamp(%s)")
+                args.append(antes)
+        if servidor:
+            where.append(f"{tabela}.servidor_uid = %s")
+            args.append(servidor)
+        if instalacao:
+            where.append(f"{tabela}.instalacao_uid = %s")
+            args.append(instalacao)
+        if q:
+            where.append("(" + " OR ".join(f"{tabela}.{c} ILIKE %s" for c in campos_busca) + ")")
+            args.extend([f"%{q}%"] * len(campos_busca))
+
+    @app.get("/api/eventos")
+    def eventos(horas: float = 24, servidor: uuid.UUID | None = None, instalacao: uuid.UUID | None = None,
+                prioridade: str = "", abertos: bool = False, tipo: str = "", q: str = "", limite: int = 200,
+                antes: float | None = None, antes_uid: uuid.UUID | None = None, _=Depends(usuario_atual)):
+        where, args = [], []
+        _filtro_periodo(where, args, horas, antes, antes_uid, servidor, instalacao, q.strip()[:100],
+                        ("titulo", "camera_nome", "tipo_nome"), "e")
+        if prioridade:
+            where.append("e.prioridade = ANY(%s)")
+            args.append([p for p in prioridade.split(",") if p][:5])
+        if abertos:
+            where.append("e.situacao <> ALL(%s)")
+            args.append(list(SITUACOES_FECHADAS))
+        if tipo:
+            where.append("e.tipo = %s")
+            args.append(tipo[:64])
+        args.append(max(1, min(limite, 1000)))
+        rows = banco.todos(
+            "SELECT e.uid, e.ts, e.servidor_uid, s.nome AS servidor, i.nome AS instalacao, e.id_local, e.camera_uid, "
+            "e.camera_nome, e.tipo, e.tipo_nome, e.titulo, e.categoria, e.prioridade, e.situacao, e.atendido_por, "
+            "e.validacao, e.tem_foto, e.dados, e.recebido, e.alterado FROM eventos e "
+            "LEFT JOIN servidores s ON s.uid = e.servidor_uid LEFT JOIN instalacoes i ON i.uid = e.instalacao_uid "
+            f"WHERE {' AND '.join(where)} ORDER BY e.ts DESC, e.uid DESC LIMIT %s", tuple(args))
+        return [_linha(r) for r in rows]
+
+    @app.get("/api/auditoria")
+    def auditoria(horas: float = 24 * 7, servidor: uuid.UUID | None = None, instalacao: uuid.UUID | None = None,
+                  usuario: str = "", q: str = "", limite: int = 300, antes: float | None = None,
+                  antes_uid: uuid.UUID | None = None, _=Depends(usuario_atual)):
+        where, args = [], []
+        _filtro_periodo(where, args, horas, antes, antes_uid, servidor, instalacao, q.strip()[:100],
+                        ("acao_nome", "alvo", "usuario", "ip"), "a")
+        if usuario:
+            where.append("a.usuario = %s")
+            args.append(usuario[:120])
+        args.append(max(1, min(limite, 2000)))
+        rows = banco.todos(
+            "SELECT a.uid, a.ts, a.servidor_uid, s.nome AS servidor, i.nome AS instalacao, a.usuario, a.ip, a.acao, "
+            "a.acao_nome, a.alvo, a.ok, a.detalhes FROM auditoria a "
+            "LEFT JOIN servidores s ON s.uid = a.servidor_uid LEFT JOIN instalacoes i ON i.uid = a.instalacao_uid "
+            f"WHERE {' AND '.join(where)} ORDER BY a.ts DESC, a.uid DESC LIMIT %s", tuple(args))
+        return [_linha(r) for r in rows]
+
+    @app.get("/api/sincronizacao")
+    def sincronizacao(_=Depends(usuario_atual)):
+        rows = banco.todos(
+            "SELECT s.uid, s.nome, s.versao, i.nome AS instalacao, s.revogado, s.conectado, s.ultimo_contato, "
+            "s.sync_seq, s.sync_em, s.sync_recebidos, s.sync_repetidos, s.sync_pendentes, s.sync_mais_antigo, "
+            "s.sync_descartados, s.sync_atraso_s, "
+            "(SELECT count(*) FROM eventos e WHERE e.servidor_uid = s.uid AND e.recebido > now() - interval '24 hours') "
+            "AS eventos_24h, "
+            "(SELECT count(*) FROM auditoria a WHERE a.servidor_uid = s.uid AND a.recebido > now() - interval '24 hours') "
+            "AS auditoria_24h "
+            "FROM servidores s JOIN instalacoes i ON i.uid = s.instalacao_uid WHERE NOT s.revogado "
+            "ORDER BY i.nome, s.nome")
+        out = []
+        for r in rows:
+            d = _linha(r)
+            d["online"] = central.online(d["uid"])
+            d["disponibilidade_24h"] = central.disponibilidade(d["uid"], 24)
+            d["disponibilidade_7d"] = central.disponibilidade(d["uid"], 24 * 7)
+            out.append(d)
+        tot = banco.um("SELECT (SELECT count(*) FROM eventos WHERE recebido > now() - interval '24 hours') AS eventos_24h, "
+                       "(SELECT count(*) FROM auditoria WHERE recebido > now() - interval '24 hours') AS auditoria_24h")
+        return {"servidores": out, **_linha(tot), "limite_atraso_s": config.LIMITE_ATRASO_SYNC_S}
+
+    @app.get("/api/servidores/{uid}/disponibilidade")
+    def disponibilidade(uid: uuid.UUID, _=Depends(usuario_atual)):
+        if not banco.um("SELECT 1 AS x FROM servidores WHERE uid = %s", (uid,)):
+            raise HTTPException(404, "Servidor não encontrado")
+        u = str(uid)
+        return {"h24": central.disponibilidade(u, 24), "d7": central.disponibilidade(u, 24 * 7),
+                "d30": central.disponibilidade(u, 24 * 30), "quedas": central.quedas(u, 30)}
 
     @app.get("/api/operacoes")
     def operacoes(limite: int = 300, _=Depends(usuario_atual)):

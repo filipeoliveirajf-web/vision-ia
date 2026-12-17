@@ -7,6 +7,9 @@
 * **Canal**: conexão gRPC aberta daqui para a Central (saída: funciona atrás de NAT), com certificado dos dois lados.
   Manda Olá, inventário (hardware, serviços, câmeras com identificador global) e métricas a cada 15 s; recebe
   comandos pelo mesmo canal. Cai a conexão: tenta de novo com espera crescente (até 1 min).
+* **Sincronização** (D2): eventos, alterações de atendimento e auditoria entram numa fila de saída no próprio banco
+  (``sincronizacao.py``) e sobem em lotes ordenados; só saem da fila quando a Central confirma que gravou. Sem
+  internet, a fila acumula (com limite) e esvazia sozinha quando a conexão volta, sem duplicar nada na Central.
 * **Independência**: nada do monitoramento, da gravação ou dos analíticos depende da Central. Sem Central, sem
   internet ou com o agente desligado, o servidor funciona exatamente igual.
 """
@@ -35,6 +38,9 @@ AC = PASTA / "ac.pem"
 NOME_CENTRAL = "visionia-central"
 INTERVALO_METRICAS = float(os.environ.get("VISIONIA_AGENTE_INTERVALO", "15"))
 INTERVALO_INVENTARIO = 6 * 3600
+ESPERA_MAX = 60.0               # espera máxima entre tentativas de reconexão
+JANELA_LOTES = 4                # lotes da fila de saída enviados sem confirmação ao mesmo tempo
+INTERVALO_PODA = 600.0          # limites da fila de saída conferidos a cada 10 min (com ou sem conexão)
 FUNCOES = ["video", "ia", "gravacao", "banco", "armazenamento", "agente"]  # servidor completo (D3 separa)
 
 
@@ -42,7 +48,8 @@ class ErroAgente(Exception):
     pass
 
 
-_status = {"conectado": False, "erro": "", "desde": None, "ultimo_contato": None, "confirmado": 0, "tentativas": 0}
+_status = {"conectado": False, "erro": "", "desde": None, "ultimo_contato": None, "confirmado": 0, "tentativas": 0,
+           "sincroniza": False, "central_versao": ""}
 _lock = threading.Lock()
 _desligar = threading.Event()   # pedido para largar o canal atual (registro novo ou desligamento)
 _chamada = None                 # chamada gRPC aberta (para cancelar)
@@ -64,9 +71,15 @@ def status() -> dict:
     e = estado() or {}
     with _lock:
         s = dict(_status)
+    from . import sincronizacao
+
+    try:
+        fila = sincronizacao.situacao()
+    except Exception:  # noqa: BLE001
+        fila = {}
     return {"registrado": registrado(), "central": e.get("central_nome", ""), "endereco": e.get("host", ""),
             "porta": e.get("porta_grpc"), "instalacao": e.get("instalacao_nome", ""),
-            "registrado_em": e.get("registrado_em"), "servidor_uid": _uid(), **s}
+            "registrado_em": e.get("registrado_em"), "servidor_uid": _uid(), "fila": fila, **s}
 
 
 def _set(**kw) -> None:
@@ -191,6 +204,9 @@ def registrar(codigo: str, endereco: str | None = None) -> dict:
                                ensure_ascii=False).encode())
     _desligar.clear()
     _set(erro="", tentativas=0)
+    from . import sincronizacao
+
+    sincronizacao.ativar()  # daqui em diante, eventos e auditoria sobem para a Central
     log.info("servidor registrado na Central %s (%s), instalação %s", resp.get("central_nome"), host,
              resp["instalacao_nome"])
     return status()
@@ -204,6 +220,9 @@ def desligar() -> None:
             f.unlink()
         except OSError:
             pass
+    from . import sincronizacao
+
+    sincronizacao.desativar()
     _set(conectado=False, erro="", desde=None)
 
 
@@ -288,7 +307,7 @@ class _Rede:
 
 
 def metricas_pb(rede: _Rede):
-    from . import saude, servicos
+    from . import saude, servicos, sincronizacao
     from .protocolo import agente_pb2 as pb
 
     s = saude.last() or saude.sample()
@@ -304,7 +323,16 @@ def metricas_pb(rede: _Rede):
         cameras_total=int(s.get("cameras_total") or 0), cameras_online=int(s.get("cameras_online") or 0),
         fps=_num(s.get("fps"), 0), fila_ia=_num(s.get("ai_queue"), 0), rede_rx_mbps=rx, rede_tx_mbps=tx,
         temperatura=_num(s.get("temp")), api_ms=_num((s.get("api") or {}).get("avg_ms"), 0),
-        servicos_com_falha=falhas, ativo_ha_s=_num(s.get("uptime"), 0))
+        servicos_com_falha=falhas, ativo_ha_s=_num(s.get("uptime"), 0), **_fila_pb(sincronizacao))
+
+
+def _fila_pb(sincronizacao) -> dict:
+    try:
+        f = sincronizacao.situacao()
+    except Exception:  # noqa: BLE001
+        return {}
+    return {"sync_pendentes": f["pendentes"], "sync_mais_antigo": float(f["mais_antigo"] or 0),
+            "sync_descartados": f["descartados"]}
 
 
 # ------------------------------------------------------------------ canal
@@ -328,11 +356,15 @@ def _canal_uma_vez(stop: threading.Event) -> None:
         ("grpc.http2.max_pings_without_data", 0)])
     saida: queue.Queue = queue.Queue()
     seq = [0]
+    trava_seq = threading.Lock()
     fim = object()
 
-    def mandar(**corpo):
-        seq[0] += 1
-        saida.put(pb.MensagemAgente(seq=seq[0], ts=time.time(), **corpo))
+    def mandar(**corpo) -> int:
+        # número e posição na fila de envio sob a mesma trava: a ordem de saída é a ordem dos números
+        with trava_seq:
+            seq[0] += 1
+            saida.put(pb.MensagemAgente(seq=seq[0], ts=time.time(), **corpo))
+            return seq[0]
 
     def mensagens():
         while True:
@@ -382,7 +414,43 @@ def _canal_uma_vez(stop: threading.Event) -> None:
         if c.tipo == "inventario":
             acordar.set()  # manda já, sem esperar a próxima volta
 
+    # ---- fila de saída (D2): lotes em ordem, no máximo JANELA_LOTES sem confirmação
+    from . import sincronizacao
+
+    em_voo: dict[int, int] = {}      # seq da mensagem -> até onde o lote cobre a fila
+    trava_voo = threading.Lock()
+    acordar_sync = threading.Event()
+
+    def sincronizador():
+        enviado_ate = 0  # conexão nova: reenvia tudo o que não foi confirmado (a Central descarta o repetido)
+        while not parar_envio.is_set():
+            try:
+                with trava_voo:
+                    cheio = len(em_voo) >= JANELA_LOTES
+                itens = [] if cheio else sincronizacao.proximos(enviado_ate)
+                if itens:
+                    lote, ate = sincronizacao.montar_lote(itens, pb)
+                    with trava_voo:
+                        em_voo[mandar(lote=lote)] = ate
+                    enviado_ate = ate
+                    _set(sync_enviado=ate)
+                    continue
+            except Exception:  # noqa: BLE001 — tenta de novo na próxima volta
+                log.exception("fila de saída para a Central")
+            acordar_sync.wait(1.0)
+            acordar_sync.clear()
+
+    def confirmado(s: int) -> None:
+        with trava_voo:
+            prontos = [k for k in em_voo if k <= s]
+            ate = max((em_voo.pop(k) for k in prontos), default=0)
+        if ate:
+            sincronizacao.confirmar(ate)
+            _set(sync_confirmado=ate, sync_confirmado_em=time.time())
+            acordar_sync.set()
+
     t = threading.Thread(target=produtor, daemon=True, name="agente-envio")
+    ts_ = threading.Thread(target=sincronizador, daemon=True, name="agente-sync")
     try:
         _chamada = rpc.AgenteStub(canal).Canal(mensagens())
         t.start()
@@ -396,11 +464,19 @@ def _canal_uma_vez(stop: threading.Event) -> None:
                     _set(conectado=True, desde=agora, erro="", tentativas=0)
                     log.info("canal com a Central aberto (%s)", alvo)
                 _set(ultimo_contato=agora, confirmado=resp.confirmacao.seq)
+                if em_voo:
+                    confirmado(resp.confirmacao.seq)
             elif corpo == "comando":
                 tratar_comando(resp.comando)
+            elif corpo == "boas_vindas":
+                recursos = set(resp.boas_vindas.recursos)
+                _set(central_versao=resp.boas_vindas.versao, sincroniza="sincronizacao" in recursos)
+                if "sincronizacao" in recursos and not ts_.is_alive():
+                    ts_.start()
     finally:
         parar_envio.set()
         acordar.set()
+        acordar_sync.set()
         saida.put(fim)
         if _chamada is not None:
             try:
@@ -415,12 +491,25 @@ def _canal_uma_vez(stop: threading.Event) -> None:
 def _laco(stop: threading.Event) -> None:
     from . import servicos
 
+    from . import sincronizacao
+
     espera = 2.0
+    poda = [0.0]
+
+    def podar():
+        if time.time() >= poda[0]:
+            poda[0] = time.time() + INTERVALO_PODA
+            try:
+                sincronizacao.podar()
+            except Exception:  # noqa: BLE001
+                log.exception("limites da fila de saída")
+
     while not stop.is_set():
         servicos.beat("central")
         if not registrado():
             stop.wait(5)
             continue
+        podar()
         _desligar.clear()
         inicio = time.time()
         try:
@@ -439,7 +528,7 @@ def _laco(stop: threading.Event) -> None:
         _set(conectado=False, erro=erro)
         log.warning("canal com a Central: %s (nova tentativa em %.0f s)", erro, espera)
         stop.wait(espera + random.uniform(0, espera / 2))
-        espera = min(espera * 2, 60.0)
+        espera = min(espera * 2, ESPERA_MAX)
 
 
 def _explicar(e: Exception) -> str:
@@ -451,6 +540,8 @@ def _explicar(e: Exception) -> str:
             if code == grpc.StatusCode.PERMISSION_DENIED:
                 return "a Central não reconhece mais este servidor (revogado ou registrado de novo): registre outra vez"
             if code == grpc.StatusCode.UNAVAILABLE:
+                if "banco da Central" in (e.details() or ""):
+                    return "banco de dados da Central indisponível: os dados ficam guardados aqui e sobem quando voltar"
                 return "Central fora do ar ou inacessível pela rede"
             if code == grpc.StatusCode.CANCELLED:
                 return "conexão cancelada"
@@ -519,5 +610,11 @@ def ao_subir(stop: threading.Event) -> None:
     """Na subida do servidor: guarda o sinal de parada e liga o agente se já houver registro."""
     global _stop_servidor
     _stop_servidor = stop
+    from . import sincronizacao
+
+    try:
+        sincronizacao.alinhar(registrado())
+    except Exception:  # noqa: BLE001
+        log.exception("fila de saída para a Central")
     if registrado():
         iniciar(stop)

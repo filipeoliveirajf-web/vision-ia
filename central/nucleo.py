@@ -36,6 +36,34 @@ class ErroRegistro(Exception):
     pass
 
 
+def _dt(ts) -> dt.datetime | None:
+    try:
+        ts = float(ts or 0)
+    except (TypeError, ValueError):
+        return None
+    if ts <= 0:
+        return None
+    try:
+        return dt.datetime.fromtimestamp(ts, dt.timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def _uuid(v: str) -> str | None:
+    try:
+        return str(uuid.UUID(str(v)))
+    except ValueError:
+        return None
+
+
+def _json_seguro(s: str) -> dict:
+    try:
+        v = json.loads(s or "{}")
+    except ValueError:
+        return {}
+    return v if isinstance(v, dict) else {"valor": v}
+
+
 class Central:
     def __init__(self, banco: Banco, autoridade: Autoridade):
         self.banco = banco
@@ -156,8 +184,50 @@ class Central:
             if self._sessoes.get(uid) is not sessao:
                 return False
             del self._sessoes[uid]
-        self.banco.executar("UPDATE servidores SET conectado = FALSE, ultimo_contato = now() WHERE uid = %s", (uid,))
+        with self.banco.conexao() as c:
+            c.execute("UPDATE servidores SET conectado = FALSE, ultimo_contato = now() WHERE uid = %s", (uid,))
+            c.execute("UPDATE conexoes SET fim = now(), motivo = %s WHERE servidor_uid = %s AND fim IS NULL",
+                      ((getattr(sessao, "motivo", "") or "")[:200], uid))
         return True
+
+    # ------------------------------------------------------------------ disponibilidade
+    def fechar_conexoes_abertas(self, motivo: str) -> int:
+        """Na subida da Central: os períodos que ficaram abertos terminam no último contato conhecido."""
+        return self.banco.executar(
+            "UPDATE conexoes k SET fim = GREATEST(k.inicio, COALESCE(s.ultimo_contato, k.inicio)), motivo = %s "
+            "FROM servidores s WHERE s.uid = k.servidor_uid AND k.fim IS NULL", (motivo,))
+
+    def disponibilidade(self, uid: str, horas: float) -> dict:
+        """Porcentagem do período em que o servidor esteve conectado. O período começa no mais recente entre: o
+        início pedido, o registro do servidor e o começo do histórico de conexões (Central atualizada da 1.4 não tem
+        histórico de antes da atualização — não é contado como fora do ar)."""
+        r = self.banco.um(
+            "WITH p AS (SELECT GREATEST(now() - make_interval(secs => %s), s.registrado, "
+            "(SELECT MIN(inicio) FROM conexoes WHERE servidor_uid = s.uid)) AS ini, "
+            "EXISTS (SELECT 1 FROM conexoes WHERE servidor_uid = s.uid) AS tem FROM servidores s WHERE s.uid = %s) "
+            "SELECT p.ini, p.tem, EXTRACT(EPOCH FROM now() - p.ini) AS total, "
+            "COALESCE((SELECT SUM(EXTRACT(EPOCH FROM COALESCE(k.fim, now()) - GREATEST(k.inicio, p.ini))) "
+            "FROM conexoes k WHERE k.servidor_uid = %s AND COALESCE(k.fim, now()) > p.ini), 0) AS ligado FROM p",
+            (horas * 3600, uid, uid))
+        if not r or not r["tem"] or not r["total"] or float(r["total"]) < 1:
+            return {"pct": None, "desde": None}
+        pct = round(max(0.0, min(100.0, 100 * float(r["ligado"]) / float(r["total"]))), 2)
+        return {"pct": pct, "desde": r["ini"].timestamp()}
+
+    def quedas(self, uid: str, dias: int = 30, limite: int = 100) -> list[dict]:
+        """Períodos sem conexão (entre uma conexão e a seguinte), mais recentes primeiro."""
+        rows = self.banco.todos("SELECT inicio, fim, motivo FROM conexoes WHERE servidor_uid = %s AND "
+                                "COALESCE(fim, now()) > now() - make_interval(days => %s) ORDER BY inicio",
+                                (uid, dias))
+        out = []
+        for a, b in zip(rows, rows[1:]):
+            if a["fim"] and b["inicio"] > a["fim"]:
+                out.append({"inicio": a["fim"].timestamp(), "fim": b["inicio"].timestamp(),
+                            "duracao_s": (b["inicio"] - a["fim"]).total_seconds(), "motivo": a["motivo"]})
+        if rows and rows[-1]["fim"]:  # fora do ar agora
+            out.append({"inicio": rows[-1]["fim"].timestamp(), "fim": None,
+                        "duracao_s": (_agora() - rows[-1]["fim"]).total_seconds(), "motivo": rows[-1]["motivo"]})
+        return list(reversed(out))[:limite]
 
     def online(self, uid: str) -> bool:
         return uid in self._sessoes
@@ -170,6 +240,10 @@ class Central:
             "WHERE uid = %s",
             (msg.nome[:120], msg.versao[:20], list(msg.funcoes)[:10], msg.id_local[:40], msg.codigo_instalacao[:40],
              origem[:80], uid))
+        with self.banco.conexao() as c:
+            c.execute("UPDATE conexoes SET fim = now(), motivo = 'nova conexão' WHERE servidor_uid = %s AND fim IS NULL",
+                      (uid,))
+            c.execute("INSERT INTO conexoes (servidor_uid, inicio, origem) VALUES (%s, now(), %s)", (uid, origem[:80]))
         self._resolver_alerta(uid, "indisponivel", "Servidor voltou a se comunicar")
 
     def inventario(self, uid: str, inv: dict) -> None:
@@ -192,7 +266,129 @@ class Central:
                        m.get("rede_rx_mbps"), m.get("rede_tx_mbps"), temp if temp is not None and temp >= 0 else None))
             c.execute("UPDATE servidores SET metricas = %s, ultimo_contato = now(), conectado = TRUE WHERE uid = %s",
                       (jsonb({**m, "ts": ts.timestamp()}), uid))
+            if "sync_pendentes" in m:
+                antes = c.execute("SELECT sync_descartados FROM servidores WHERE uid = %s", (uid,)).fetchone()
+                mais_antigo = _dt(m.get("sync_mais_antigo"))
+                c.execute("UPDATE servidores SET sync_pendentes = %s, sync_mais_antigo = %s, sync_descartados = %s "
+                          "WHERE uid = %s", (int(m.get("sync_pendentes") or 0), mais_antigo,
+                                             int(m.get("sync_descartados") or 0), uid))
         self._alertas_de_recurso(uid, m)
+        if "sync_pendentes" in m:
+            self._alertas_de_sync(uid, int(m.get("sync_pendentes") or 0), _dt(m.get("sync_mais_antigo")),
+                                  int(m.get("sync_descartados") or 0), int((antes or {}).get("sync_descartados") or 0))
+
+    # ------------------------------------------------------------------ sincronização (D2)
+    def sincronizar(self, uid: str, lote) -> dict:
+        """Grava um lote da fila de saída de um servidor numa transação só. Repetido (reenvio depois de queda) não
+        duplica: eventos e auditoria são identificados pelo uid global; um evento já gravado só muda se o atendimento,
+        a prioridade, a revisão ou os dados (anonimização) mudaram. Qualquer erro do banco desfaz o lote inteiro:
+        sem confirmação, o servidor manda de novo."""
+        agora = _agora()
+        lim_ev = agora - dt.timedelta(days=config.RETENCAO_EVENTOS_DIAS)
+        lim_au = agora - dt.timedelta(days=config.RETENCAO_AUDITORIA_DIAS)
+        cont = {"novos": 0, "alterados": 0, "repetidos": 0, "apagados": 0, "ignorados": 0}
+        enfileirados = []
+        try:
+            with self.banco.conexao() as c:
+                srv = c.execute("SELECT instalacao_uid, sync_descartados FROM servidores WHERE uid = %s FOR UPDATE",
+                                (uid,)).fetchone()
+                if not srv:
+                    raise ErroRegistro("servidor desconhecido")
+                inst = srv["instalacao_uid"]
+                for item in lote.itens:
+                    corpo = item.WhichOneof("corpo")
+                    if item.enfileirado:
+                        enfileirados.append(item.enfileirado)
+                    if corpo == "evento":
+                        cont[self._gravar_evento(c, uid, inst, item.seq, item.evento, agora, lim_ev)] += 1
+                    elif corpo == "auditoria":
+                        cont[self._gravar_auditoria(c, uid, inst, item.seq, item.auditoria, agora, lim_au)] += 1
+                    elif corpo == "evento_apagado":
+                        u = _uuid(item.evento_apagado.uid)
+                        n = c.execute("DELETE FROM eventos WHERE uid = %s AND servidor_uid = %s", (u, uid)).rowcount if u else 0
+                        cont["apagados" if n else "repetidos"] += 1
+                    else:
+                        cont["ignorados"] += 1  # tipo de item de uma versão mais nova do servidor
+                atraso = max(0.0, agora.timestamp() - min(enfileirados)) if enfileirados else None
+                c.execute("UPDATE servidores SET sync_seq = %s, sync_em = now(), "
+                          "sync_recebidos = sync_recebidos + %s, sync_repetidos = sync_repetidos + %s, "
+                          "sync_pendentes = %s, sync_mais_antigo = %s, sync_descartados = %s, "
+                          "sync_atraso_s = COALESCE(%s, sync_atraso_s), ultimo_contato = now() WHERE uid = %s",
+                          (int(lote.ate_seq), cont["novos"] + cont["alterados"] + cont["apagados"], cont["repetidos"],
+                           int(lote.pendentes), _dt(lote.mais_antigo_ts), int(lote.descartados), atraso, uid))
+        except Exception:
+            self.banco.esquecer_particoes()  # partição criada numa transação desfeita não existe
+            raise
+        self._alertas_de_sync(uid, int(lote.pendentes), _dt(lote.mais_antigo_ts), int(lote.descartados),
+                              int(srv["sync_descartados"] or 0))
+        return cont
+
+    def _gravar_evento(self, c, uid, inst, seq, e, agora, limite) -> str:
+        u = _uuid(e.uid)
+        if not u or not e.tipo:
+            return "ignorados"
+        ts = _dt(e.ts) or agora
+        if ts > agora + dt.timedelta(days=1):  # relógio do servidor muito adiantado
+            ts = agora
+        if ts < limite:
+            return "ignorados"  # mais antigo que a retenção da Central
+        self.banco.garantir_particao_de(c, "eventos", ts)
+        r = c.execute("""
+            INSERT INTO eventos (uid, ts, servidor_uid, instalacao_uid, id_local, camera_uid, camera_nome, tipo,
+                                 tipo_nome, titulo, categoria, prioridade, situacao, atendido_por, validacao, tem_foto,
+                                 dados, seq_origem)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+            ON CONFLICT (uid, ts) DO UPDATE SET camera_nome = excluded.camera_nome, titulo = excluded.titulo,
+                prioridade = excluded.prioridade, situacao = excluded.situacao, atendido_por = excluded.atendido_por,
+                validacao = excluded.validacao, dados = excluded.dados, seq_origem = excluded.seq_origem,
+                alterado = now()
+            WHERE eventos.servidor_uid = excluded.servidor_uid AND
+                  (eventos.titulo, eventos.prioridade, eventos.situacao, eventos.atendido_por, eventos.validacao,
+                   eventos.dados) IS DISTINCT FROM
+                  (excluded.titulo, excluded.prioridade, excluded.situacao, excluded.atendido_por,
+                   excluded.validacao, excluded.dados)
+            RETURNING (alterado IS NULL) AS novo
+        """, (u, ts, uid, inst, e.id_local, e.camera_uid[:64], e.camera_nome[:200], e.tipo[:64], e.tipo_nome[:200],
+              e.titulo[:300], e.categoria[:40], e.prioridade[:20], e.situacao[:30], e.atendido_por[:120],
+              e.validacao[:30], e.tem_foto, jsonb(_json_seguro(e.json_dados)), seq)).fetchone()
+        if not r:
+            return "repetidos"
+        return "novos" if r["novo"] else "alterados"
+
+    def _gravar_auditoria(self, c, uid, inst, seq, a, agora, limite) -> str:
+        u = _uuid(a.uid)
+        if not u or not a.acao:
+            return "ignorados"
+        ts = _dt(a.ts) or agora
+        if ts > agora + dt.timedelta(days=1):
+            ts = agora
+        if ts < limite:
+            return "ignorados"
+        self.banco.garantir_particao_de(c, "auditoria", ts)
+        r = c.execute("""
+            INSERT INTO auditoria (uid, ts, servidor_uid, instalacao_uid, id_local, usuario, ip, acao, acao_nome, alvo,
+                                   ok, detalhes, seq_origem)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (uid, ts) DO NOTHING RETURNING uid
+        """, (u, ts, uid, inst, a.id_local, a.usuario[:120], a.ip[:80], a.acao[:64], a.acao_nome[:200], a.alvo[:200],
+              a.ok, jsonb(_json_seguro(a.json_detalhes)), seq)).fetchone()
+        return "novos" if r else "repetidos"
+
+    def _alertas_de_sync(self, uid: str, pendentes: int, mais_antigo: dt.datetime | None, descartados: int,
+                         descartados_antes: int) -> None:
+        atraso = (_agora() - mais_antigo).total_seconds() if pendentes and mais_antigo else 0
+        if atraso >= config.LIMITE_ATRASO_SYNC_S:
+            self._alerta(uid, "sincronizacao", f"Eventos do servidor chegando com atraso: {pendentes} na fila, o mais "
+                                               f"antigo há {atraso / 60:.0f} min", "media")
+        elif atraso < config.LIMITE_ATRASO_SYNC_S / 2:
+            self._resolver_alerta(uid, "sincronizacao")
+        if descartados > descartados_antes:
+            if not self._alerta(uid, "descarte", f"{descartados} item(ns) da fila de saída descartado(s) no servidor "
+                                                 f"(tempo sem conexão acima do limite): esses dados não chegaram à "
+                                                 f"Central", "alta"):
+                self.banco.executar("UPDATE alertas SET mensagem = %s WHERE servidor_uid = %s AND tipo = 'descarte' "
+                                    "AND resolvido_em IS NULL",
+                                    (f"{descartados} item(ns) da fila de saída descartado(s) no servidor (tempo sem "
+                                     f"conexão acima do limite): esses dados não chegaram à Central", uid))
 
     # ------------------------------------------------------------------ alertas
     def _alerta(self, uid: str | None, tipo: str, mensagem: str, nivel: str = "alta") -> bool:
@@ -243,6 +439,9 @@ class Central:
             if uid in self._sessoes:
                 continue
             self.banco.executar("UPDATE servidores SET conectado = FALSE WHERE uid = %s AND conectado", (uid,))
+            self.banco.executar("UPDATE conexoes k SET fim = GREATEST(k.inicio, COALESCE(s.ultimo_contato, k.inicio)), "
+                                "motivo = 'sem comunicação' FROM servidores s WHERE s.uid = k.servidor_uid AND "
+                                "k.servidor_uid = %s AND k.fim IS NULL", (uid,))
             if self._alerta(uid, "indisponivel", f"Servidor {s['nome'] or uid} sem comunicação com a Central"):
                 self.operacao("", "servidor indisponível", s["nome"] or uid, {"servidor": uid})
                 n += 1
@@ -273,9 +472,14 @@ class Central:
     # ------------------------------------------------------------------ manutenção
     def manutencao(self) -> None:
         self.banco.garantir_particoes()
-        apagadas = self.banco.limpar_metricas(config.RETENCAO_METRICAS_DIAS)
-        if apagadas:
-            self.operacao("", "métricas antigas apagadas", ", ".join(apagadas))
+        for tabela, dias, texto in (("metricas", config.RETENCAO_METRICAS_DIAS, "métricas antigas apagadas"),
+                                    ("eventos", config.RETENCAO_EVENTOS_DIAS, "eventos antigos apagados"),
+                                    ("auditoria", config.RETENCAO_AUDITORIA_DIAS, "auditoria antiga apagada")):
+            apagadas = self.banco.limpar_particoes(tabela, dias)
+            if apagadas:
+                self.operacao("", texto, ", ".join(apagadas))
+        self.banco.executar("DELETE FROM conexoes WHERE fim < now() - make_interval(days => %s)",
+                            (config.RETENCAO_METRICAS_DIAS,))
         self.banco.executar("DELETE FROM sessoes WHERE expira < now()")
         self.banco.executar("DELETE FROM tokens_registro WHERE expira < now() - interval '30 days'")
 

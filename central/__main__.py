@@ -109,6 +109,7 @@ def main(argv: list[str] | None = None) -> int:
             encoding="utf-8")
         log.warning("administrador criado: a senha inicial está em %s", config.DIR / "senha-inicial.txt")
 
+    central.fechar_conexoes_abertas("Central reiniciada")  # períodos deixados abertos pela execução anterior
     parar = threading.Event()
     grpc_srv, porta = canal.iniciar(central, config.OUVIR, config.PORTA_GRPC)
     log.info("canal dos servidores (gRPC com mTLS) na porta %d", porta)

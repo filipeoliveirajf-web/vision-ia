@@ -3,8 +3,8 @@
 * Migrações numeradas e aplicadas em ordem, cada uma numa transação (``schema_versao`` guarda as aplicadas).
   Só acrescentam: nada é apagado de uma versão para outra.
 * Identificadores globais (UUID) em instalações, servidores e comandos.
-* Métricas dos servidores particionadas por mês (``metricas_AAAAMM``): consulta rápida por período e limpeza
-  da retenção apagando a partição inteira, sem varrer a tabela.
+* Métricas, eventos e auditoria dos servidores particionados por mês (``metricas_AAAAMM``, ``eventos_AAAAMM``...):
+  consulta rápida por período e limpeza da retenção apagando a partição inteira, sem varrer a tabela.
 * Conexões reaproveitadas (fila pequena), com nova tentativa quando o banco reinicia.
 """
 from __future__ import annotations
@@ -138,7 +138,80 @@ MIGRACOES: list[str] = [
     );
     CREATE INDEX IF NOT EXISTS comandos_pendentes ON comandos (servidor_uid) WHERE concluido_em IS NULL;
     """,
+    # 2 — D2: eventos e auditoria dos servidores (sem duplicar), situação da fila de cada servidor, disponibilidade
+    """
+    CREATE TABLE IF NOT EXISTS eventos (
+        uid UUID NOT NULL,
+        ts TIMESTAMPTZ NOT NULL,
+        servidor_uid UUID NOT NULL,
+        instalacao_uid UUID,
+        id_local BIGINT NOT NULL,
+        camera_uid TEXT NOT NULL DEFAULT '',
+        camera_nome TEXT NOT NULL DEFAULT '',
+        tipo TEXT NOT NULL,
+        tipo_nome TEXT NOT NULL DEFAULT '',
+        titulo TEXT NOT NULL DEFAULT '',
+        categoria TEXT NOT NULL DEFAULT '',
+        prioridade TEXT NOT NULL DEFAULT '',
+        situacao TEXT NOT NULL DEFAULT '',
+        atendido_por TEXT NOT NULL DEFAULT '',
+        validacao TEXT NOT NULL DEFAULT '',
+        tem_foto BOOLEAN NOT NULL DEFAULT FALSE,
+        dados JSONB,
+        seq_origem BIGINT NOT NULL,
+        recebido TIMESTAMPTZ NOT NULL DEFAULT now(),
+        alterado TIMESTAMPTZ,
+        PRIMARY KEY (uid, ts)
+    ) PARTITION BY RANGE (ts);
+    CREATE INDEX IF NOT EXISTS eventos_ts ON eventos (ts DESC);
+    CREATE INDEX IF NOT EXISTS eventos_servidor_ts ON eventos (servidor_uid, ts DESC);
+    CREATE INDEX IF NOT EXISTS eventos_prioridade ON eventos (prioridade, ts DESC);
+
+    CREATE TABLE IF NOT EXISTS auditoria (
+        uid UUID NOT NULL,
+        ts TIMESTAMPTZ NOT NULL,
+        servidor_uid UUID NOT NULL,
+        instalacao_uid UUID,
+        id_local BIGINT NOT NULL,
+        usuario TEXT NOT NULL DEFAULT '',
+        ip TEXT NOT NULL DEFAULT '',
+        acao TEXT NOT NULL,
+        acao_nome TEXT NOT NULL DEFAULT '',
+        alvo TEXT NOT NULL DEFAULT '',
+        ok BOOLEAN NOT NULL DEFAULT TRUE,
+        detalhes JSONB,
+        seq_origem BIGINT NOT NULL,
+        recebido TIMESTAMPTZ NOT NULL DEFAULT now(),
+        PRIMARY KEY (uid, ts)
+    ) PARTITION BY RANGE (ts);
+    CREATE INDEX IF NOT EXISTS auditoria_ts ON auditoria (ts DESC);
+    CREATE INDEX IF NOT EXISTS auditoria_servidor_ts ON auditoria (servidor_uid, ts DESC);
+
+    -- períodos em que cada servidor esteve conectado (fim vazio: conectado agora)
+    CREATE TABLE IF NOT EXISTS conexoes (
+        id BIGSERIAL PRIMARY KEY,
+        servidor_uid UUID NOT NULL REFERENCES servidores(uid) ON DELETE CASCADE,
+        inicio TIMESTAMPTZ NOT NULL,
+        fim TIMESTAMPTZ,
+        motivo TEXT NOT NULL DEFAULT '',
+        origem TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS conexoes_servidor ON conexoes (servidor_uid, inicio DESC);
+    CREATE UNIQUE INDEX IF NOT EXISTS conexoes_aberta ON conexoes (servidor_uid) WHERE fim IS NULL;
+
+    ALTER TABLE servidores ADD COLUMN IF NOT EXISTS sync_seq BIGINT NOT NULL DEFAULT 0;
+    ALTER TABLE servidores ADD COLUMN IF NOT EXISTS sync_em TIMESTAMPTZ;
+    ALTER TABLE servidores ADD COLUMN IF NOT EXISTS sync_recebidos BIGINT NOT NULL DEFAULT 0;
+    ALTER TABLE servidores ADD COLUMN IF NOT EXISTS sync_repetidos BIGINT NOT NULL DEFAULT 0;
+    ALTER TABLE servidores ADD COLUMN IF NOT EXISTS sync_pendentes BIGINT NOT NULL DEFAULT 0;
+    ALTER TABLE servidores ADD COLUMN IF NOT EXISTS sync_mais_antigo TIMESTAMPTZ;
+    ALTER TABLE servidores ADD COLUMN IF NOT EXISTS sync_descartados BIGINT NOT NULL DEFAULT 0;
+    ALTER TABLE servidores ADD COLUMN IF NOT EXISTS sync_atraso_s REAL;
+    """,
 ]
+
+# Tabelas particionadas por mês (retenção em config: RETENCAO_*_DIAS)
+PARTICIONADAS = ("metricas", "eventos", "auditoria")
 
 
 class Banco:
@@ -232,26 +305,41 @@ class Banco:
         return dt.date(d.year + m // 12, m % 12 + 1, 1)
 
     def garantir_particoes(self, hoje: dt.date | None = None) -> None:
-        """Cria as partições de métricas do mês atual e dos dois seguintes."""
+        """Cria as partições do mês atual e dos dois seguintes em cada tabela particionada."""
         hoje = hoje or dt.datetime.now(dt.timezone.utc).date()
         with self.conexao() as c:
-            for i in range(3):
-                ini, fim = self._mes(hoje, i), self._mes(hoje, i + 1)
-                nome = f"metricas_{ini:%Y%m}"
-                if nome in self._particoes:
-                    continue
-                c.execute(f"CREATE TABLE IF NOT EXISTS {nome} PARTITION OF metricas "
-                          f"FOR VALUES FROM ('{ini.isoformat()}') TO ('{fim.isoformat()}')")
-                self._particoes.add(nome)
+            for tabela in PARTICIONADAS:
+                for i in range(3):
+                    self._criar_particao(c, tabela, self._mes(hoje, i))
+
+    def _criar_particao(self, c, tabela: str, ini: dt.date) -> str:
+        nome = f"{tabela}_{ini:%Y%m}"
+        if nome not in self._particoes:
+            fim = self._mes(ini, 1)
+            c.execute(f"CREATE TABLE IF NOT EXISTS {nome} PARTITION OF {tabela} "
+                      f"FOR VALUES FROM ('{ini.isoformat()}') TO ('{fim.isoformat()}')")
+            self._particoes.add(nome)
+        return nome
+
+    def esquecer_particoes(self) -> None:
+        self._particoes.clear()
+
+    def garantir_particao_de(self, c, tabela: str, ts: dt.datetime) -> None:
+        """Partição do mês de ``ts`` (servidor que volta depois de semanas fora manda eventos de meses passados)."""
+        self._criar_particao(c, tabela, dt.date(ts.year, ts.month, 1))
 
     def limpar_metricas(self, dias: int, hoje: dt.date | None = None) -> list[str]:
+        return self.limpar_particoes("metricas", dias, hoje)
+
+    def limpar_particoes(self, tabela: str, dias: int, hoje: dt.date | None = None) -> list[str]:
         """Apaga as partições inteiramente mais antigas que a retenção."""
+        assert tabela in PARTICIONADAS
         hoje = hoje or dt.datetime.now(dt.timezone.utc).date()
         limite = hoje - dt.timedelta(days=dias)
         apagadas = []
         with self.conexao() as c:
             rows = c.execute("SELECT c.relname AS nome FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid "
-                             "JOIN pg_class p ON p.oid = i.inhparent WHERE p.relname = 'metricas'").fetchall()
+                             "JOIN pg_class p ON p.oid = i.inhparent WHERE p.relname = %s", (tabela,)).fetchall()
             for r in rows:
                 nome = r["nome"]
                 try:

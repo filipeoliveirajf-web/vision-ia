@@ -21,11 +21,13 @@ from app.protocolo import agente_pb2 as pb
 from app.protocolo import agente_pb2_grpc as rpc
 
 from .ac import dados_do_certificado
+from .config import VERSAO
 from .nucleo import Central
 
 log = logging.getLogger("central.canal")
 
 _FIM = object()
+RECURSOS = ["sincronizacao"]  # anunciados ao servidor na abertura do canal
 
 
 class Sessao:
@@ -34,6 +36,7 @@ class Sessao:
         self.nome = nome
         self.saida: queue.Queue = queue.Queue()
         self.motivo = ""
+        self.indisponivel = False  # encerrada porque o banco da Central falhou (o servidor tenta de novo)
         self.encerrada = threading.Event()
 
     def enviar(self, msg: pb.MensagemCentral) -> None:
@@ -66,7 +69,11 @@ class Servico(rpc.AgenteServicer):
             serial = dados_do_certificado(pem)["serial"] if pem else ""
         except ValueError:
             serial = ""
-        srv = self.central.certificado_valido(cn, serial) if cn and serial else None
+        try:
+            srv = self.central.certificado_valido(cn, serial) if cn and serial else None
+        except Exception:  # noqa: BLE001 — banco da Central fora: o servidor guarda tudo e tenta de novo
+            log.exception("conferência do certificado de %s", cn)
+            context.abort(grpc.StatusCode.UNAVAILABLE, "banco da Central indisponível")
         if not srv:
             log.warning("conexão recusada (certificado não reconhecido ou revogado): %s", cn or context.peer())
             context.abort(grpc.StatusCode.PERMISSION_DENIED, "certificado não reconhecido ou revogado")
@@ -78,6 +85,7 @@ class Servico(rpc.AgenteServicer):
         leitor = threading.Thread(target=self._ler, args=(request_iterator, sessao, origem), daemon=True,
                                   name=f"canal-{uid[:8]}")
         leitor.start()
+        yield pb.MensagemCentral(boas_vindas=pb.BoasVindas(versao=VERSAO, recursos=RECURSOS))
         self._enviar_pendentes(sessao)
         try:
             while True:
@@ -90,9 +98,15 @@ class Servico(rpc.AgenteServicer):
                 yield item
         finally:
             sessao.encerrar(sessao.motivo or "fim")
-            if self.central.fechar_sessao(uid, sessao):
-                self.central.operacao("", "servidor desconectado", sessao.nome or uid,
-                                      {"servidor": uid, "motivo": sessao.motivo})
+            try:
+                if self.central.fechar_sessao(uid, sessao):
+                    self.central.operacao("", "servidor desconectado", sessao.nome or uid,
+                                          {"servidor": uid, "motivo": sessao.motivo})
+            except Exception:  # noqa: BLE001
+                log.exception("fim da sessão de %s", uid)
+        if sessao.indisponivel:
+            context.set_code(grpc.StatusCode.UNAVAILABLE)
+            context.set_details(sessao.motivo)
 
     def _enviar_pendentes(self, sessao: Sessao) -> None:
         try:
@@ -134,8 +148,16 @@ class Servico(rpc.AgenteServicer):
                     elif corpo == "resultado":
                         r = msg.resultado
                         self.central.comando_concluido(uid, r.comando_id, r.ok, r.detalhe)
-                except Exception:  # noqa: BLE001 — sem confirmação: o servidor reenvia depois
+                    elif corpo == "lote":
+                        self.central.sincronizar(uid, msg.lote)
+                except Exception as e:  # noqa: BLE001 — sem confirmação: o servidor reenvia depois
                     log.exception("mensagem %s de %s", corpo, uid)
+                    if corpo == "lote":
+                        # a confirmação vale para tudo até ela: com um lote sem gravar, nada depois dele pode ser
+                        # confirmado. Encerra o canal; o servidor reconecta e reenvia a partir do lote que falhou.
+                        sessao.indisponivel = True
+                        sessao.encerrar(f"banco da Central indisponível ({e.__class__.__name__})")
+                        break
                     continue
                 sessao.enviar(pb.MensagemCentral(confirmacao=pb.Confirmacao(seq=msg.seq)))
         except grpc.RpcError:

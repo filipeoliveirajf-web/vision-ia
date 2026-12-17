@@ -62,7 +62,7 @@ câmeras e gravadores que estavam em texto passam a ficar cifradas.
 com o hash) e o `arquivos.sha256` (hash de cada arquivo). O atalho *Diagnóstico do Vision IA* mostra a versão e
 lista arquivos faltando ou alterados; o pacote de suporte leva o `MANIFESTO.txt`.
 
-## 1b. Central de Infraestrutura (opcional, 1.4.0)
+## 1b. Central de Infraestrutura (opcional, a partir da 1.5.0)
 
 A Central acompanha vários servidores Vision IA num só lugar (situação, recursos, alertas, versões). **Quem tem um
 servidor só não precisa dela.** Instale num computador Windows 10/11 ou Windows Server 2016+ de 64 bits que fique

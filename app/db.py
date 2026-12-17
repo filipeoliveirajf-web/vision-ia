@@ -454,6 +454,17 @@ CREATE TABLE IF NOT EXISTS face_models (
     registered_at REAL,
     active INTEGER NOT NULL DEFAULT 1
 );
+-- 1.5: fila de saída para a Central (outbox). Os gatilhos põem aqui cada evento novo ou alterado e cada registro de
+-- auditoria, só enquanto o servidor estiver registrado numa Central (settings 'central:sync' = '1'). O item sai
+-- da fila quando a Central confirma que gravou.
+CREATE TABLE IF NOT EXISTS sync_outbox (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    tipo TEXT NOT NULL,               -- evento / auditoria / evento_apagado
+    ref_id INTEGER NOT NULL,
+    ref_uid TEXT,                     -- evento_apagado: o identificador global do evento que sumiu
+    ref_ts REAL,
+    ts REAL NOT NULL
+);
 """
 
 # Colunas adicionadas depois da primeira versão (atualização automática do banco)
@@ -542,12 +553,19 @@ MIGRATIONS = [
     ("face_embeddings", "quality", "REAL"),
     ("face_embeddings", "key_version", "INTEGER"),
     ("cameras", "uid", "TEXT"),                                 # identificador global (UUID), igual em toda a plataforma
+    # 1.5: identificador global de eventos e auditoria (a Central descarta o que já recebeu)
+    ("events", "uid", "TEXT"),
+    ("audit", "uid", "TEXT"),
 ]
 
 # UUID versão 4 gerado pelo próprio SQLite (cada randomblob é sorteado por linha)
 UUID_SQL = ("lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || "
             "substr(lower(hex(randomblob(2))), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || "
             "substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6)))")
+
+# Condição dos gatilhos da fila de saída: só com o servidor registrado numa Central
+AGORA_SQL = "((julianday('now') - 2440587.5) * 86400.0)"
+SYNC_ATIVO = "(SELECT value FROM settings WHERE key = 'central:sync') = '1'"
 
 # Ajustes de dados feitos uma vez (depois das colunas novas)
 DATA_MIGRATIONS = [
@@ -587,6 +605,26 @@ DATA_MIGRATIONS = [
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_cameras_uid ON cameras(uid)",
         f"CREATE TRIGGER IF NOT EXISTS cameras_uid AFTER INSERT ON cameras WHEN NEW.uid IS NULL "
         f"BEGIN UPDATE cameras SET uid = {UUID_SQL} WHERE id = NEW.id; END",
+    ]),
+    # 1.5: eventos e auditoria novos ganham identificador global; enquanto houver Central, entram na fila de saída.
+    # Os antigos ganham o identificador quando (e se) forem enviados (sem varrer a tabela inteira na atualização).
+    ("sync_150", [
+        f"CREATE TRIGGER IF NOT EXISTS events_uid AFTER INSERT ON events WHEN NEW.uid IS NULL "
+        f"BEGIN UPDATE events SET uid = {UUID_SQL} WHERE id = NEW.id; END",
+        f"CREATE TRIGGER IF NOT EXISTS audit_uid AFTER INSERT ON audit WHEN NEW.uid IS NULL "
+        f"BEGIN UPDATE audit SET uid = {UUID_SQL} WHERE id = NEW.id; END",
+        f"CREATE TRIGGER IF NOT EXISTS events_sync_novo AFTER INSERT ON events WHEN {SYNC_ATIVO} "
+        "BEGIN INSERT INTO sync_outbox (tipo, ref_id, ts) VALUES ('evento', NEW.id, " + AGORA_SQL + "); END",
+        # alterações que importam fora do servidor: atendimento, prioridade, revisão e anonimização (LGPD)
+        f"CREATE TRIGGER IF NOT EXISTS events_sync_alterado AFTER UPDATE OF status, priority, assigned_to, "
+        f"acknowledged, validation, title, data, closed_by ON events WHEN {SYNC_ATIVO} "
+        "BEGIN INSERT INTO sync_outbox (tipo, ref_id, ts) VALUES ('evento', NEW.id, " + AGORA_SQL + "); END",
+        # evento de reconhecimento facial apagado (pedido do titular ou retenção da LGPD): some também da Central
+        f"CREATE TRIGGER IF NOT EXISTS events_sync_apagado AFTER DELETE ON events WHEN OLD.uid IS NOT NULL AND "
+        f"OLD.type LIKE 'rosto%' AND {SYNC_ATIVO} BEGIN INSERT INTO sync_outbox (tipo, ref_id, ref_uid, ref_ts, ts) "
+        "VALUES ('evento_apagado', OLD.id, OLD.uid, OLD.ts, " + AGORA_SQL + "); END",
+        f"CREATE TRIGGER IF NOT EXISTS audit_sync AFTER INSERT ON audit WHEN {SYNC_ATIVO} "
+        "BEGIN INSERT INTO sync_outbox (tipo, ref_id, ts) VALUES ('auditoria', NEW.id, " + AGORA_SQL + "); END",
     ]),
 ]
 

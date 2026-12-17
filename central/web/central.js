@@ -60,6 +60,7 @@ function ha(ts) {
 
 function duracao(s) {
   if (s === undefined || s === null || s < 0) return '—';
+  if (s < 60) return `${Math.round(s)} s`;
   const d = Math.floor(s / 86400), hh = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
   return d ? `${d} d ${hh} h` : hh ? `${hh} h ${m} min` : `${m} min`;
 }
@@ -222,8 +223,11 @@ const TELAS = {
   servidores: { titulo: 'Servidores', sub: 'Servidores Vision IA registrados na Central', render: telaServidores },
   servidor: { titulo: 'Servidor', sub: '', render: telaServidor, oculta: true },
   recursos: { titulo: 'Recursos', sub: 'Uso de processador, memória, disco e placas de vídeo agora', render: telaRecursos },
-  alertas: { titulo: 'Alertas', sub: 'Problemas de infraestrutura detectados pela Central', render: telaAlertas },
-  operacoes: { titulo: 'Operações', sub: 'Histórico de tudo o que foi feito na Central', render: telaOperacoes },
+  alertas: { titulo: 'Alertas', sub: 'Infraestrutura e alertas recebidos dos servidores', render: telaAlertas },
+  eventos: { titulo: 'Eventos', sub: 'Eventos recebidos dos servidores (fila de saída sincronizada)', render: telaEventos, atualizar: false },
+  auditoria: { titulo: 'Auditoria', sub: 'Quem fez o quê nos servidores e na Central', render: telaAuditoria, atualizar: false },
+  sincronizacao: { titulo: 'Sincronização', sub: 'Fila de cada servidor, atraso, disponibilidade e reenvios', render: telaSincronizacao },
+  operacoes: { titulo: 'Auditoria', sub: 'Quem fez o quê nos servidores e na Central', render: () => { auditoriaOrigem = 'central'; return telaAuditoria(); }, oculta: true, atualizar: false },
   usuarios: { titulo: 'Usuários', sub: 'Quem pode entrar na Central', render: telaUsuarios, admin: true },
   config: { titulo: 'Configurações', sub: 'Nome, endereço e certificados da Central', render: telaConfig },
 };
@@ -377,7 +381,8 @@ async function telaServidores(instalacao) {
 
 let horasGrafico = 24;
 async function telaServidor(uid) {
-  const [s, m, insts] = await Promise.all([api(`/api/servidores/${uid}`), api(`/api/servidores/${uid}/metricas?horas=${horasGrafico}`), api('/api/instalacoes')]);
+  const [s, m, insts, disp] = await Promise.all([api(`/api/servidores/${uid}`), api(`/api/servidores/${uid}/metricas?horas=${horasGrafico}`),
+    api('/api/instalacoes'), api(`/api/servidores/${uid}/disponibilidade`)]);
   const inv = s.inventario || {};
   const met = s.metricas || {};
   const periodo = h('div', { class: 'vc-filtros' }, h('span', { class: 'muted' }, 'Período:'),
@@ -438,6 +443,21 @@ async function telaServidor(uid) {
         ...(inv.discos || []).map(d => [`Disco ${d.caminho}`, `${num(d.livre_gb, 0)} GB livres de ${num(d.total_gb, 0)} GB${d.tipo ? ` · ${d.tipo}` : ''}`]),
         ...(inv.redes || []).map(r => [`Rede ${r.nome}`, `${(r.enderecos || []).join(', ')}${r.velocidade_mbps ? ` · ${r.velocidade_mbps} Mbit/s` : ''}`]),
         ['Serviços ativos', [].concat(inv.servicos_ativos || []).join(', ')]]))),
+    h('div', { class: 'grid-2' },
+      h('div', { class: 'card' }, h('h3', {}, 'Sincronização'), dl([
+        ['Itens na fila do servidor', num(s.sync_pendentes)],
+        ['Mais antigo na fila', s.sync_pendentes && s.sync_mais_antigo ? `${quando(s.sync_mais_antigo)} (${ha(s.sync_mais_antigo)})` : '—'],
+        ['Último lote recebido', s.sync_em ? `${quando(s.sync_em)} · até o item ${num(s.sync_seq)}` : 'nenhum ainda'],
+        ['Itens recebidos', num(s.sync_recebidos)], ['Reenvios ignorados (já recebidos)', num(s.sync_repetidos)],
+        ['Descartados no servidor (sem conexão)', num(s.sync_descartados)]]),
+        h('div', { class: 'vc-acoes' }, h('a', { href: '#/eventos', onclick: () => { filtroEventos.servidor = uid; } }, 'Ver eventos deste servidor'),
+          h('a', { href: '#/auditoria', onclick: () => { filtroAuditoria.servidor = uid; auditoriaOrigem = 'servidores'; } }, 'Ver auditoria'))),
+      h('div', { class: 'card' }, h('h3', {}, 'Disponibilidade'), dl([
+        ['Últimas 24 horas', dispTexto(disp.h24)], ['Últimos 7 dias', dispTexto(disp.d7)], ['Últimos 30 dias', dispTexto(disp.d30)]]),
+        disp.quedas.length ? h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Sem conexão desde'), h('th', {}, 'Até'), h('th', {}, 'Duração'), h('th', {}, 'Motivo'))),
+          h('tbody', {}, disp.quedas.slice(0, 15).map(q => h('tr', {}, h('td', { class: 'muted' }, quando(q.inicio)),
+            h('td', { class: 'muted' }, q.fim ? quando(q.fim) : h('span', { class: 'badge danger' }, 'agora')), h('td', {}, duracao(q.duracao_s)), h('td', { class: 'muted' }, q.motivo || '')))))
+          : h('p', { class: 'empty' }, 'Nenhuma queda de conexão nos últimos 30 dias.'))),
     h('div', { class: 'card' }, h('h3', {}, `Câmeras (${(inv.cameras || []).length})`),
       (inv.cameras || []).length ? h('div', { class: 'table-wrap' }, h('table', {},
         h('thead', {}, h('tr', {}, h('th', {}, 'Câmera'), h('th', {}, 'Setor'), h('th', {}, 'Estado'), h('th', {}, 'Gravação'), h('th', {}, 'IA'), h('th', {}, 'Identificador'))),
@@ -479,13 +499,62 @@ async function telaRecursos() {
 
 // ---------------- alertas
 let alertasTodos = false;
+let alertasOrigem = 'infra';
+const SITUACAO = { novo: 'novo', em_atendimento: 'em atendimento', encaminhado: 'encaminhado', resolvido: 'resolvido',
+  falso_positivo: 'falso positivo', encerrado: 'encerrado' };
+const FECHADA = s => ['resolvido', 'falso_positivo', 'encerrado'].includes(s);
+const PRIORIDADE = { critica: 'crítica', alta: 'alta', media: 'média', baixa: 'baixa' };
+
+function selo(situacao) {
+  const cls = FECHADA(situacao) ? 'ok' : situacao === 'novo' ? 'danger' : 'warn';
+  return h('span', { class: 'badge ' + cls }, SITUACAO[situacao] || situacao || '—');
+}
+
+function tabelaEventos(lista) {
+  return h('div', { class: 'table-wrap' }, h('table', {},
+    h('thead', {}, h('tr', {}, h('th', {}, 'Quando'), h('th', {}, 'Prioridade'), h('th', {}, 'Evento'), h('th', {}, 'Câmera'),
+      h('th', {}, 'Servidor'), h('th', {}, 'Situação'))),
+    h('tbody', {}, lista.map(e => h('tr', { class: 'vc-link', onclick: () => detalheEvento(e) },
+      h('td', { class: 'muted' }, quando(e.ts)),
+      h('td', { class: `vc-nivel-${e.prioridade === 'critica' ? 'alta' : e.prioridade}` }, PRIORIDADE[e.prioridade] || e.prioridade || '—'),
+      h('td', {}, e.titulo, h('div', { class: 'muted' }, e.tipo_nome || e.tipo)),
+      h('td', {}, e.camera_nome || '—'),
+      h('td', {}, e.servidor || '(removido)', h('div', { class: 'muted' }, e.instalacao || '')),
+      h('td', {}, selo(e.situacao), e.atendido_por && h('div', { class: 'muted' }, e.atendido_por)))))));
+}
+
+function detalheEvento(e) {
+  const dl = pares => h('dl', { class: 'vc-def' }, pares.filter(Boolean).flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v === '' || v === null || v === undefined ? '—' : v)]));
+  modal(e.titulo, h('div', {},
+    dl([['Tipo', e.tipo_nome || e.tipo], ['Prioridade', PRIORIDADE[e.prioridade] || e.prioridade], ['Situação', SITUACAO[e.situacao] || e.situacao],
+      ['Atendido por', e.atendido_por], ['Revisão', e.validacao], ['Quando', quando(e.ts)], ['Câmera', e.camera_nome],
+      ['Servidor', `${e.servidor || '(removido)'} · ${e.instalacao || ''}`], ['Número no servidor', e.id_local],
+      ['Recebido pela Central', quando(e.recebido)], ['Última alteração recebida', e.alterado ? quando(e.alterado) : null],
+      ['Foto', e.tem_foto ? 'guardada no servidor local (abra o evento no Vision IA do servidor)' : 'sem foto'],
+      ['Identificador', e.uid]]),
+    e.dados && Object.keys(e.dados).length ? h('pre', { class: 'vc-codigo' }, JSON.stringify(e.dados, null, 2)) : null,
+    h('div', { class: 'vc-acoes' }, h('button', { onclick: fecharModal }, 'Fechar'))));
+}
+
 async function telaAlertas() {
+  const abas = h('div', { class: 'vc-filtros' },
+    h('button', { class: alertasOrigem === 'infra' ? 'on' : '', onclick: () => { alertasOrigem = 'infra'; navegar(); } }, 'Infraestrutura'),
+    h('button', { class: alertasOrigem === 'servidores' ? 'on' : '', onclick: () => { alertasOrigem = 'servidores'; navegar(); } }, 'Dos servidores'),
+    h('span', { class: 'muted' }, '·'),
+    h('button', { class: alertasTodos ? '' : 'on', onclick: () => { alertasTodos = false; navegar(); } }, 'Abertos'),
+    h('button', { class: alertasTodos ? 'on' : '', onclick: () => { alertasTodos = true; navegar(); } }, 'Todos'));
+  if (alertasOrigem === 'servidores') {
+    const lista = await api(`/api/eventos?prioridade=critica,alta&abertos=${!alertasTodos}&horas=${alertasTodos ? 24 * 7 : 24 * 30}&limite=500`);
+    return h('div', { class: 'vc-pagina' },
+      h('div', { class: 'toolbar' }, h('h2', {}, plural(lista.length, 'alerta', 'alertas')), abas),
+      h('div', { class: 'card' }, lista.length ? tabelaEventos(lista)
+        : h('p', { class: 'empty' }, alertasTodos ? 'Nenhum alerta recebido dos servidores nos últimos 7 dias.' : 'Nenhum alerta em aberto nos servidores (últimos 30 dias).')),
+      h('p', { class: 'muted' }, 'Eventos de prioridade alta ou crítica (intrusão, placa ou rosto em lista de atenção, câmera sem sinal, falha de gravação...). ' +
+        'O atendimento é feito no Vision IA do servidor; a situação aqui acompanha a de lá. Com a internet fora, os alertas chegam quando ela voltar, na ordem em que aconteceram.'));
+  }
   const lista = await api(`/api/alertas?abertos=${!alertasTodos}&limite=500`);
   return h('div', { class: 'vc-pagina' },
-    h('div', { class: 'toolbar' }, h('h2', {}, plural(lista.length, 'alerta', 'alertas')),
-      h('div', { class: 'vc-filtros' },
-        h('button', { class: alertasTodos ? '' : 'on', onclick: () => { alertasTodos = false; navegar(); } }, 'Abertos'),
-        h('button', { class: alertasTodos ? 'on' : '', onclick: () => { alertasTodos = true; navegar(); } }, 'Todos'))),
+    h('div', { class: 'toolbar' }, h('h2', {}, plural(lista.length, 'alerta', 'alertas')), abas),
     h('div', { class: 'card' }, lista.length ? h('div', { class: 'table-wrap' }, h('table', {},
       h('thead', {}, h('tr', {}, h('th', {}, 'Nível'), h('th', {}, 'Alerta'), h('th', {}, 'Servidor'), h('th', {}, 'Início'), h('th', {}, 'Situação'), h('th', {}, ''))),
       h('tbody', {}, lista.map(a => h('tr', {},
@@ -498,17 +567,129 @@ async function telaAlertas() {
           try { await api(`/api/alertas/${a.id}/reconhecer`, { method: 'POST' }); navegar(); } catch (e) { aviso(e.message, 'alta'); }
         } }, 'Marcar como visto')))))))
       : h('p', { class: 'empty' }, alertasTodos ? 'Nenhum alerta registrado.' : 'Nenhum alerta aberto.')),
-    h('p', { class: 'muted' }, 'Alertas abrem e fecham sozinhos: servidor sem comunicação, disco acima de 92%, memória acima de 95%, serviço com falha e câmeras sem imagem.'));
+    h('p', { class: 'muted' }, 'Alertas abrem e fecham sozinhos: servidor sem comunicação, disco acima de 92%, memória acima de 95%, serviço com falha, câmeras sem imagem e ' +
+      'eventos chegando com atraso. Dados descartados da fila de um servidor (tempo demais sem conexão) ficam abertos até alguém marcar como visto.'));
 }
 
-// ---------------- operações
-async function telaOperacoes() {
-  const lista = await api('/api/operacoes?limite=500');
-  return h('div', { class: 'vc-pagina' }, h('div', { class: 'card' }, lista.length ? h('div', { class: 'table-wrap' }, h('table', {},
-    h('thead', {}, h('tr', {}, h('th', {}, 'Quando'), h('th', {}, 'Usuário'), h('th', {}, 'Ação'), h('th', {}, 'Alvo'), h('th', {}, 'Detalhes'), h('th', {}, 'IP'))),
-    h('tbody', {}, lista.map(o => h('tr', {}, h('td', { class: 'muted' }, quando(o.ts)), h('td', {}, o.usuario || 'sistema'),
-      h('td', {}, o.acao), h('td', {}, o.alvo || ''), h('td', { class: 'muted' }, o.detalhes ? JSON.stringify(o.detalhes) : ''),
-      h('td', { class: 'muted' }, o.ip || '')))))) : h('p', { class: 'empty' }, 'Nenhuma operação registrada.')));
+// ---------------- filtros comuns de Eventos e Auditoria
+async function filtrosHistorico(estado, aoMudar, extras = []) {
+  const servidores = await api('/api/servidores');
+  const periodo = h('select', { onchange: e => { estado.horas = Number(e.target.value); aoMudar(); } },
+    [[1, 'Última hora'], [24, 'Últimas 24 horas'], [168, 'Últimos 7 dias'], [720, 'Últimos 30 dias'], [2160, 'Últimos 90 dias']]
+      .map(([v, t]) => h('option', { value: v, selected: v === estado.horas }, t)));
+  const srv = h('select', { onchange: e => { estado.servidor = e.target.value; aoMudar(); } },
+    h('option', { value: '' }, 'Todos os servidores'),
+    servidores.map(x => h('option', { value: x.uid, selected: x.uid === estado.servidor }, `${x.nome || x.uid} · ${x.instalacao}`)));
+  const busca = h('input', { type: 'search', placeholder: 'Buscar', value: estado.q || '', style: 'max-width:220px' });
+  busca.addEventListener('keydown', e => { if (e.key === 'Enter') { estado.q = busca.value.trim(); aoMudar(); } });
+  return h('div', { class: 'vc-filtros' }, periodo, srv, ...extras, busca,
+    h('button', { onclick: () => { estado.q = busca.value.trim(); aoMudar(); } }, 'Atualizar'));
+}
+
+function parametros(o) {
+  return new URLSearchParams(Object.entries(o).filter(([, v]) => v !== '' && v !== null && v !== undefined && v !== false)).toString();
+}
+
+// ---------------- eventos
+const filtroEventos = { horas: 24, servidor: '', prioridade: '', abertos: false, q: '' };
+async function telaEventos() {
+  const f = filtroEventos;
+  const carregar = (antes, antes_uid) => api('/api/eventos?' + parametros({ horas: f.horas, servidor: f.servidor, prioridade: f.prioridade, abertos: f.abertos, q: f.q, limite: 200, antes, antes_uid }));
+  const lista = await carregar();
+  const prio = h('select', { onchange: e => { f.prioridade = e.target.value; navegar(); } },
+    [['', 'Todas as prioridades'], ['critica,alta', 'Alta e crítica'], ['media', 'Média'], ['baixa', 'Baixa']]
+      .map(([v, t]) => h('option', { value: v, selected: v === f.prioridade }, t)));
+  const sit = h('select', { onchange: e => { f.abertos = e.target.value === '1'; navegar(); } },
+    h('option', { value: '', selected: !f.abertos }, 'Qualquer situação'), h('option', { value: '1', selected: f.abertos }, 'Só em aberto'));
+  const corpo = h('div', {}, lista.length ? tabelaEventos(lista) : h('p', { class: 'empty' }, 'Nenhum evento recebido com esses filtros.'));
+  const mais = h('button', { onclick: async () => {
+    const ultimo = lista[lista.length - 1];
+    const prox = await carregar(ultimo.ts, ultimo.uid);
+    lista.push(...prox);
+    corpo.replaceChildren(tabelaEventos(lista));
+    if (prox.length < 200) mais.remove();
+  } }, 'Carregar mais');
+  return h('div', { class: 'vc-pagina' },
+    h('div', { class: 'toolbar' }, h('h2', {}, lista.length >= 200 ? 'Mais de 200 eventos' : plural(lista.length, 'evento', 'eventos')),
+      await filtrosHistorico(f, navegar, [prio, sit])),
+    h('div', { class: 'card' }, corpo, lista.length >= 200 ? mais : null),
+    h('p', { class: 'muted' }, 'Cada evento chega uma vez só, mesmo depois de queda da internet ou da Central (identificador global). ' +
+      'Alterações de atendimento e a anonimização da LGPD feitas no servidor também chegam; eventos de reconhecimento facial apagados no servidor são apagados aqui.'));
+}
+
+// ---------------- auditoria
+let auditoriaOrigem = 'servidores';
+const filtroAuditoria = { horas: 168, servidor: '', q: '' };
+async function telaAuditoria() {
+  const abas = h('div', { class: 'vc-filtros' },
+    h('button', { class: auditoriaOrigem === 'servidores' ? 'on' : '', onclick: () => { auditoriaOrigem = 'servidores'; navegar(); } }, 'Nos servidores'),
+    h('button', { class: auditoriaOrigem === 'central' ? 'on' : '', onclick: () => { auditoriaOrigem = 'central'; navegar(); } }, 'Na Central'));
+  if (auditoriaOrigem === 'central') {
+    const lista = await api('/api/operacoes?limite=500');
+    return h('div', { class: 'vc-pagina' }, h('div', { class: 'toolbar' }, h('h2', {}, 'Operações na Central'), abas),
+      h('div', { class: 'card' }, lista.length ? h('div', { class: 'table-wrap' }, h('table', {},
+        h('thead', {}, h('tr', {}, h('th', {}, 'Quando'), h('th', {}, 'Usuário'), h('th', {}, 'Ação'), h('th', {}, 'Alvo'), h('th', {}, 'Detalhes'), h('th', {}, 'IP'))),
+        h('tbody', {}, lista.map(o => h('tr', {}, h('td', { class: 'muted' }, quando(o.ts)), h('td', {}, o.usuario || 'sistema'),
+          h('td', {}, o.acao), h('td', {}, o.alvo || ''), h('td', { class: 'muted' }, o.detalhes ? JSON.stringify(o.detalhes) : ''),
+          h('td', { class: 'muted' }, o.ip || '')))))) : h('p', { class: 'empty' }, 'Nenhuma operação registrada.')));
+  }
+  const f = filtroAuditoria;
+  const lista = await api('/api/auditoria?' + parametros({ horas: f.horas, servidor: f.servidor, q: f.q, limite: 500 }));
+  return h('div', { class: 'vc-pagina' },
+    h('div', { class: 'toolbar' }, abas, await filtrosHistorico(f, navegar)),
+    h('div', { class: 'card' }, lista.length ? h('div', { class: 'table-wrap' }, h('table', {},
+      h('thead', {}, h('tr', {}, h('th', {}, 'Quando'), h('th', {}, 'Usuário'), h('th', {}, 'Ação'), h('th', {}, 'Alvo'), h('th', {}, 'Servidor'), h('th', {}, 'IP'))),
+      h('tbody', {}, lista.map(a => h('tr', {},
+        h('td', { class: 'muted' }, quando(a.ts)), h('td', {}, a.usuario || 'sistema'),
+        h('td', { class: a.ok ? '' : 'vc-nivel-alta' }, a.acao_nome || a.acao, !a.ok && h('div', { class: 'muted' }, 'recusada')),
+        h('td', {}, a.alvo || '', a.detalhes && Object.keys(a.detalhes).length ? h('div', { class: 'muted' }, JSON.stringify(a.detalhes).slice(0, 160)) : null),
+        h('td', {}, a.servidor || '(removido)', h('div', { class: 'muted' }, a.instalacao || '')),
+        h('td', { class: 'muted' }, a.ip || ''))))))
+      : h('p', { class: 'empty' }, 'Nenhum registro de auditoria recebido com esses filtros.')),
+    h('p', { class: 'muted' }, lista.length >= 500 ? 'Mostrando os 500 mais recentes: use o período, o servidor ou a busca para refinar. ' : '',
+      'Entradas no sistema, alterações de cadastro e de configuração, consultas biométricas, exportações... registradas em cada servidor e copiadas para cá.'));
+}
+
+// ---------------- sincronização
+function dispTexto(d) {
+  if (!d || d.pct === null || d.pct === undefined) return h('span', { class: 'muted' }, 'sem histórico');
+  const cls = d.pct >= 99.5 ? '' : d.pct >= 95 ? 'vc-nivel-media' : 'vc-nivel-alta';
+  return h('span', { class: cls, title: `medido desde ${quando(d.desde)}` }, `${d.pct.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`);
+}
+
+async function telaSincronizacao() {
+  const r = await api('/api/sincronizacao');
+  const lista = r.servidores;
+  const atrasados = lista.filter(s => s.sync_pendentes && s.sync_mais_antigo && Date.now() / 1000 - s.sync_mais_antigo >= r.limite_atraso_s);
+  const kpi = (valor, rotulo) => h('div', { class: 'vc-kpi' }, h('b', {}, valor), h('span', {}, rotulo));
+  return h('div', { class: 'vc-pagina' },
+    h('div', { class: 'vc-kpis' },
+      kpi(num(r.eventos_24h), 'Eventos recebidos (24 h)'),
+      kpi(num(r.auditoria_24h), 'Registros de auditoria (24 h)'),
+      kpi(num(lista.reduce((t, s) => t + (s.sync_pendentes || 0), 0)), 'Itens na fila dos servidores'),
+      kpi(atrasados.length, 'Servidores com atraso'),
+      kpi(num(lista.reduce((t, s) => t + (s.sync_descartados || 0), 0)), 'Itens descartados (sem conexão)')),
+    h('div', { class: 'card' }, lista.length ? h('div', { class: 'table-wrap' }, h('table', {},
+      h('thead', {}, h('tr', {}, h('th', {}, 'Servidor'), h('th', { class: 'num' }, 'Na fila'), h('th', {}, 'Mais antigo na fila'),
+        h('th', {}, 'Último lote'), h('th', { class: 'num' }, 'Recebidos'), h('th', { class: 'num' }, 'Reenvios ignorados'),
+        h('th', { class: 'num' }, 'Descartados'), h('th', {}, 'Disponível 24 h'), h('th', {}, 'Disponível 7 dias'))),
+      h('tbody', {}, lista.map(s => {
+        const atrasado = atrasados.includes(s);
+        return h('tr', { class: 'vc-link', onclick: () => { location.hash = `#/servidor/${s.uid}`; } },
+          h('td', {}, h('span', { class: 'vc-estado ' + (s.online ? 'on' : 'off') }, s.nome || s.uid), h('div', { class: 'muted' }, `${s.instalacao} · versão ${s.versao || '—'}`)),
+          h('td', { class: 'num' + (atrasado ? ' vc-nivel-media' : '') }, num(s.sync_pendentes)),
+          h('td', { class: atrasado ? 'vc-nivel-media' : 'muted' }, s.sync_pendentes && s.sync_mais_antigo ? ha(s.sync_mais_antigo) : '—'),
+          h('td', { class: 'muted' }, s.sync_em ? ha(s.sync_em) : 'nenhum ainda', s.sync_atraso_s !== null && s.sync_atraso_s !== undefined && s.sync_em
+            ? h('div', {}, s.sync_atraso_s < 60 ? 'chegou em menos de 1 min' : `chegou com ${duracao(s.sync_atraso_s)} de atraso`) : null),
+          h('td', { class: 'num' }, num(s.sync_recebidos)),
+          h('td', { class: 'num muted' }, num(s.sync_repetidos)),
+          h('td', { class: 'num' + (s.sync_descartados ? ' vc-nivel-alta' : '') }, num(s.sync_descartados)),
+          h('td', {}, dispTexto(s.disponibilidade_24h)), h('td', {}, dispTexto(s.disponibilidade_7d)));
+      })))) : h('p', { class: 'empty' }, 'Nenhum servidor registrado.')),
+    h('p', { class: 'muted' }, 'Cada servidor guarda eventos e auditoria numa fila no próprio banco e só apaga o que a Central confirmou ter gravado. ',
+      'Sem conexão, a fila acumula (até 500 mil itens ou 30 dias) e esvazia sozinha quando a conexão volta. ',
+      '"Reenvios ignorados" são itens que já tinham chegado e foram mandados de novo depois de uma queda: a Central reconhece e não duplica. ',
+      'Servidores com versão anterior à 1.5 não enviam eventos (só métricas).'));
 }
 
 // ---------------- usuários

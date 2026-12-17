@@ -39,7 +39,9 @@ ACTIONS = {
     "configuracao": "Configuração alterada", "backup": "Backup",
     "atualizacao_conferida": "Pacote de atualização conferido", "atualizacao_recusada": "Pacote de atualização recusado",
     "atualizacao_aplicada": "Atualização aplicada", "atualizacao_revertida": "Atualização revertida",
-    "servidor_reiniciado": "Servidor reiniciado pelo painel", "suporte_pacote": "Pacote de suporte gerado", "retencao": "Limpeza por retenção",
+    "servidor_reiniciado": "Servidor reiniciado pelo painel",
+    "central_registrado": "Servidor registrado na Central", "central_registro_recusado": "Registro na Central recusado",
+    "central_desligado": "Servidor desligado da Central", "suporte_pacote": "Pacote de suporte gerado", "retencao": "Limpeza por retenção",
 }
 
 

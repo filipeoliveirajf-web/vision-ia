@@ -81,11 +81,12 @@ routes["manutencao"] = async () => {
     const est = !c.registrado ? '<span class="badge">não registrado</span>'
       : c.conectado ? '<span class="badge ok">conectado</span>' : '<span class="badge warn">sem conexão</span>';
     const p = panel("Central de Infraestrutura", "server", `
-      <p class="muted" style="font-size:13px;margin-top:0">Registre este servidor numa Central Vision IA para que ela acompanhe hardware, câmeras, uso de recursos e alertas de vários servidores num só lugar.
+      <p class="muted" style="font-size:13px;margin-top:0">Registre este servidor numa Central Vision IA para que ela acompanhe hardware, câmeras, uso de recursos, eventos, alertas e auditoria de vários servidores num só lugar.
         O servidor abre a conexão até a Central (nada é aberto aqui), com certificado próprio dos dois lados. <b>Sem a Central, ou com ela fora do ar, este servidor continua gravando e monitorando normalmente.</b></p>
       <div class="mt-box">Estado: ${est}${c.registrado ? ` · Central <b>${esc(c.central || "—")}</b> em <code>${esc(c.endereco)}:${esc(String(c.porta || ""))}</code> · instalação <b>${esc(c.instalacao || "—")}</b> · registrado em ${mtWhen(c.registrado_em)}` : ""}
         ${c.registrado && c.conectado ? ` · conectado desde ${mtWhen(c.desde)}` : ""}
         ${c.registrado && !c.conectado && c.erro ? `<div style="color:var(--warn);font-size:12px;margin-top:4px">${esc(c.erro)}${c.tentativas ? ` (tentativa ${c.tentativas}; tenta de novo sozinho)` : ""}</div>` : ""}
+        ${c.registrado && c.fila ? `<div style="font-size:12px;margin-top:4px">Eventos e auditoria para a Central: ${c.fila.pendentes ? `<b>${c.fila.pendentes.toLocaleString("pt-BR")}</b> na fila (o mais antigo de ${mtWhen(c.fila.mais_antigo)})` : "tudo enviado"}${c.conectado && !c.sincroniza ? ' · <span style="color:var(--warn)">a Central é de uma versão anterior e ainda não recebe eventos (atualize a Central)</span>' : ""}${c.fila.descartados ? ` · <span style="color:var(--danger)">${c.fila.descartados.toLocaleString("pt-BR")} descartado(s) por tempo demais sem conexão</span>` : ""}</div>` : ""}
         <div class="muted" style="font-size:11px;margin-top:4px">Identificador deste servidor: <code>${esc(c.servidor_uid)}</code></div></div>
       <form id="mt-cf" class="mt-form" style="margin-top:10px">
         <label style="flex:1;min-width:320px">Código de registro (gerado na Central, em Instalações) <input name="codigo" required placeholder="VIAC1-…" autocomplete="off"></label>

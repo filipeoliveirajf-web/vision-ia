@@ -62,7 +62,7 @@ jobs:
           ls -la dist
           ARQS=(dist/VisionIA-Servidor-Setup-$VER.exe dist/VisionIA-Cliente-Setup-$VER.exe dist/MANIFESTO-Servidor.txt dist/MANIFESTO-Cliente.txt)
           for f in "${ARQS[@]}"; do [ -s "$f" ] || { echo "::error::faltando: $f"; exit 1; }; done
-          # Central de Infraestrutura (a partir da 1.4.0): vai junto quando a versão dela é a mesma do servidor
+          # Central de Infraestrutura (a partir da 1.5.0): vai junto quando a versão dela é a mesma do servidor
           CENTRAL=""
           if [ -s "dist/VisionIA-Central-Setup-$VER.exe" ] && [ -s dist/MANIFESTO-Central.txt ]; then CENTRAL=1; fi
           echo "CENTRAL=$CENTRAL" >> "$GITHUB_ENV"

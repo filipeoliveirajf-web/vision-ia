@@ -1,16 +1,31 @@
 # Notas da versão
 
-## 1.4.0 — em preparação (ainda não publicada)
+## 1.5.0 — em preparação (ainda não publicada)
 
-Primeira etapa da arquitetura distribuída (D1): **Central de Infraestrutura** opcional, que acompanha vários
-servidores Vision IA num só lugar. Detalhes e testes em `docs/ARQUITETURA_DISTRIBUIDA.md` (seção 7).
+Duas primeiras etapas da arquitetura distribuída (D1 e D2): **Central de Infraestrutura** opcional, que acompanha
+vários servidores Vision IA num só lugar, e **sincronização confiável** de eventos, alertas e auditoria dos
+servidores para ela. Detalhes e testes em `docs/ARQUITETURA_DISTRIBUIDA.md` (seção 7). A 1.4.0 não foi publicada:
+tudo o que ela trazia está aqui.
+
+**Banco:** migrações aditivas no servidor (identificador global em câmeras, eventos e auditoria; fila de saída) e
+na Central. Nada é apagado nem reescrito; sem Central registrada, o servidor funciona exatamente como antes.
+
+- **Sincronização (D2):** com o servidor registrado numa Central, cada evento, alteração de atendimento e registro
+  de auditoria entra numa fila no próprio banco do servidor e sobe em ordem; só sai da fila quando a Central
+  confirma que gravou. Internet ou Central fora do ar: a fila guarda (até 500 mil itens ou 30 dias) e esvazia
+  sozinha quando a conexão volta, **sem duplicar nada**. Eventos de reconhecimento facial apagados pela LGPD no
+  servidor são apagados também na Central.
+- **Central — telas novas:** *Eventos*, *Auditoria* (dos servidores e da própria Central), *Sincronização* (fila,
+  atraso, reenvios, descartes e disponibilidade de cada servidor) e *Alertas* com os alertas dos servidores. Novos
+  alertas automáticos: eventos chegando com atraso e dados descartados por tempo demais sem conexão. Detalhe do
+  servidor com histórico de disponibilidade (24 h, 7 e 30 dias) e quedas.
 
 - **Servidor:** nova área *Manutenção › Central de Infraestrutura* para registrar o servidor numa Central com um
   código de uso único. A conexão sai do servidor até a Central (gRPC com certificado dos dois lados); **sem Central,
   tudo continua como antes**. Migração aditiva: cada câmera ganha um identificador global.
 - **Central:** painel global, instalações, servidores (inventário, câmeras, gráficos de uso, alertas e comandos),
   recursos, alertas automáticos, histórico de operações, usuários e configurações, com banco PostgreSQL.
-- **Instalador da Central para Windows** (`VisionIA-Central-Setup-1.4.0.exe`, opcional): serviço *Vision IA
+- **Instalador da Central para Windows** (`VisionIA-Central-Setup-1.5.0.exe`, opcional): serviço *Vision IA
   Central* com o **PostgreSQL 17 oficial** embutido (banco próprio só em 127.0.0.1, senha gerada na instalação,
   parada limpa junto com o serviço), Firewall do Windows liberado nas portas 37500 (interface) e 37501 (servidores),
   atalhos de diagnóstico e de nova senha do admin. Atualizar por cima mantém banco, certificados e servidores.
