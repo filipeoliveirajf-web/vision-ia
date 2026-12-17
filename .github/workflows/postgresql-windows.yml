@@ -1,0 +1,70 @@
+name: PostgreSQL para Windows (conferir versão)
+
+# Ferramenta de manutenção do instalador da Central: procura a versão mais nova do pacote oficial de binários do
+# PostgreSQL para Windows (EnterpriseDB, a fonte indicada em postgresql.org/download/windows), baixa e mostra o
+# SHA-256, o tamanho e o conteúdo. O resultado vai para installer/versoes.env (PG_VERSION, PG_URL, PG_SHA256);
+# a montagem do instalador confere o hash e para se o arquivo mudar.
+# Uso: Actions > PostgreSQL para Windows (conferir versão) > Run workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      maior:
+        description: "Versão maior do PostgreSQL"
+        default: "17"
+      versao:
+        description: "Versão exata (opcional, ex.: 17.7). Vazio: a mais nova da versão maior"
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  conferir:
+    runs-on: ubuntu-24.04
+    env:
+      MAIOR: ${{ inputs.maior }}
+      VERSAO: ${{ inputs.versao }}
+    steps:
+      - name: Procurar, baixar e conferir
+        run: |
+          set -euo pipefail
+          [[ "$MAIOR" =~ ^[0-9]+$ ]] || { echo "::error::versão maior inválida"; exit 1; }
+          [ -z "$VERSAO" ] || [[ "$VERSAO" =~ ^[0-9]+\.[0-9]+$ ]] || { echo "::error::versão inválida"; exit 1; }
+          url_de() { echo "https://get.enterprisedb.com/postgresql/postgresql-$1-1-windows-x64-binaries.zip"; }
+          existe() { [ "$(curl -sL -r 0-0 -o /dev/null -w '%{http_code}' "$(url_de "$1")")" = 206 ] || \
+                     [ "$(curl -sL -r 0-0 -o /dev/null -w '%{http_code}' "$(url_de "$1")")" = 200 ]; }
+          if [ -n "$VERSAO" ]; then
+            ACHOU=$VERSAO
+            existe "$ACHOU" || { echo "::error::$(url_de "$ACHOU") não encontrado"; exit 1; }
+          else
+            ACHOU=""
+            for m in $(seq 30 -1 0); do
+              if existe "$MAIOR.$m"; then ACHOU="$MAIOR.$m"; break; fi
+            done
+            [ -n "$ACHOU" ] || { echo "::error::nenhuma versão $MAIOR.x encontrada"; exit 1; }
+          fi
+          URL=$(url_de "$ACHOU")
+          echo "versão: $ACHOU"
+          curl -sSfL --retry 3 -o pg.zip "$URL"
+          SHA=$(sha256sum pg.zip | cut -d' ' -f1)
+          ls -la pg.zip
+          echo "--- conteúdo (pastas principais) ---"
+          unzip -l pg.zip | awk 'NR>3 {split($4,a,"/"); if (a[2]!="") t[a[1]"/"a[2]]+=$1} END {for (k in t) printf "%12d %s\n", t[k], k}' | sort -k2
+          echo "--- bin (programas e DLLs) ---"
+          unzip -l pg.zip 'pgsql/bin/*' | awk '{print $4}' | grep -iE '(initdb|pg_ctl|postgres|psql|pg_dump|pg_restore|pg_isready)\.exe$|\.dll$' | sort | head -80
+          for f in pgsql/bin/initdb.exe pgsql/bin/pg_ctl.exe pgsql/bin/postgres.exe pgsql/bin/pg_dump.exe; do
+            unzip -l pg.zip "$f" >/dev/null || { echo "::error::falta $f"; exit 1; }
+          done
+          echo
+          echo "=== para installer/versoes.env ==="
+          echo "PG_VERSION=$ACHOU"
+          echo "PG_URL=$URL"
+          echo "PG_SHA256=$SHA"
+          {
+            echo "### PostgreSQL $ACHOU para Windows"
+            echo '```'
+            echo "PG_VERSION=$ACHOU"
+            echo "PG_URL=$URL"
+            echo "PG_SHA256=$SHA"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
