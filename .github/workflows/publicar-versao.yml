@@ -10,6 +10,10 @@ on:
       execucao:
         description: "Número da execução do Instalador Windows (aprovada, na branch main)"
         required: true
+      rascunho:
+        description: "Só preparar um rascunho (fica visível apenas para quem administra o repositório)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write   # criar a versão e a etiqueta
@@ -21,6 +25,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       EXECUCAO: ${{ inputs.execucao }}
+      RASCUNHO: ${{ inputs.rascunho }}
     steps:
       - name: Conferir a execução
         run: |
@@ -85,8 +90,20 @@ jobs:
       - name: Publicar
         run: |
           set -euo pipefail
-          gh release create "v$VER" --repo "$GITHUB_REPOSITORY" --target "$SHA" --title "Vision IA $VER" \
-            --notes-file notas.md --latest \
-            "dist/VisionIA-Servidor-Setup-$VER.exe" "dist/VisionIA-Cliente-Setup-$VER.exe" \
-            dist/MANIFESTO-Servidor.txt dist/MANIFESTO-Cliente.txt dist/SHA256SUMS.txt
-          echo "::notice::publicada: https://github.com/$GITHUB_REPOSITORY/releases/tag/v$VER"
+          # Um rascunho anterior da mesma versão é substituído (rascunho não cria etiqueta nem aparece ao público)
+          for id in $(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+              -q ".[] | select(.draft and .tag_name == \"v$VER\") | .id"); do
+            echo "removendo o rascunho anterior ($id)"
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
+          done
+          ARQS=("dist/VisionIA-Servidor-Setup-$VER.exe" "dist/VisionIA-Cliente-Setup-$VER.exe"
+                dist/MANIFESTO-Servidor.txt dist/MANIFESTO-Cliente.txt dist/SHA256SUMS.txt)
+          if [ "$RASCUNHO" = "true" ]; then
+            gh release create "v$VER" --repo "$GITHUB_REPOSITORY" --target "$SHA" --title "Vision IA $VER" \
+              --notes-file notas.md --draft "${ARQS[@]}"
+            echo "::notice::rascunho da v$VER preparado (ainda não publicado): https://github.com/$GITHUB_REPOSITORY/releases"
+          else
+            gh release create "v$VER" --repo "$GITHUB_REPOSITORY" --target "$SHA" --title "Vision IA $VER" \
+              --notes-file notas.md --latest "${ARQS[@]}"
+            echo "::notice::publicada: https://github.com/$GITHUB_REPOSITORY/releases/tag/v$VER"
+          fi

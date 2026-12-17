@@ -120,6 +120,10 @@ workflow**, com o número dessa execução (o número na URL dela). O workflow (
 - copia nas notas a seção da versão em `docs/NOTAS_DA_VERSAO.md`, com os hashes e um aviso se os instaladores
   estiverem sem assinatura de código.
 
+Marcando **rascunho**, o workflow só prepara a versão: os mesmos arquivos ficam em *Releases* como rascunho, visível
+apenas para quem administra o repositório, sem etiqueta e sem aparecer ao público. Serve para baixar e conferir os
+instaladores antes de publicar. Rodar de novo sem marcar substitui o rascunho pela versão publicada.
+
 O Gerador de Licenças não entra na versão publicada (o repositório é público e ele é de uso do fornecedor): fica só
 nos artefatos da execução, para quem tem acesso ao repositório.
 
