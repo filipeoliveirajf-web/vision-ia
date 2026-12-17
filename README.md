@@ -150,6 +150,7 @@ menor, e a gravação usa o principal. Isso economiza muito processamento.
 | `VMS_LPR_WORKERS` | 0 (automático) | Leitores de placas em paralelo |
 | `VMS_LPR_GPU` | auto | `0` força a leitura de placas no processador |
 | `VMS_IA_PROCESSO` | 1 | IA num processo separado (se cair ou travar, só ela reinicia). `0` roda a IA dentro do servidor, como nas versões anteriores |
+| `VMS_MANTER_ACORDADO` | 1 | No Windows, o servidor pede ao sistema para não suspender por inatividade enquanto está no ar (computador suspenso não grava). `0` deixa por conta do plano de energia |
 | `VMS_IA_PROCESSO_POR_PLACA` | 1 | Com duas ou mais placas de vídeo na IA, um processo de IA para cada placa: se o driver de uma derrubar a IA, as outras continuam atendendo. `0` usa um processo só para todas |
 | `VMS_IA_TRAVADA_S` | 120 | Segundos com uma análise parada para considerar a IA travada e reiniciá-la |
 | `VMS_IA_MEMORIA_MAX_MB` | 0 (sem limite) | Memória do processo de IA que provoca um reinício controlado |

@@ -554,6 +554,22 @@ jobs:
           $painel = Invoke-RestMethod "$base/api/servidor/painel" -WebSession $s
           $painel.servidor.servico_windows | ConvertTo-Json | Out-Host
           if (-not $painel.servidor.servico_windows) { throw 'Painel não identificou o Serviço do Windows' }
+          # Computador suspenso não grava: o servidor pede ao Windows para não suspender por inatividade
+          $en = $null
+          foreach ($i in 1..20) {
+            $en = (Invoke-RestMethod "$base/api/servidor/painel" -WebSession $s).servicos | Where-Object { $_.name -eq 'energia' }
+            if ($en -and $en.state -eq 'ok') { break }
+            Start-Sleep 3
+          }
+          $en | Select-Object name, state, detail | ConvertTo-Json | Out-Host
+          if (-not $en -or $en.state -ne 'ok' -or $en.detail -notlike 'bloqueada*') { throw 'Suspensão do Windows não foi bloqueada pelo servidor' }
+          $req = (powercfg /requests | Out-String)
+          $req | Out-Host
+          if ($req -match '(?s)SYSTEM:(.*?)AWAYMODE:' -and $Matches[1] -match 'python\.exe') {
+            Write-Host 'OK: pedido do servidor listado pelo Windows (powercfg /requests, SYSTEM)'
+          } else {
+            Write-Host '::warning::powercfg /requests não listou o python.exe do servidor em SYSTEM'
+          }
           # Parada controlada: o servidor fecha em ordem e nada fica sobrando
           Stop-Service -Name 'Vision IA'
           (Get-Service -Name 'Vision IA').WaitForStatus('Stopped', [TimeSpan]::FromSeconds(90))

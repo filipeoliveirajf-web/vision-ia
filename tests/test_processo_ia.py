@@ -273,15 +273,18 @@ def duas_placas(monkeypatch):
     monkeypatch.setattr(config, "AI_PROCESS", True)
     monkeypatch.setattr(config, "AI_PROCESS_PER_GPU", True)
     monkeypatch.setattr(processo, "BACKOFF", (0.5,))
-    monkeypatch.setattr(processo, "group_devices", lambda: [0, 1])
+    monkeypatch.setattr(processo, "_group_cache", (0.0, [None]))   # a lista de placas é lida do plano (abaixo)
     real = runtime.plan
-    monkeypatch.setattr(runtime, "plan", lambda: dataclasses.replace(real(), devices=[0, 1], workers=2, threads=1))
+    placas = [0, 1]
+    monkeypatch.setattr(runtime, "plan", lambda: dataclasses.replace(
+        real(), devices=list(placas), workers=max(1, len(placas)), threads=1))
     procs = [processo.process(0), processo.process(1)]
+    procs.append(placas)   # os testes de troca de placas mudam esta lista (como o administrador no painel)
     yield procs
-    for p in procs:
-        p.shutdown()
-    for d in (0, 1):
-        processo._processes.pop(d, None)
+    for p in processo.all_processes():
+        if p.device is not None:
+            p.shutdown()
+            processo._processes.pop(p.device, None)
 
 
 def test_sem_divisao_com_uma_placa_ou_desligado(monkeypatch):
@@ -307,7 +310,7 @@ def test_queda_de_uma_placa_nao_para_as_outras(duas_placas):
     from app.ai import processo
     from app.ai.processo import RemotePlateService
 
-    p0, p1 = duas_placas
+    p0, p1, _ = duas_placas
     det = _detector()
     assert [x.p for x in det.engine._parts] == [p0, p1]
     assert p0.state == p1.state == "ok" and p0.pid != p1.pid
@@ -359,7 +362,7 @@ def test_queda_de_uma_placa_nao_para_as_outras(duas_placas):
 def test_troca_para_o_processador_so_na_placa_que_caiu(duas_placas):
     from app.ai import processo
 
-    p0, p1 = duas_placas
+    p0, p1, _ = duas_placas
     det = _detector()
     p1.used_gpu = True   # simula: a placa 1 estava rodando o detector
     for i in range(processo.CPU_AFTER_CRASHES):
@@ -373,4 +376,41 @@ def test_troca_para_o_processador_so_na_placa_que_caiu(duas_placas):
 
     ok, msg = _probe_ai_process()
     assert not ok and "placa 1" in msg and "as outras placas continuam" in msg   # queda recente, só na placa 1
+    det.close()
+
+
+def test_troca_de_placas_pelo_administrador(duas_placas):
+    """O administrador troca as placas da IA: o detector novo já nasce na divisão certa (sem esperar o cache da
+    lista de placas), as leituras de placas acompanham e os processos que ficaram sem uso são encerrados."""
+    import time as _time
+
+    from app.ai import processo
+    from app.ai.processo import RemotePlateService
+
+    p0, p1, placas = duas_placas
+    img = _frame()
+    det = _detector()
+    plates = RemotePlateService()
+    assert len(det.engine._parts) == 2 and p0.state == p1.state == "ok"
+    assert plates.read(img, scan=True) == []
+
+    # De duas placas para uma: um processo só; os processos das placas são encerrados
+    placas[:] = [1]
+    det.close()
+    det = _detector()
+    unico = processo.process()
+    assert [x.p for x in det.engine._parts] == [unico] and unico.state == "ok"
+    assert p0.state == p1.state == "parado"
+    assert isinstance(det.detect(img), list) and plates.read(img, scan=True) == []
+    assert [x.device for x in processo.all_processes() if x.state != "parado"] == [None]
+
+    # De volta para duas, com a lista de placas ainda em cache (30 s): o detector relê o plano ao ser criado
+    placas[:] = [0, 1]
+    assert processo._group_cache[1] == [None] and _time.monotonic() - processo._group_cache[0] < 25
+    det.close()
+    det = _detector()
+    assert [x.p for x in det.engine._parts] == [p0, p1] and p0.state == p1.state == "ok"
+    # O processo único é encerrado se ficou sem modelos (na suíte completa, outros testes podem ter modelos nele)
+    assert unico.state == "parado" or unico.targets
+    assert isinstance(det.detect(img), list) and plates.read(img, scan=True) == []
     det.close()

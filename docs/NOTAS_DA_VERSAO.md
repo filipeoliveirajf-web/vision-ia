@@ -1,5 +1,27 @@
 # Notas da versão
 
+## 1.3.1 — dezembro de 2026
+
+Versão de correção sobre a 1.3.0, depois de uma revisão de prontidão para produção (análise estática do código,
+bibliotecas sem vulnerabilidades conhecidas, registros do servidor no Windows). Mesmo banco e mesma configuração.
+
+**Como atualizar:** execute o instalador completo `VisionIA-Servidor-Setup-1.3.1.exe` por cima da instalação (a
+partir de qualquer versão). Quem já está na 1.3.0 também pode usar o pacote de atualização offline (`.vupd`) gerado
+pelo fornecedor. O Vision IA Cliente das estações não mudou de função; atualize para manter a mesma versão.
+
+- **O Windows não suspende mais por inatividade com o servidor no ar.** Um computador suspenso para de gravar e de
+  atender as estações. Agora o servidor pede ao Windows para ficar acordado enquanto roda (aparece em *Painel do
+  servidor > Serviços internos > Suspensão do Windows*). Não impede a suspensão pedida por alguém (menu Iniciar, botão
+  de energia, tampa do notebook). `VMS_MANTER_ACORDADO=0` desliga.
+- **IA com duas ou mais placas de vídeo — correção.** Ao trocar as placas usadas pela IA em *Desempenho da IA*, o
+  detector novo podia ficar até 30 s decidindo pela lista antiga de placas: nascia num processo só (sem o isolamento
+  entre placas) e os processos das placas antigas ficavam abertos sem uso. Agora a divisão é relida na hora, as
+  leituras de placas acompanham a troca e os processos sem uso são encerrados. Servidores com uma placa, ou só com o
+  processador, não eram afetados.
+- **Registro do servidor mais limpo no Windows.** Cada conexão fechada de forma abrupta por uma estação (aba fechada,
+  rede que caiu) gerava um ERROR com rastreamento no registro, sem ser defeito. Não gera mais; os erros de verdade
+  continuam registrados.
+
 ## 1.3.0 — dezembro de 2026
 
 Versão da modernização (detalhes técnicos e testes de cada parte em [MODERNIZACAO.md](MODERNIZACAO.md)).

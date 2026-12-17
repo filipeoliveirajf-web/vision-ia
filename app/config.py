@@ -15,7 +15,7 @@ os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")  # ONNX Runtime sem telemetr
 # assim o número da placa escolhida no Desempenho da IA é o mesmo que o painel mostra
 os.environ.setdefault("CUDA_DEVICE_ORDER", "PCI_BUS_ID")
 
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 # Primeira versão com o runtime atual (Python 3.13 e as bibliotecas de requirements.lock). Uma atualização
 # offline (.vupd) não troca o Python nem as bibliotecas: só pode ir para instalações a partir desta versão.
 # Ao trocar o Python ou uma biblioteca, subir esta versão junto (as anteriores precisam do instalador completo).
@@ -115,6 +115,9 @@ LPR_GPU = os.environ.get("VMS_LPR_GPU", "auto")
 # Inferência num processo separado ("1", padrão): se a IA travar ou cair, só ela é reiniciada; o ao vivo e a
 # gravação não param. "0" roda no próprio servidor (como nas versões anteriores).
 AI_PROCESS = os.environ.get("VMS_IA_PROCESSO", "1") != "0"
+# No Windows, o servidor pede ao sistema para não suspender por inatividade enquanto está no ar ("1", padrão):
+# computador suspenso não grava. "0" deixa por conta do plano de energia do Windows.
+KEEP_AWAKE = os.environ.get("VMS_MANTER_ACORDADO", "1") != "0"
 # Com duas ou mais placas de vídeo: um processo de IA para cada placa ("1", padrão). Se o driver de uma placa
 # derrubar ou travar a IA, só o processo daquela placa reinicia; as outras continuam atendendo as câmeras.
 AI_PROCESS_PER_GPU = os.environ.get("VMS_IA_PROCESSO_POR_PLACA", "1") != "0"

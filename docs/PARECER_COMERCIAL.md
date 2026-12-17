@@ -75,6 +75,10 @@ itens, e nenhum deles é de programação:
 
 ## Riscos e limites (honestos)
 
+> **Situação na 1.3.1 (dezembro de 2026):** a assinatura de código está pronta na montagem e falta só o certificado
+> da empresa; o servidor foi testado com 128 câmeras por 60 minutos; o Serviço do Windows (início, parada em ordem e
+> volta) é testado a cada envio. Detalhes em [MODERNIZACAO.md](MODERNIZACAO.md). A tabela abaixo é a da 1.1.1.
+
 | Item | Risco | O que fazer |
 |---|---|---|
 | Instaladores sem assinatura | O Windows mostra "editor desconhecido" e antivírus podem bloquear | Comprar um certificado de assinatura de código (OV ou EV) em nome da empresa |

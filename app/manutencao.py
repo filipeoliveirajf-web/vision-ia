@@ -180,6 +180,12 @@ def start(stop: threading.Event):
     servicos.register_probe("processo_ia", "Processo de IA", _probe_ai_process,
                             description="Inferência fora do servidor: se cair ou travar, é reiniciada sozinha")
     servicos.register_probe("veiculos", "Identificação de veículos", _probe_vehicles)
+    if os.name == "nt":
+        from . import energia
+
+        servicos.register_probe("energia", "Suspensão do Windows", energia.probe,
+                                description="Computador suspenso não grava: o servidor pede ao Windows para não "
+                                            "suspender por inatividade enquanto está no ar")
     servicos.start_watchdog(stop)
     atualizacao.worker_started()
 
@@ -191,7 +197,7 @@ _net_last: dict = {}
 def _network() -> dict:
     import psutil
 
-    from . import server, tls
+    from . import server
 
     now = time.time()
     io_ = psutil.net_io_counters()

@@ -631,14 +631,15 @@ def all_processes() -> list[AIProcess]:
         return ([_process] if _process is not None else []) + [_processes[d] for d in sorted(_processes)]
 
 
-def group_devices() -> list:
-    """Placas que têm processo próprio: [None] (um processo só) ou a lista de placas do plano (duas ou mais)."""
+def group_devices(refresh: bool = False) -> list:
+    """Placas que têm processo próprio: [None] (um processo só) ou a lista de placas do plano (duas ou mais).
+    refresh=True relê o plano agora (ao criar um motor: o administrador pode ter acabado de trocar as placas)."""
     global _group_cache
     if not config.AI_PROCESS_PER_GPU:
         return [None]
     now = time.monotonic()
     ts, devs = _group_cache
-    if now - ts < GROUP_CACHE_S:
+    if not refresh and now - ts < GROUP_CACHE_S:
         return devs
     try:
         from .runtime import plan
@@ -653,6 +654,19 @@ def group_devices() -> list:
 
 def group() -> list[AIProcess]:
     return [process(d) for d in group_devices()]
+
+
+def prune():
+    """Encerra os processos de IA que ficaram sem função: placa que saiu da IA (ou o processo único, quando a IA
+    passou a ter um por placa) e sem nenhum modelo carregado. Chamado quando um motor é criado ou fechado."""
+    keep = set(group_devices())
+    for p in all_processes():
+        if p.device not in keep and not p.targets and p.state != "parado":
+            log.info("processo de IA%s sem uso depois da troca de placas: encerrando", p.label)
+            try:
+                p.shutdown()
+            except Exception:  # noqa: BLE001
+                log.exception("processo de IA%s: falha ao encerrar", p.label)
 
 
 def _first_ok(procs: list, fn, start: int = 0):
@@ -737,7 +751,7 @@ class RemoteEngine:
         self._lock = threading.Lock()
         self._rr = 0
         base = {"name": name, "outputs": outputs, "float32": float32, "max_batch": max_batch, "batched": batched}
-        groups = group_devices()
+        groups = group_devices(refresh=True)
         devs = list(dict.fromkeys(d for d in spec.devices if d is not None))
         if groups != [None] and len(devs) >= 2 and set(devs) <= set(groups):
             # Uma parte por placa, cada uma com a sua fatia das sessões e o seu processo
@@ -760,6 +774,7 @@ class RemoteEngine:
             p = process(d if groups != [None] and d in groups else (groups[0] if groups != [None] else None))
             self._parts = [_Part(p, p.load("engine", base | {"spec": spec, "workers": self.workers}))]
         self._closed = False
+        prune()
 
     @property
     def _p(self) -> AIProcess:
@@ -826,8 +841,9 @@ class RemoteEngine:
     def close(self):
         if not getattr(self, "_closed", False):
             self._closed = True
-            for x in self._parts:
+            for x in getattr(self, "_parts", []):
                 x.p.unload(x.t.tid)
+            prune()
 
 
 class RemotePlateService:
@@ -835,7 +851,6 @@ class RemotePlateService:
     cada placa tem os seus leitores e as leituras se revezam entre as que estiverem em ordem."""
 
     def __init__(self):
-        self._procs = group()
         self._rr = itertools.count()
         self._provider = ""
         started = 0
@@ -848,6 +863,12 @@ class RemotePlateService:
                     raise
         if not started:
             raise IAIndisponivel("nenhum processo de IA disponível para a leitura de placas")
+
+    @property
+    def _procs(self) -> list[AIProcess]:
+        # Lido a cada uso: se o administrador trocar as placas, as leituras passam para os processos novos (cada
+        # processo carrega os leitores no primeiro pedido)
+        return group()
 
     @property
     def provider(self) -> str:

@@ -42,8 +42,30 @@ def _face_startup():
         log.exception("Vision Face: atualização dos dados biométricos")
 
 
+def quiet_disconnects(loop) -> None:
+    """Conexão fechada de forma abrupta pela estação (aba fechada, rede que caiu) não é erro do servidor.
+
+    No Windows o asyncio registra cada uma como ERROR com rastreamento (`ConnectionResetError` em
+    `_call_connection_lost`), o que enche o registro e parece defeito. Aqui elas viram uma linha de depuração; qualquer
+    outro erro do laço de eventos continua sendo registrado como antes."""
+    previous = loop.get_exception_handler()
+
+    def handler(lp, context):
+        exc = context.get("exception")
+        if isinstance(exc, (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
+            log.debug("conexão encerrada pela estação: %s", exc)
+            return
+        if previous is not None:
+            previous(lp, context)
+        else:
+            lp.default_exception_handler(context)
+
+    loop.set_exception_handler(handler)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    quiet_disconnects(asyncio.get_running_loop())
     from . import winjob
     winjob.mark_children()           # FFmpeg e processo de IA levam a marca deste servidor (limpeza depois de queda)
     db.init()
@@ -65,11 +87,14 @@ async def lifespan(app: FastAPI):
     from . import manutencao, saude
     saude.set_provider(_health_provider)
     manutencao.start(_stop)  # liga e vigia os serviços internos (gravação, saúde, backup, descoberta)
+    from . import energia
+    energia.start()          # Windows: não suspender por inatividade enquanto o servidor grava
     threading.Thread(target=_face_startup, daemon=True, name="face-migracao").start()
     yield
     from .face.pipeline import pipeline as face_pipeline
     face_pipeline.stop()
     _stop.set()
+    energia.stop()
     manager.stop_all()
     from .ai import processo
     processo.shutdown()  # encerra o processo de IA separado (se estiver rodando)

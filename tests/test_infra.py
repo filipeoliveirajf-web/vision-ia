@@ -101,3 +101,67 @@ def test_ffmpeg_lgpl_real_gera_amostra_e_exporta(tmp_path, monkeypatch):
     assert r.returncode == 0 and out.stat().st_size > 10000
     r = subprocess.run(compat.command(s), capture_output=True)
     assert r.returncode == 0 and len(r.stdout) > 10000
+
+
+def test_conexao_fechada_pela_estacao_nao_vira_erro_no_registro(caplog):
+    """No Windows, cada conexão fechada de forma abrupta pela estação virava um ERROR com rastreamento no registro
+    do servidor. Não é erro do servidor: vira depuração. Os outros erros do laço de eventos continuam registrados."""
+    import asyncio
+    import logging
+
+    from app.main import quiet_disconnects
+
+    loop = asyncio.new_event_loop()
+    try:
+        quiet_disconnects(loop)
+        with caplog.at_level(logging.DEBUG):
+            for exc in (ConnectionResetError(10054, "fechada pela estação"), ConnectionAbortedError(), BrokenPipeError()):
+                loop.call_exception_handler({"message": "Exception in callback _call_connection_lost()", "exception": exc})
+            assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+            assert sum("conexão encerrada pela estação" in r.getMessage() for r in caplog.records) == 3
+            loop.call_exception_handler({"message": "erro de verdade", "exception": ValueError("x")})
+            erros = [r for r in caplog.records if r.levelno >= logging.ERROR]
+            assert len(erros) == 1 and "erro de verdade" in erros[0].getMessage()
+    finally:
+        loop.close()
+
+
+def test_servidor_pede_ao_windows_para_nao_suspender(monkeypatch):
+    """Enquanto o servidor está no ar, a suspensão por inatividade fica bloqueada; ao parar, o pedido é desfeito."""
+    from app import config, energia
+
+    class Kernel32:
+        def __init__(self, resposta):
+            self.resposta, self.pedidos = resposta, []
+
+        def SetThreadExecutionState(self, flags):  # noqa: N802 - nome da função do Windows
+            self.pedidos.append(flags)
+            return self.resposta
+
+    monkeypatch.setattr(config, "KEEP_AWAKE", True)
+    assert energia.start() is False                      # fora do Windows não faz nada
+    k = Kernel32(energia.ES_CONTINUOUS)
+    try:
+        assert energia.start(k) is True
+        for _ in range(100):
+            if energia._state["ativo"]:
+                break
+            __import__("time").sleep(0.02)
+        assert k.pedidos == [energia.ES_CONTINUOUS | energia.ES_SYSTEM_REQUIRED]
+        ok, texto = energia.probe()
+        assert ok and texto.startswith("bloqueada")
+    finally:
+        energia.stop()
+    assert k.pedidos[-1] == energia.ES_CONTINUOUS and not energia._state["ativo"]   # pedido desfeito
+    # O Windows recusou: o servidor segue e o painel avisa
+    recusado = Kernel32(0)
+    try:
+        energia.start(recusado)
+        energia._thread.join(5)
+        ok, texto = energia.probe()
+        assert not ok and "plano de energia" in texto
+    finally:
+        energia.stop()
+    monkeypatch.setattr(config, "KEEP_AWAKE", False)
+    ok, texto = energia.probe()
+    assert ok and "VMS_MANTER_ACORDADO=0" in texto

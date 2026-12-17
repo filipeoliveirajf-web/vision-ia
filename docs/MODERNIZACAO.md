@@ -880,3 +880,40 @@ Testes: `tests/test_https.py::test_backup_com_certificado_da_empresa_avisa_na_re
 - o H.265 no vídeo direto depende da decodificação por hardware da estação;
 - o Cliente WebView2 só é testado na CI do Windows;
 - a temperatura da placa de vídeo só é lida na NVIDIA.
+
+## Versão 1.3.1 — revisão de prontidão para produção (17/12/2026)
+
+Depois da 1.3.0 publicada, o código passou por uma varredura para uso em produção.
+
+**O que foi verificado:**
+
+- Análise estática de `app/`, `scripts/` e `vision_ia.py` (pyflakes e regras de defeitos do ruff): nenhum nome
+  indefinido nem defeito real. Sobrou um `import` sem uso, removido.
+- Vulnerabilidades conhecidas nas bibliotecas fixadas (`pip-audit` em `requirements.lock` e
+  `installer/requirements-windows.lock`): nenhuma.
+- Sintaxe dos 17 arquivos JavaScript da interface.
+- Funcionalidades simuladas ou incompletas (`TODO`, "em breve", "simulado") no servidor e na interface: nenhuma.
+- Cabeçalhos de segurança, cookie de sessão e bloqueio de tentativas de login: já estavam em ordem.
+- Registro do servidor na CI do Windows, linha a linha, à procura de erros e avisos inesperados.
+
+**O que foi corrigido:**
+
+- **Troca de placas com um processo de IA por placa.** A lista de placas com processo próprio fica em cache por 30 s.
+  O detector é recriado na hora em que o administrador troca as placas, e decidia pela lista antiga. Efeitos: o
+  detector novo nascia num processo só, sem o isolamento entre placas, e os processos das placas antigas ficavam
+  abertos sem uso. Agora:
+  - criar um motor relê o plano (`group_devices(refresh=True)`);
+  - a leitura de placas consulta os processos a cada uso;
+  - `processo.prune()` encerra o processo que ficou sem placa e sem modelos.
+
+  Teste: `tests/test_processo_ia.py::test_troca_de_placas_pelo_administrador` (duas placas → uma → duas, com o cache
+  ainda válido).
+- **Ruído no registro do Windows.** O asyncio registrava como ERROR, com rastreamento, cada conexão fechada de forma
+  abrupta pela estação (`ConnectionResetError` em `_call_connection_lost`). Apareceu duas vezes no registro da CI.
+  `main.quiet_disconnects` registra essas quedas como depuração e deixa os demais erros como estavam. Teste em
+  `tests/test_infra.py`.
+- **Suspensão do Windows por inatividade.** Nada impedia o Windows de suspender um servidor montado num computador
+  comum, e suspenso ele não grava. `app/energia.py` faz o pedido `ES_SYSTEM_REQUIRED` enquanto o servidor roda e o
+  desfaz ao parar (`VMS_MANTER_ACORDADO`, padrão `1`). O painel mostra o item *Suspensão do Windows*. Teste em
+  `tests/test_infra.py`; na CI do Windows, o painel precisa mostrar o item em ordem e o passo imprime o
+  `powercfg /requests`.
