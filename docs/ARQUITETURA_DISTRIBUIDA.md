@@ -219,10 +219,10 @@ hardware deles; depois da D2 já recebe todos os alertas mesmo com internet inst
 
 1. **Onde a Central roda**: decidido — **Windows** (PostgreSQL para Windows; sem Redis/NATS até precisar de mais
    de uma instância).
-2. **Quem é dono das instalações**: uma empresa com vários sites, ou você (integrador) gerenciando sites de vários
-   clientes na mesma central. Ainda em aberto. Enquanto isso, cada instalação tem um campo opcional **Cliente**
-   (só informativo); a separação de acesso por cliente, se for o caso, entra na D7 junto com usuários e permissões
-   centrais. O servidor local continua em modo de empresa única de qualquer jeito.
+2. **Quem é dono das instalações**: decidido — **uma empresa só** com vários locais (não integrador com vários
+   clientes na mesma central). Todos os usuários da Central são da mesma empresa e o acesso é separado por
+   instalação (como na D6); a D7 não cria separação por cliente. O campo opcional **Cliente** das instalações
+   continua existindo, só informativo. O servidor local continua em modo de empresa única.
 
 ## 7. Andamento
 
@@ -645,4 +645,4 @@ um local fora do ar, servidor inacessível com "Abrir servidor").
 **Limites desta etapa:** a credencial vai no endereço (o vídeo do navegador não leva cabeçalhos): ela é curta, só
 de leitura e de um servidor; os registros de acesso do servidor a mostram. Gravações do gravador (DVR/NVR) não
 entram na tela da Central nesta etapa (só os trechos gravados pelo Vision IA). A decisão "uma empresa ou
-integrador" (seção 6) continua em aberto e não muda esta etapa.
+integrador" (seção 6), tomada depois desta etapa (uma empresa só), não muda o que ela entrega.
