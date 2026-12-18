@@ -511,11 +511,18 @@ def test_cliente_sem_certificado_da_central_e_recusado(dois_servidores):
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
+    # No TLS 1.3 o cliente só fica sabendo da recusa depois do aperto de mão: ou dá erro, ou a conexão fecha sem
+    # resposta. Nos dois casos, nada passa; e o servidor de IA anota a recusa.
     with socket.create_connection(("127.0.0.1", ia.porta_ia), timeout=5) as s:
-        with pytest.raises((ssl.SSLError, ConnectionError, OSError)):
+        try:
             with ctx.wrap_socket(s) as t:
                 t.sendall(b"\x00" * 8)
-                assert t.recv(10) == b""   # sem certificado de cliente: o servidor de IA fecha
+                resposta = t.recv(10)
+        except (ssl.SSLError, ConnectionError, OSError):
+            resposta = b""
+    assert resposta == b""
+    st, d = ia.api("GET", "/api/funcoes")
+    assert st == 200 and any(r["motivo"].startswith("TLS:") for r in d["servidor_ia"]["recusas"]), d["servidor_ia"]
 
 
 @precisa_modelo
