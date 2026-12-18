@@ -212,6 +212,20 @@ class TesteBackupIn(BaseModel):
     senha: str | None = Field(None, max_length=200)     # None: a senha guardada
 
 
+class BackupServidoresIn(BaseModel):
+    ativo: bool
+    hora: str
+    manter: int
+    senha: str | None = Field(None, max_length=200)     # None: mantém a guardada; "": cada servidor usa a dele
+
+
+class ConfigServidoresIn(BaseModel):
+    """Configuração dos servidores (D7). Campo vazio (null): não é gerenciado neste nível."""
+    backup: BackupServidoresIn | None = None
+    exigir_https: bool | None = None
+    capturas_por_min: int | None = None
+
+
 class ConfigIn(BaseModel):
     nome: str | None = Field(None, max_length=80)
     endereco_publico: str | None = Field(None, max_length=200)
@@ -1064,6 +1078,37 @@ def criar_app(central: Central) -> FastAPI:
             raise HTTPException(404, "Backup não encontrado") from None
         central.operacao(u["usuario"], "backup da Central baixado", nome, None, ip_de(request))
         return FileResponse(arq, filename=nome, media_type="application/octet-stream")
+
+    # ------------------------------------------------------------------ configuração dos servidores (D7)
+    @app.get("/api/config-servidores")
+    def config_servidores(_=Depends(admin)):
+        return central.configuracoes.situacao()
+
+    @app.put("/api/config-servidores/{escopo}")
+    def config_servidores_salvar(escopo: str, body: ConfigServidoresIn, request: Request, u=Depends(admin)):
+        from .configuracoes import ErroConfig
+
+        try:
+            r = central.configuracoes.salvar(escopo, body.model_dump(), u["usuario"])
+        except ErroConfig as e:
+            raise HTTPException(400, str(e)) from None
+        alvo = "todos os servidores" if r["escopo"] == "global" else (banco.um(
+            "SELECT nome FROM instalacoes WHERE uid = %s", (r["escopo"],)) or {}).get("nome", r["escopo"])
+        det = body.model_dump()
+        if det.get("backup"):
+            det["backup"]["senha"] = None if det["backup"]["senha"] is None else bool(det["backup"]["senha"])
+        central.operacao(u["usuario"], "configuração dos servidores alterada", alvo,
+                         {**det, "enviada_a": r["enviados"]}, ip_de(request))
+        return r
+
+    @app.post("/api/config-servidores/{uid}/reenviar")
+    def config_servidores_reenviar(uid: uuid.UUID, request: Request, u=Depends(admin)):
+        r = banco.um("SELECT nome, revogado FROM servidores WHERE uid = %s", (uid,))
+        if not r or r["revogado"]:
+            raise HTTPException(404, "Servidor não encontrado")
+        n = central.configuracoes.reenviar(str(uid), u["usuario"])
+        central.operacao(u["usuario"], "configuração reenviada", r["nome"], None, ip_de(request))
+        return {"enviados": n, "online": central.online(str(uid))}
 
     # ------------------------------------------------------------------ operação (D6: operador multi-servidor)
     def _erro_op(e: ErroOperador):

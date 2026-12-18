@@ -36,7 +36,10 @@ _last_flush = 0.0
 
 def policy() -> dict:
     s = desempenho.get()
-    return {"per_minute": int(s.get("capture_per_min", 6)), "priority_factor": PRIORITY_FACTOR}
+    from . import config_central
+
+    return {"per_minute": int(s.get("capture_per_min", 6)), "priority_factor": PRIORITY_FACTOR,
+            "central": "capturas_por_min" in config_central.gerenciadas()}
 
 
 def allow(camera_id: int, origin: str, priority: bool = False) -> bool:

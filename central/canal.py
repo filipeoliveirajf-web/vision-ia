@@ -124,9 +124,10 @@ class Servico(rpc.AgenteServicer):
     def _enviar_pendentes(self, sessao: Sessao) -> None:
         try:
             for c in self.central.comandos_pendentes(sessao.uid):
-                sessao.enviar(pb.MensagemCentral(comando=pb.Comando(
-                    id=str(c["id"]), tipo=c["tipo"],
-                    json=json.dumps(self.central.distribuicao.para_envio(c["tipo"], c["dados"] or {})))))
+                dados = self.central.distribuicao.para_envio(c["tipo"], c["dados"] or {})
+                dados = self.central.configuracoes.para_envio(c["tipo"], dados)
+                sessao.enviar(pb.MensagemCentral(comando=pb.Comando(id=str(c["id"]), tipo=c["tipo"],
+                                                                     json=json.dumps(dados))))
                 self.central.comando_enviado(str(c["id"]))
         except Exception:  # noqa: BLE001
             log.exception("comandos pendentes de %s", sessao.uid)

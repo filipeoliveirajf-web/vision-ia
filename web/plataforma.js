@@ -591,6 +591,7 @@ routes["servidores"] = async () => {
     if (cap.top_cameras?.length) p2.append(h(`<div class="muted" style="font-size:12px;margin-top:8px">Câmeras que mais geram fotos: ${cap.top_cameras.slice(0, 5).map((c) => `${esc(c.camera)} (${c.saved})`).join(", ")}</div>`));
     p2.append(h(`<div class="row-actions" style="margin-top:12px;align-items:center"><label class="muted" style="font-size:13px">Limite: fotos por minuto por câmera e origem (0 = sem limite; eventos de prioridade alta têm ${cap.policy.priority_factor}x)</label>
       <input id="cap-lim" type="number" min="0" max="600" value="${cap.policy.per_minute}" style="width:80px" ${can("settings.manage") ? "" : "disabled"}>
+      ${cap.policy.central ? '<span class="badge" title="A Central de Infraestrutura define este limite: uma mudança aqui vale até a próxima configuração enviada por ela">definido pela Central</span>' : ""}
       ${can("settings.manage") ? '<button class="btn" id="cap-save">Salvar</button>' : ""}</div>`));
     g.append(p1, p2);
     paintIcons(el);

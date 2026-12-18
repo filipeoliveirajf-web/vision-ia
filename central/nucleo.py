@@ -82,6 +82,9 @@ class Central:
         from .seguranca import Seguranca
 
         self.seguranca = Seguranca(self)
+        from .configuracoes import Configuracoes
+
+        self.configuracoes = Configuracoes(self)
 
     # ------------------------------------------------------------------ configuração
     def config(self, chave: str, padrao: str = "") -> str:
@@ -500,6 +503,10 @@ class Central:
                 self.licencas.comando_concluido(uid, cid, ok, detalhe, resultado or {})
             except Exception:  # noqa: BLE001
                 log.exception("resposta do comando de licença %s", cid)
+            try:
+                self.configuracoes.comando_concluido(uid, cid, ok, detalhe, resultado or {})
+            except Exception:  # noqa: BLE001
+                log.exception("resposta do comando de configuração %s", cid)
 
     # ------------------------------------------------------------------ manutenção
     def manutencao(self) -> None:
@@ -535,6 +542,10 @@ def iniciar_lacos(central: Central, parar: threading.Event) -> list[threading.Th
                 central.seguranca.vigiar()   # backup automático no horário (em outra thread)
             except Exception:  # noqa: BLE001
                 log.exception("agenda do backup")
+            try:
+                central.configuracoes.vigiar()   # configuração dos servidores a quem ainda não tem
+            except Exception:  # noqa: BLE001
+                log.exception("configuração dos servidores")
 
     def manut():
         proxima = 0.0

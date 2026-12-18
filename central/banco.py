@@ -339,6 +339,24 @@ MIGRACOES: list[str] = [
     ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS mfa_passo BIGINT NOT NULL DEFAULT 0;
     ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS mfa_recuperacao TEXT[] NOT NULL DEFAULT '{}';
     """,
+    # 7 — D7: configurações dos servidores definidas na Central (padrão e por instalação) e o que cada um aplicou
+    """
+    CREATE TABLE IF NOT EXISTS config_servidores (
+        escopo TEXT PRIMARY KEY,                    -- 'global' ou o uid da instalação
+        dados JSONB NOT NULL DEFAULT '{}',          -- só as chaves gerenciadas neste nível
+        alterado TIMESTAMPTZ NOT NULL DEFAULT now(),
+        alterado_por TEXT NOT NULL DEFAULT ''
+    );
+    CREATE TABLE IF NOT EXISTS config_aplicada (
+        servidor_uid UUID PRIMARY KEY REFERENCES servidores(uid) ON DELETE CASCADE,
+        hash_enviado TEXT NOT NULL DEFAULT '',      -- resumo da última configuração mandada
+        cmd UUID,
+        enviado TIMESTAMPTZ,
+        hash_aplicado TEXT NOT NULL DEFAULT '',     -- resumo que o servidor confirmou ter aplicado
+        aplicado_em TIMESTAMPTZ,
+        erro TEXT NOT NULL DEFAULT ''
+    );
+    """,
 ]
 
 # Tabelas particionadas por mês (retenção em config: RETENCAO_*_DIAS)

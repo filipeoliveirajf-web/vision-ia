@@ -26,7 +26,7 @@ from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from . import atualizacao, auditoria, config, db, events, saude, servicos
+from . import atualizacao, auditoria, config, config_central, db, events, saude, servicos
 from .acesso import need
 
 log = logging.getLogger("vms.manutencao")
@@ -245,6 +245,7 @@ def https_state() -> dict:
     return {"https": on, "https_modo": mode, "https_porta": tls.ACTIVE.get("https_port"),
             "certificado_sha256": tls.pretty(tls.ACTIVE.get("sha256")),
             "certificado_proprio": bool(os.environ.get("VMS_TLS_CERT")), "exigir_https": tls.required(),
+            "exigir_https_central": "exigir_https" in config_central.gerenciadas(),
             "porta_principal_https": mode == "https", "aviso": aviso}
 
 
@@ -312,6 +313,7 @@ def backup_status() -> dict:
             drill_problem = f"O último teste de restauração bem-sucedido tem {int((time.time() - ok_ts) // 86400)} dias."
     cfg = {k: v for k, v in cfg.items() if k != "senha_cifrada"}
     cfg["com_senha"] = bool(_get(BACKUP_KEY, DEFAULT_BACKUP).get("senha_cifrada"))
+    cfg["central"] = "backup" in config_central.gerenciadas()   # D7: horário, quantidade e senha vêm da Central
     return {"config": cfg, "ultimo": last or None, "idade_horas": round(age, 1) if age is not None else None, "problema": problem,
             "restauracao_teste": drill, "restauracao_problema": drill_problem}
 

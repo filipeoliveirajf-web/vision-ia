@@ -236,6 +236,7 @@ const TELAS = {
   licenciamento: { titulo: 'Licenciamento', sub: 'Licença de central e a cota de cada servidor', render: telaLicenciamento },
   usuarios: { titulo: 'Usuários', sub: 'Quem pode entrar na Central', render: telaUsuarios, admin: true },
   seguranca: { titulo: 'Segurança', sub: 'Verificação em duas etapas e backup cifrado da Central', render: telaSeguranca, admin: true, atualizar: false },
+  configservidores: { titulo: 'Configuração dos servidores', sub: 'Backup, HTTPS e capturas definidos aqui chegam a cada servidor (os desligados recebem quando voltarem)', render: telaConfigServidores, admin: true, atualizar: false },
   config: { titulo: 'Configurações', sub: 'Nome, endereço e certificados da Central', render: telaConfig },
   // operação (D6): o operador só vê estas; o administrador vê também
   aovivo: { titulo: 'Ao vivo', sub: 'Câmeras das instalações que você acompanha, direto do local', render: telaAoVivo, op: true, atualizar: false },
@@ -1138,6 +1139,108 @@ async function telaSeguranca() {
         'Para restaurar de verdade (em outra máquina, por exemplo): instale a Central e use o atalho ',
         h('strong', {}, 'Restaurar backup da Vision IA Central'), ' do menu Iniciar (ele para o serviço, pede o arquivo e a senha do backup e inicia de novo).')),
     cartaoTeste);
+}
+
+// ---------------- configuração dos servidores (D7)
+const CFG_ESTADO = { aplicada: ['aplicada', 'ok'], pendente: ['a caminho', 'warn'], erro: ['recusada', 'danger'], sem: ['nada definido', ''] };
+const CFG_CHAVE = { backup: 'backup', exigir_https: 'HTTPS', capturas_por_min: 'capturas' };
+
+function formConfigServidores(escopo, dados, herda) {
+  const solto = herda ? 'Usar o padrão' : 'Não gerenciar (cada servidor decide)';
+  const erro = h('p', { class: 'error' });
+  const b = dados.backup || {};
+  const bModo = h('select', {}, h('option', { value: '' }, solto), h('option', { value: 'sim', selected: !!dados.backup }, 'Definir aqui'));
+  const bAtivo = h('input', { type: 'checkbox', checked: dados.backup ? b.ativo : true });
+  const bHora = h('input', { type: 'time', value: b.hora || '03:30' });
+  const bManter = h('input', { type: 'number', min: 1, max: 365, value: b.manter || 14 });
+  const bSenha = h('input', { type: 'password', minlength: 12, autocomplete: 'new-password',
+    placeholder: b.senha_definida ? 'deixe em branco para manter a atual' : 'vazia: cada servidor usa a própria senha' });
+  const bTirar = h('input', { type: 'checkbox' });
+  const bCampos = h('div', {},
+    h('label', { class: 'op-check' }, bAtivo, 'Backup automático todos os dias'),
+    h('div', { class: 'vc-linha' }, h('label', {}, 'Horário', bHora), h('label', {}, 'Guardar os últimos', bManter)),
+    h('label', {}, b.senha_definida ? 'Nova senha do backup dos servidores' : 'Senha do backup dos servidores (opcional)', bSenha),
+    b.senha_definida && h('label', { class: 'op-check' }, bTirar, 'Tirar a senha definida aqui (cada servidor volta a usar a própria)'),
+    h('p', { class: 'muted' }, 'A pasta de destino continua a de cada servidor. Com senha, o backup do servidor vai inteiro cifrado.'));
+  const mostrarB = () => bCampos.classList.toggle('hidden', !bModo.value);
+  bModo.onchange = mostrarB; mostrarB();
+
+  const https = h('select', {}, h('option', { value: '' }, solto),
+    h('option', { value: 'sim', selected: dados.exigir_https === true }, 'Exigir HTTPS (recusar HTTP vindo da rede)'),
+    h('option', { value: 'nao', selected: dados.exigir_https === false }, 'Aceitar HTTP e HTTPS'));
+  const capModo = h('select', {}, h('option', { value: '' }, solto), h('option', { value: 'sim', selected: dados.capturas_por_min != null }, 'Definir aqui'));
+  const cap = h('input', { type: 'number', min: 0, max: 600, value: dados.capturas_por_min ?? 6 });
+  const mostrarC = () => cap.classList.toggle('hidden', !capModo.value);
+  capModo.onchange = mostrarC; mostrarC();
+
+  const salvar = h('button', { class: 'primary', type: 'submit' }, 'Salvar e enviar aos servidores');
+  const form = h('form', { class: 'vc-form' },
+    h('h4', {}, 'Backup dos servidores'), h('label', {}, 'Gerenciar', bModo), bCampos,
+    h('h4', {}, 'Acesso pelo navegador'), h('label', {}, 'HTTPS', https),
+    h('h4', {}, 'Capturas'), h('label', {}, 'Fotos por minuto, por câmera (0 = sem limite)', h('div', { class: 'vc-linha' }, capModo, cap)),
+    h('div', { class: 'vc-acoes' }, salvar), erro);
+  form.addEventListener('submit', async e => {
+    e.preventDefault(); erro.textContent = '';
+    if (bSenha.value && bSenha.value.length < 12) { erro.textContent = 'A senha do backup precisa de pelo menos 12 caracteres'; return; }
+    const body = {
+      backup: bModo.value ? { ativo: bAtivo.checked, hora: bHora.value, manter: Number(bManter.value),
+        senha: bTirar.checked ? '' : (bSenha.value || null) } : null,
+      exigir_https: https.value ? https.value === 'sim' : null,
+      capturas_por_min: capModo.value ? Number(cap.value) : null,
+    };
+    salvar.disabled = true;
+    try {
+      const r = await api(`/api/config-servidores/${encodeURIComponent(escopo)}`, { method: 'PUT', body });
+      aviso(r.enviados ? `Configuração salva e enviada a ${r.enviados} servidor${r.enviados > 1 ? 'es' : ''}` : 'Configuração salva');
+      navegar();
+    } catch (err) { erro.textContent = err.message; } finally { salvar.disabled = false; }
+  });
+  return form;
+}
+
+let cfgInstalacao = '';
+async function telaConfigServidores() {
+  const s = await api('/api/config-servidores');
+  const alterado = e => (e.alterado ? h('p', { class: 'muted' }, `Alterado ${ha(e.alterado)} por ${e.alterado_por || '—'}.`) : null);
+
+  const insts = s.instalacoes;
+  if (!insts.some(i => i.uid === cfgInstalacao)) cfgInstalacao = insts[0]?.uid || '';
+  const escolha = h('select', {}, insts.map(i => h('option', { value: i.uid, selected: i.uid === cfgInstalacao },
+    i.nome + (Object.keys(i.dados).length ? ' (com ajustes)' : ''))));
+  escolha.onchange = () => { cfgInstalacao = escolha.value; navegar(); };
+  const inst = insts.find(i => i.uid === cfgInstalacao);
+
+  const reenviar = async (srv, botao) => {
+    botao.disabled = true;
+    try { const r = await api(`/api/config-servidores/${srv.uid}/reenviar`, { method: 'POST' }); aviso(r.online ? 'Reenviada' : 'Reenviada: chega quando o servidor voltar'); }
+    catch (err) { aviso(err.message, 'danger'); }
+    navegar();
+  };
+  const linhas = s.servidores.map(x => {
+    const [txt, cls] = CFG_ESTADO[x.estado] || [x.estado, ''];
+    let det = '';
+    if (x.estado === 'aplicada') det = `aplicada ${ha(x.aplicado_em)}`;
+    else if (x.estado === 'pendente') det = x.online ? 'enviada agora' : 'servidor fora do ar: recebe quando voltar';
+    else if (x.estado === 'erro') det = x.erro;
+    const bt = (x.estado === 'erro' || x.estado === 'pendente') ? h('button', { class: 'vc-mini' }, 'Reenviar') : null;
+    if (bt) bt.onclick = () => reenviar(x, bt);
+    return h('tr', {}, h('td', {}, x.nome || x.uid.slice(0, 8)), h('td', {}, x.instalacao), h('td', { class: 'muted' }, x.versao || '—'),
+      h('td', {}, h('span', { class: `badge ${cls}` }, txt), ' ', h('span', { class: 'muted' }, det)),
+      h('td', { class: 'muted' }, x.chaves.map(k => CFG_CHAVE[k] || k).join(', ') || '—'), h('td', {}, bt));
+  });
+  const tabela = linhas.length
+    ? h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Servidor'), h('th', {}, 'Instalação'),
+      h('th', {}, 'Versão'), h('th', {}, 'Situação'), h('th', {}, 'Definido'), h('th', {}, ''))), h('tbody', {}, linhas)))
+    : h('p', { class: 'empty' }, 'Nenhum servidor registrado ainda.');
+
+  return h('div', { class: 'vc-pagina' },
+    h('div', { class: 'card' }, h('h3', {}, 'Situação nos servidores'), tabela,
+      h('p', { class: 'muted' }, 'Cada servidor confirma o que aplicou. Quem está fora do ar recebe ao voltar; o que um servidor recusar ',
+        '(versão antiga, por exemplo) fica marcado aqui e só é mandado de novo pelo botão Reenviar.')),
+    h('div', { class: 'card' }, h('h3', {}, 'Padrão para todos os servidores'), alterado(s.global), formConfigServidores('global', s.global.dados, false)),
+    inst && h('div', { class: 'card' }, h('div', { class: 'toolbar' }, h('h3', {}, 'Ajustes de uma instalação'), escolha),
+      h('p', { class: 'muted' }, 'O que for definido aqui vale só para os servidores desta instalação, no lugar do padrão.'),
+      alterado(inst), formConfigServidores(inst.uid, inst.dados, true)));
 }
 
 // ---------------- licenciamento (D5)
