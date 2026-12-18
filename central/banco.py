@@ -322,6 +322,16 @@ MIGRACOES: list[str] = [
         PRIMARY KEY (servidor_uid, seq)
     );
     """,
+    # 5 — D6: operador multi-servidor (operadores presos a instalações, endereço do vídeo direto, foto do evento)
+    """
+    ALTER TABLE usuarios DROP CONSTRAINT IF EXISTS usuarios_papel_check;
+    ALTER TABLE usuarios ADD CONSTRAINT usuarios_papel_check CHECK (papel IN ('admin', 'leitura', 'operador'));
+    ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS instalacoes UUID[];   -- operador: instalações que vê (NULL = todas)
+    ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS permissoes TEXT[] NOT NULL DEFAULT '{}';  -- gravacoes, eventos, ...
+    -- como as estações dos operadores chegam ao servidor para o vídeo direto (vazio = endereço do inventário)
+    ALTER TABLE servidores ADD COLUMN IF NOT EXISTS endereco_operadores TEXT NOT NULL DEFAULT '';
+    ALTER TABLE eventos ADD COLUMN IF NOT EXISTS foto TEXT NOT NULL DEFAULT '';
+    """,
 ]
 
 # Tabelas particionadas por mês (retenção em config: RETENCAO_*_DIAS)

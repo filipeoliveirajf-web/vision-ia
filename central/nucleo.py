@@ -76,6 +76,9 @@ class Central:
         from .licencas import Licenciamento
 
         self.licencas = Licenciamento(self)
+        from .operadores import Operadores
+
+        self.operadores = Operadores(self)
 
     # ------------------------------------------------------------------ configuração
     def config(self, chave: str, padrao: str = "") -> str:
@@ -351,9 +354,10 @@ class Central:
         r = c.execute("""
             INSERT INTO eventos (uid, ts, servidor_uid, instalacao_uid, id_local, camera_uid, camera_nome, tipo,
                                  tipo_nome, titulo, categoria, prioridade, situacao, atendido_por, validacao, tem_foto,
-                                 dados, seq_origem)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                                 dados, seq_origem, foto)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
             ON CONFLICT (uid, ts) DO UPDATE SET camera_nome = excluded.camera_nome, titulo = excluded.titulo,
+                foto = excluded.foto,
                 prioridade = excluded.prioridade, situacao = excluded.situacao, atendido_por = excluded.atendido_por,
                 validacao = excluded.validacao, dados = excluded.dados, seq_origem = excluded.seq_origem,
                 alterado = now()
@@ -365,7 +369,7 @@ class Central:
             RETURNING (alterado IS NULL) AS novo
         """, (u, ts, uid, inst, e.id_local, e.camera_uid[:64], e.camera_nome[:200], e.tipo[:64], e.tipo_nome[:200],
               e.titulo[:300], e.categoria[:40], e.prioridade[:20], e.situacao[:30], e.atendido_por[:120],
-              e.validacao[:30], e.tem_foto, jsonb(_json_seguro(e.json_dados)), seq)).fetchone()
+              e.validacao[:30], e.tem_foto, jsonb(_json_seguro(e.json_dados)), seq, e.foto[:200])).fetchone()
         if not r:
             return "repetidos"
         return "novos" if r["novo"] else "alterados"
@@ -486,6 +490,7 @@ class Central:
         n = self.banco.executar("UPDATE comandos SET concluido_em = now(), ok = %s, detalhe = %s, resultado = %s "
                                 "WHERE id = %s AND servidor_uid = %s AND concluido_em IS NULL",
                                 (ok, detalhe[:500], jsonb(resultado) if resultado else None, cid, uid))
+        self.operadores.comando_concluido(cid)   # busca do operador esperando esta resposta
         if n:   # o servidor pode responder duas vezes (comando reenviado): só a primeira resposta conta
             self.distribuicao.comando_concluido(uid, cid, ok, detalhe, resultado or {})
             try:

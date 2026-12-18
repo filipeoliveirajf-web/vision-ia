@@ -164,7 +164,7 @@ def montar_lote(itens: list[dict], pb):
                 titulo=e["title"] or "", categoria=e.get("category") or "", prioridade=e.get("priority") or "",
                 situacao=e.get("status") or "", atendido_por=e.get("assigned_to") or e.get("ack_by") or "",
                 validacao=e.get("validation") or "", tem_foto=bool(e.get("snapshot")),
-                json_dados=_json(e.get("data") or "{}"))))
+                foto=(e.get("snapshot") or "")[:200], json_dados=_json(e.get("data") or "{}"))))
         elif i["tipo"] == "auditoria":
             a = auditoria.get(i["ref_id"])
             if not a:

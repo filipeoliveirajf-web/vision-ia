@@ -186,6 +186,7 @@ message Evento {
   string validacao = 13;
   bool tem_foto = 14;            // a foto fica no servidor local
   string json_dados = 15;
+  string foto = 16;              // D6: caminho da foto no servidor (a tela da Central busca com a credencial)
 }
 
 message RegistroAuditoria {

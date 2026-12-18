@@ -93,7 +93,12 @@ class Servico(rpc.AgenteServicer):
         leitor = threading.Thread(target=self._ler, args=(request_iterator, sessao, origem), daemon=True,
                                   name=f"canal-{uid[:8]}")
         leitor.start()
-        yield pb.MensagemCentral(boas_vindas=pb.BoasVindas(versao=VERSAO, recursos=RECURSOS))
+        try:
+            chave = self.central.operadores.chave_publica_b64()
+        except Exception:  # noqa: BLE001 — sem a chave, só o vídeo direto dos operadores fica indisponível
+            log.exception("chave das credenciais de vídeo")
+            chave = ""
+        yield pb.MensagemCentral(boas_vindas=pb.BoasVindas(versao=VERSAO, recursos=RECURSOS, chave_credenciais=chave))
         self._enviar_pendentes(sessao)
         try:
             while True:

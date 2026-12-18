@@ -23,6 +23,7 @@ from . import config
 from .distribuicao import ErroDistribuicao
 from .licencas import ErroLicenca
 from .nucleo import Central, ErroRegistro
+from .operadores import PERMISSOES, ErroOperador, endereco_valido
 
 log = logging.getLogger("central.web")
 COOKIE = "vc_sessao"
@@ -158,14 +159,36 @@ class UsuarioIn(BaseModel):
     usuario: str = Field(min_length=3, max_length=40, pattern=r"^[A-Za-z0-9._-]+$")
     nome: str = Field("", max_length=80)
     senha: str
-    papel: str = Field("leitura", pattern="^(admin|leitura)$")
+    papel: str = Field("leitura", pattern="^(admin|leitura|operador)$")
+    instalacoes: list[uuid.UUID] | None = None      # operador: instalações que vê (None = todas)
+    permissoes: list[str] = Field(default_factory=list, max_length=10)
 
 
 class UsuarioAlt(BaseModel):
     nome: str | None = None
     senha: str | None = None
-    papel: str | None = Field(None, pattern="^(admin|leitura)$")
+    papel: str | None = Field(None, pattern="^(admin|leitura|operador)$")
     ativo: bool | None = None
+    instalacoes: list[uuid.UUID] | None = None
+    todas_instalacoes: bool | None = None           # True: volta a ver todas (instalacoes=None não muda nada)
+    permissoes: list[str] | None = Field(None, max_length=10)
+
+
+class EnderecoOperadoresIn(BaseModel):
+    endereco: str = Field("", max_length=200)
+
+
+class BuscaPlacasIn(BaseModel):
+    placa: str = Field(max_length=20)
+    desde: str = Field("", max_length=10)
+    ate: str = Field("", max_length=10)
+
+
+class BuscaFacesIn(BaseModel):
+    foto: str = Field(max_length=6_000_000)          # JPEG/PNG em base64 (até 4 MB)
+    motivo: str = Field(max_length=300)
+    desde: str = Field("", max_length=10)
+    ate: str = Field("", max_length=10)
 
 
 class ConfigIn(BaseModel):
@@ -208,7 +231,7 @@ def criar_app(central: Central) -> FastAPI:
         return request.client.host if request.client else ""
 
     # ------------------------------------------------------------------ sessão
-    def usuario_atual(request: Request) -> dict:
+    def sessao_atual(request: Request) -> dict:
         sid = request.cookies.get(COOKIE)
         if not sid:
             raise HTTPException(401, "Entre com usuário e senha")
@@ -217,6 +240,19 @@ def criar_app(central: Central) -> FastAPI:
                      (hashlib.sha256(sid.encode()).hexdigest(),))
         if not u:
             raise HTTPException(401, "Sessão encerrada: entre de novo")
+        return u
+
+    def usuario_atual(u=Depends(sessao_atual)) -> dict:
+        """Telas de infraestrutura (administração e somente leitura). Operadores só usam a operação (D6)."""
+        if u["papel"] == "operador":
+            raise HTTPException(403, "Operadores usam só a tela de operação (câmeras e buscas)")
+        return u
+
+    def operador(u=Depends(sessao_atual)) -> dict:
+        if u["papel"] not in ("operador", "admin"):
+            raise HTTPException(403, "Só operadores e administradores usam a operação")
+        if u["trocar_senha"]:
+            raise HTTPException(403, "Troque a senha para continuar")
         return u
 
     def admin(u=Depends(usuario_atual)) -> dict:
@@ -296,11 +332,15 @@ def criar_app(central: Central) -> FastAPI:
         return {"ok": True}
 
     @app.get("/api/eu")
-    def eu(u=Depends(usuario_atual)):
-        return {**u, "central": central.nome(), "versao": config.VERSAO}
+    def eu(u=Depends(sessao_atual)):
+        extra = {}
+        if u["papel"] in ("operador", "admin"):
+            _, perms = central.operadores.escopo(u)
+            extra["permissoes"] = sorted(perms)
+        return {**u, **extra, "central": central.nome(), "versao": config.VERSAO}
 
     @app.post("/api/eu/senha")
-    def trocar_senha(body: TrocaSenhaIn, request: Request, u=Depends(usuario_atual)):
+    def trocar_senha(body: TrocaSenhaIn, request: Request, u=Depends(sessao_atual)):
         atual = banco.um("SELECT senha FROM usuarios WHERE id = %s", (u["id"],))
         if not atual or not confere_senha(body.atual, atual["senha"]):
             raise HTTPException(400, "Senha atual incorreta")
@@ -389,7 +429,7 @@ def criar_app(central: Central) -> FastAPI:
     CAMPOS_SRV = ("s.uid, s.instalacao_uid, i.nome AS instalacao, s.nome, s.id_local, s.codigo_instalacao, s.versao, "
                   "s.funcoes, s.revogado, s.registrado, s.conectado, s.conectado_desde, s.ultimo_contato, s.origem, "
                   "s.metricas, s.cert_vence, s.inventario_em, s.sync_seq, s.sync_em, s.sync_pendentes, s.sync_mais_antigo, "
-                  "s.sync_descartados, s.sync_recebidos, s.sync_repetidos, s.sync_atraso_s")
+                  "s.sync_descartados, s.sync_recebidos, s.sync_repetidos, s.sync_atraso_s, s.endereco_operadores")
 
     @app.get("/api/servidores")
     def servidores(instalacao: uuid.UUID | None = None, _=Depends(usuario_atual)):
@@ -414,6 +454,8 @@ def criar_app(central: Central) -> FastAPI:
             raise HTTPException(404, "Servidor não encontrado")
         d = _linha(r)
         d["online"] = central.online(d["uid"])
+        url, sha, motivo = central.operadores.endereco(r)
+        d["acesso_operadores"] = {"url": url, "sha256": sha, "motivo": motivo}
         d["comandos"] = [_linha(c) for c in banco.todos(
             "SELECT id, tipo, criado, criado_por, enviado_em, concluido_em, ok, detalhe FROM comandos "
             "WHERE servidor_uid = %s ORDER BY criado DESC LIMIT 20", (uid,))]
@@ -447,6 +489,22 @@ def criar_app(central: Central) -> FastAPI:
             raise HTTPException(404, "Servidor não encontrado")
         central.operacao(u["usuario"], "servidor movido de instalação", r["nome"], {"para": inst["nome"]}, ip_de(request))
         return {"ok": True}
+
+    @app.put("/api/servidores/{uid}/endereco-operadores")
+    def endereco_operadores(uid: uuid.UUID, body: EnderecoOperadoresIn, request: Request, u=Depends(admin)):
+        """Como as estações dos operadores chegam a este servidor (vídeo direto). Vazio: endereço do inventário."""
+        end = body.endereco.strip()
+        if end and not endereco_valido(end):
+            raise HTTPException(400, "Endereço inválido: use nome ou IP, com a porta HTTPS se não for a anunciada "
+                                     "(ex.: 10.0.0.5:37443)")
+        r = banco.um("UPDATE servidores SET endereco_operadores = %s WHERE uid = %s RETURNING nome, inventario, origem, "
+                     "endereco_operadores", (end, uid))
+        if not r:
+            raise HTTPException(404, "Servidor não encontrado")
+        central.operacao(u["usuario"], "endereço para operadores alterado", r["nome"], {"endereco": end},
+                         ip_de(request))
+        url, sha, motivo = central.operadores.endereco(r)
+        return {"url": url, "sha256": sha, "motivo": motivo}
 
     @app.post("/api/servidores/{uid}/revogar")
     def revogar(uid: uuid.UUID, request: Request, u=Depends(admin)):
@@ -780,10 +838,33 @@ def criar_app(central: Central) -> FastAPI:
                                                (max(1, min(limite, 2000)),))]
 
     # ------------------------------------------------------------------ usuários da Central
+    def _permissoes(lista: list[str] | None) -> list[str]:
+        ruins = [p for p in lista or [] if p not in PERMISSOES]
+        if ruins:
+            raise HTTPException(400, f"Permissão desconhecida: {', '.join(ruins)}")
+        return sorted(set(lista or []))
+
+    def _instalacoes(lista: list[uuid.UUID] | None) -> list[str] | None:
+        if lista is None:
+            return None
+        ids = sorted({str(i) for i in lista})
+        if ids:
+            achadas = {str(r["uid"]) for r in banco.todos("SELECT uid FROM instalacoes WHERE uid = ANY(%s::uuid[])",
+                                                          (ids,))}
+            if set(ids) - achadas:
+                raise HTTPException(404, "Instalação não encontrada")
+        return ids
+
     @app.get("/api/usuarios")
     def usuarios(_=Depends(admin)):
-        return [_linha(r) for r in banco.todos("SELECT id, usuario, nome, papel, ativo, criado, ultimo_login "
-                                               "FROM usuarios ORDER BY usuario")]
+        return [_linha(r) | {"instalacoes": [str(i) for i in r["instalacoes"]] if r["instalacoes"] is not None
+                             else None}
+                for r in banco.todos("SELECT id, usuario, nome, papel, ativo, criado, ultimo_login, instalacoes, "
+                                     "permissoes FROM usuarios ORDER BY usuario")]
+
+    @app.get("/api/usuarios/permissoes")
+    def usuarios_permissoes(_=Depends(admin)):
+        return PERMISSOES
 
     @app.post("/api/usuarios")
     def criar_usuario(body: UsuarioIn, request: Request, u=Depends(admin)):
@@ -792,9 +873,13 @@ def criar_app(central: Central) -> FastAPI:
             raise HTTPException(400, p)
         if banco.um("SELECT 1 AS x FROM usuarios WHERE lower(usuario) = lower(%s)", (body.usuario,)):
             raise HTTPException(409, "Já existe um usuário com esse nome")
-        r = banco.um("INSERT INTO usuarios (usuario, nome, senha, papel) VALUES (%s,%s,%s,%s) RETURNING id",
-                     (body.usuario, body.nome, hash_senha(body.senha), body.papel))
-        central.operacao(u["usuario"], "usuário criado", body.usuario, {"papel": body.papel}, ip_de(request))
+        inst = _instalacoes(body.instalacoes) if body.papel == "operador" else None
+        perms = _permissoes(body.permissoes) if body.papel == "operador" else []
+        r = banco.um("INSERT INTO usuarios (usuario, nome, senha, papel, instalacoes, permissoes) "
+                     "VALUES (%s,%s,%s,%s,%s::uuid[],%s) RETURNING id",
+                     (body.usuario, body.nome, hash_senha(body.senha), body.papel, inst, perms))
+        central.operacao(u["usuario"], "usuário criado", body.usuario,
+                         {"papel": body.papel, "instalacoes": inst, "permissoes": perms}, ip_de(request))
         return {"id": r["id"]}
 
     @app.put("/api/usuarios/{uid}")
@@ -819,10 +904,65 @@ def criar_app(central: Central) -> FastAPI:
             banco.executar("UPDATE usuarios SET ativo = %s WHERE id = %s", (body.ativo, uid))
             if not body.ativo:
                 banco.executar("DELETE FROM sessoes WHERE usuario_id = %s", (uid,))
+        if body.todas_instalacoes:
+            banco.executar("UPDATE usuarios SET instalacoes = NULL WHERE id = %s", (uid,))
+        elif body.instalacoes is not None:
+            banco.executar("UPDATE usuarios SET instalacoes = %s::uuid[] WHERE id = %s",
+                           (_instalacoes(body.instalacoes), uid))
+        if body.permissoes is not None:
+            banco.executar("UPDATE usuarios SET permissoes = %s WHERE id = %s", (_permissoes(body.permissoes), uid))
+        detalhes = {k: (v if not isinstance(v, list) else [str(x) for x in v])
+                    for k, v in body.model_dump().items() if v is not None and k != "senha"}
+        # Operador desativado, com outra senha, outro papel ou menos acesso: o vídeo já aberto nos servidores para
+        # na próxima conferência (até 30 s; servidor fora do ar recebe a revogação quando voltar)
+        if alvo["papel"] in ("operador", "admin") and (
+                body.ativo is False or body.senha is not None or (body.papel and body.papel != alvo["papel"])
+                or body.instalacoes is not None or body.permissoes is not None):
+            detalhes["credenciais_revogadas"] = central.operadores.revogar(alvo["usuario"], u["usuario"])
         central.operacao(u["usuario"], "usuário alterado", alvo["usuario"],
-                         {k: v for k, v in body.model_dump().items() if v is not None and k != "senha"}
-                         | ({"senha": "trocada"} if body.senha else {}), ip_de(request))
+                         detalhes | ({"senha": "trocada"} if body.senha else {}), ip_de(request))
         return {"ok": True}
+
+    # ------------------------------------------------------------------ operação (D6: operador multi-servidor)
+    def _erro_op(e: ErroOperador):
+        raise HTTPException(e.status, str(e)) from None
+
+    @app.get("/api/operador/cameras")
+    def operador_cameras(u=Depends(operador)):
+        try:
+            return central.operadores.cameras(u)
+        except ErroOperador as e:
+            _erro_op(e)
+
+    @app.post("/api/operador/acesso")
+    def operador_acesso(request: Request, u=Depends(operador)):
+        """Credenciais de vídeo direto (uma por servidor). POST: nunca fica em cache nem em histórico."""
+        try:
+            return central.operadores.acesso(u, ip_de(request))
+        except ErroOperador as e:
+            _erro_op(e)
+
+    @app.get("/api/operador/eventos")
+    def operador_eventos(horas: float = 24, q: str = "", tipo: str = "", instalacao: uuid.UUID | None = None,
+                         limite: int = 200, antes: float | None = None, u=Depends(operador)):
+        try:
+            return central.operadores.eventos(u, horas, q, tipo, str(instalacao) if instalacao else "", limite, antes)
+        except ErroOperador as e:
+            _erro_op(e)
+
+    @app.post("/api/operador/busca/placas")
+    def operador_busca_placas(body: BuscaPlacasIn, request: Request, u=Depends(operador)):
+        try:
+            return central.operadores.buscar_placas(u, body.placa, body.desde, body.ate, ip_de(request))
+        except ErroOperador as e:
+            _erro_op(e)
+
+    @app.post("/api/operador/busca/faces")
+    def operador_busca_faces(body: BuscaFacesIn, request: Request, u=Depends(operador)):
+        try:
+            return central.operadores.buscar_faces(u, body.foto, body.motivo, body.desde, body.ate, ip_de(request))
+        except ErroOperador as e:
+            _erro_op(e)
 
     # ------------------------------------------------------------------ configurações
     @app.get("/api/config")
