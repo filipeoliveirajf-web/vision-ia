@@ -83,6 +83,7 @@ function estado(s) {
 }
 
 const eAdmin = () => EU && EU.papel === 'admin';
+const PAPEL_NOME = { admin: 'Administrador', leitura: 'Só leitura', operador: 'Operador' };
 
 function modal(titulo, corpo) {
   const c = $('#modal-content');
@@ -235,13 +236,24 @@ const TELAS = {
   licenciamento: { titulo: 'Licenciamento', sub: 'Licença de central e a cota de cada servidor', render: telaLicenciamento },
   usuarios: { titulo: 'Usuários', sub: 'Quem pode entrar na Central', render: telaUsuarios, admin: true },
   config: { titulo: 'Configurações', sub: 'Nome, endereço e certificados da Central', render: telaConfig },
+  // operação (D6): o operador só vê estas; o administrador vê também
+  aovivo: { titulo: 'Ao vivo', sub: 'Câmeras das instalações que você acompanha, direto do local', render: telaAoVivo, op: true, atualizar: false },
+  busca: { titulo: 'Busca', sub: 'Eventos, placas e rostos em todos os locais', render: telaBusca, op: true, atualizar: false,
+    mostrar: () => temPerm('eventos') || temPerm('placas') || temPerm('faces') },
+  gravacoes: { titulo: 'Gravações', sub: 'Trechos gravados nos servidores dos locais', render: telaGravacoes, op: true, atualizar: false,
+    mostrar: () => temPerm('gravacoes') },
 };
+const telaInicial = () => (eOperador() ? 'aovivo' : 'painel');
+const telaPermitida = id => { const t = TELAS[id]; return !!t && (!t.admin || eAdmin()) && (!eOperador() || t.op) && (!t.op || !t.mostrar || t.mostrar()) && (!t.op || eOperador() || eAdmin()); };
 
 function menu(ativa) {
   const nav = $('#sidenav');
-  nav.replaceChildren(h('div', { class: 'nav-sec' }, 'Central'));
+  nav.replaceChildren();
+  let secao = null;
   for (const [id, t] of Object.entries(TELAS)) {
-    if (t.oculta || (t.admin && !eAdmin())) continue;
+    if (t.oculta || !telaPermitida(id)) continue;
+    const nome = t.op ? 'Operação' : 'Central';
+    if (nome !== secao) { nav.append(h('div', { class: 'nav-sec' }, nome)); secao = nome; }
     const on = id === ativa || (ativa === 'servidor' && id === 'servidores');
     nav.append(h('a', { class: 'nav-item' + (on ? ' on' : ''), href: `#/${id}`, style: 'text-decoration:none' },
       h('span', {}, t.titulo), id === 'alertas' && h('span', { class: 'nav-badge hidden', id: 'badge-alertas' })));
@@ -252,10 +264,12 @@ function menu(ativa) {
 
 async function navegar() {
   if (!EU) return;
-  const [, nome = 'painel', arg] = location.hash.split('/');
-  const tela = TELAS[nome] || TELAS.painel;
+  let [, nome = telaInicial(), arg] = location.hash.split('/');
+  if (!telaPermitida(nome)) { nome = telaInicial(); arg = undefined; }
+  const tela = TELAS[nome];
   clearInterval(atualizador);
-  menu(TELAS[nome] ? nome : 'painel');
+  if (aoSair) { try { aoSair(); } catch { /* tela já fechada */ } aoSair = null; }
+  menu(nome);
   $('#page-title').textContent = tela.titulo;
   $('#page-sub').textContent = tela.sub;
   const alvo = $('#conteudo');
@@ -280,6 +294,7 @@ async function navegar() {
 window.addEventListener('hashchange', navegar);
 
 async function contarAlertas() {
+  if (eOperador()) return;
   try {
     const a = await api('/api/alertas?abertos=true&limite=1000');
     const b = $('#badge-alertas');
@@ -465,6 +480,7 @@ async function telaServidor(uid) {
           h('tbody', {}, disp.quedas.slice(0, 15).map(q => h('tr', {}, h('td', { class: 'muted' }, quando(q.inicio)),
             h('td', { class: 'muted' }, q.fim ? quando(q.fim) : h('span', { class: 'badge danger' }, 'agora')), h('td', {}, duracao(q.duracao_s)), h('td', { class: 'muted' }, q.motivo || '')))))
           : h('p', { class: 'empty' }, 'Nenhuma queda de conexão nos últimos 30 dias.'))),
+    cartaoOperadores(s),
     h('div', { class: 'card' }, h('h3', {}, `Câmeras (${(inv.cameras || []).length})`),
       (inv.cameras || []).length ? h('div', { class: 'table-wrap' }, h('table', {},
         h('thead', {}, h('tr', {}, h('th', {}, 'Câmera'), h('th', {}, 'Setor'), h('th', {}, 'Estado'), h('th', {}, 'Gravação'), h('th', {}, 'IA'), h('th', {}, 'Identificador'))),
@@ -482,6 +498,29 @@ async function telaServidor(uid) {
         h('td', {}, c.concluido_em ? h('span', { class: 'badge ' + (c.ok ? 'ok' : 'danger') }, c.ok ? 'feito' : 'falhou') : h('span', { class: 'badge warn' }, c.enviado_em ? 'enviado' : 'na fila')),
         h('td', { class: 'muted' }, c.detalhe || '')))))
         : h('p', { class: 'empty' }, 'Nenhum comando enviado.'))));
+}
+
+// Como as estações dos operadores chegam a este servidor para o vídeo direto (D6)
+function cartaoOperadores(s) {
+  const ac = s.acesso_operadores || {};
+  const alterar = () => {
+    const campo = h('input', { value: s.endereco_operadores || '', maxlength: 200, placeholder: 'ex.: 10.0.5.20 ou servidor-loja.local:37443' });
+    const erro = h('p', { class: 'error' });
+    const f = h('form', { class: 'vc-form' }, h('p', { class: 'muted' }, 'Endereço (e porta HTTPS, se for diferente) que as estações dos operadores usam para chegar a este servidor. ',
+      'Deixe em branco para usar o endereço de rede informado pelo próprio servidor.'), h('label', {}, 'Endereço', campo),
+      h('div', { class: 'vc-acoes' }, h('button', { class: 'primary', type: 'submit' }, 'Salvar'), h('button', { type: 'button', onclick: fecharModal }, 'Cancelar')), erro);
+    f.addEventListener('submit', async e => {
+      e.preventDefault();
+      try { await api(`/api/servidores/${s.uid}/endereco-operadores`, { method: 'PUT', body: { endereco: campo.value.trim() } }); acessoOp.limpar(); fecharModal(); aviso('Endereço salvo'); navegar(); }
+      catch (err) { erro.textContent = err.message; }
+    });
+    modal('Endereço para operadores', f);
+  };
+  return h('div', { class: 'card' }, h('h3', {}, 'Acesso dos operadores'),
+    h('dl', { class: 'vc-def' }, h('dt', {}, 'Vídeo direto em'), h('dd', {}, ac.url || h('span', { class: 'vc-nivel-alta' }, ac.motivo || '—')),
+      h('dt', {}, 'Endereço definido'), h('dd', {}, s.endereco_operadores || h('span', { class: 'muted' }, 'automático (rede do servidor)')),
+      h('dt', {}, 'Certificado (SHA-256)'), h('dd', { class: 'muted' }, ac.sha256 || '—')),
+    eAdmin() && !s.revogado && h('div', { class: 'vc-acoes' }, h('button', { onclick: alterar }, 'Alterar endereço')));
 }
 
 // ---------------- recursos
@@ -916,31 +955,74 @@ async function telaAnaliticos() {
 
 // ---------------- usuários
 async function telaUsuarios() {
-  const lista = await api('/api/usuarios');
-  const novo = () => modal('Novo usuário', formulario([
-    { nome: 'usuario', rotulo: 'Usuário', obrigatorio: true, max: 40, min: 3, dica: 'letras, números, ponto, hífen' },
-    { nome: 'nome', rotulo: 'Nome', max: 80 },
-    { nome: 'senha', rotulo: 'Senha (10+ caracteres, letras e números)', tipo: 'password', obrigatorio: true, min: 10, auto: 'new-password' },
-    { nome: 'papel', rotulo: 'Permissão', tipo: 'select', opcoes: [['leitura', 'Só leitura'], ['admin', 'Administrador']] },
-  ], {}, async d => { await api('/api/usuarios', { method: 'POST', body: d }); fecharModal(); aviso('Usuário criado'); navegar(); }, 'Criar'));
-  const alterar = u => modal(`Alterar ${u.usuario}`, formulario([
-    { nome: 'nome', rotulo: 'Nome', max: 80 },
-    { nome: 'papel', rotulo: 'Permissão', tipo: 'select', opcoes: [['leitura', 'Só leitura'], ['admin', 'Administrador']] },
-    { nome: 'ativo', rotulo: 'Situação', tipo: 'select', opcoes: [['1', 'Ativo'], ['0', 'Bloqueado']] },
-    { nome: 'senha', rotulo: 'Nova senha (deixe em branco para manter)', tipo: 'password', min: 10, auto: 'new-password' },
-  ], { ...u, ativo: u.ativo ? '1' : '0' }, async d => {
-    const corpo = { nome: d.nome, papel: d.papel, ativo: d.ativo === '1' };
-    if (d.senha) corpo.senha = d.senha;
-    await api(`/api/usuarios/${u.id}`, { method: 'PUT', body: corpo }); fecharModal(); aviso('Usuário alterado'); navegar();
-  }));
+  const [lista, insts, perms] = await Promise.all([api('/api/usuarios'), api('/api/instalacoes'), api('/api/usuarios/permissoes')]);
+  const nomeInst = new Map(insts.map(i => [i.uid, i.nome]));
+  // Formulário de usuário: o operador tem instalações e permissões (o administrador vê tudo; o "só leitura" não opera)
+  const editar = u => {
+    const novo = !u;
+    u = u || { papel: 'operador', ativo: true, instalacoes: null, permissoes: [] };
+    const erro = h('p', { class: 'error' });
+    const campo = (rotulo, el) => h('label', {}, rotulo, el);
+    const usuario = novo && h('input', { name: 'usuario', required: true, maxlength: 40, minlength: 3, autocomplete: 'off', placeholder: 'letras, números, ponto, hífen' });
+    const nome = h('input', { maxlength: 80, value: u.nome || '' });
+    const senha = h('input', { type: 'password', minlength: 10, required: novo, autocomplete: 'new-password' });
+    const papel = h('select', {}, Object.entries(PAPEL_NOME).map(([v, t]) => h('option', { value: v, selected: v === u.papel }, t)));
+    const ativo = !novo && h('select', {}, h('option', { value: '1', selected: u.ativo }, 'Ativo'), h('option', { value: '0', selected: !u.ativo }, 'Bloqueado'));
+    const todas = h('input', { type: 'checkbox', checked: u.instalacoes === null });
+    const caixasInst = insts.map(i => h('input', { type: 'checkbox', value: i.uid, checked: (u.instalacoes || []).includes(i.uid) }));
+    const caixasPerm = Object.keys(perms).map(k => h('input', { type: 'checkbox', value: k, checked: (u.permissoes || []).includes(k) }));
+    const listaInst = h('div', { class: 'op-checks' }, insts.map((i, n) => h('label', { class: 'op-check' }, caixasInst[n], i.nome)));
+    const blocoOp = h('fieldset', { class: 'op-campos' }, h('legend', {}, 'Operação'),
+      h('label', { class: 'op-check' }, todas, 'Todas as instalações (inclusive as criadas depois)'), listaInst,
+      h('div', { class: 'muted' }, 'Pode, além de assistir ao vivo:'),
+      h('div', { class: 'op-checks' }, Object.entries(perms).map(([, t], n) => h('label', { class: 'op-check' }, caixasPerm[n], t))));
+    const ajustar = () => { blocoOp.classList.toggle('hidden', papel.value !== 'operador'); listaInst.classList.toggle('hidden', todas.checked); };
+    papel.onchange = ajustar; todas.onchange = ajustar; ajustar();
+    const botao = h('button', { class: 'primary', type: 'submit' }, novo ? 'Criar' : 'Salvar');
+    const f = h('form', { class: 'vc-form' }, novo && campo('Usuário', usuario), campo('Nome', nome),
+      campo(novo ? 'Senha (10+ caracteres, letras e números)' : 'Nova senha (deixe em branco para manter)', senha),
+      campo('Permissão', papel), ativo && campo('Situação', ativo), blocoOp,
+      h('div', { class: 'vc-acoes' }, botao, h('button', { type: 'button', onclick: fecharModal }, 'Cancelar')), erro);
+    f.addEventListener('submit', async e => {
+      e.preventDefault();
+      erro.textContent = '';
+      const corpo = { nome: nome.value, papel: papel.value };
+      if (papel.value === 'operador') {
+        corpo.permissoes = caixasPerm.filter(c => c.checked).map(c => c.value);
+        const marcadas = caixasInst.filter(c => c.checked).map(c => c.value);
+        if (!todas.checked && !marcadas.length) { erro.textContent = 'Escolha ao menos uma instalação (ou todas)'; return; }
+        if (novo) corpo.instalacoes = todas.checked ? null : marcadas;
+        else if (todas.checked) corpo.todas_instalacoes = true;
+        else corpo.instalacoes = marcadas;
+      }
+      if (senha.value) corpo.senha = senha.value;
+      if (ativo) corpo.ativo = ativo.value === '1';
+      botao.disabled = true;
+      try {
+        if (novo) await api('/api/usuarios', { method: 'POST', body: { ...corpo, usuario: usuario.value } });
+        else await api(`/api/usuarios/${u.id}`, { method: 'PUT', body: corpo });
+        fecharModal(); aviso(novo ? 'Usuário criado' : 'Usuário alterado'); navegar();
+      } catch (err) { erro.textContent = err.message; } finally { botao.disabled = false; }
+    });
+    modal(novo ? 'Novo usuário' : `Alterar ${u.usuario}`, f);
+  };
+  const acessoTexto = u => {
+    if (u.papel === 'admin') return 'tudo';
+    if (u.papel !== 'operador') return '—';
+    const onde = u.instalacoes === null ? 'todas as instalações' : u.instalacoes.map(i => nomeInst.get(i) || '?').join(', ') || 'nenhuma instalação';
+    const pode = ['ao vivo', ...(u.permissoes || []).map(p => (perms[p] || p).toLowerCase())].join(', ');
+    return h('span', {}, onde, h('div', { class: 'muted' }, pode));
+  };
   return h('div', { class: 'vc-pagina' },
-    h('div', { class: 'toolbar' }, h('h2', {}, plural(lista.length, 'usuário', 'usuários')), h('button', { class: 'primary', onclick: novo }, 'Novo usuário')),
+    h('div', { class: 'toolbar' }, h('h2', {}, plural(lista.length, 'usuário', 'usuários')), h('button', { class: 'primary', onclick: () => editar(null) }, 'Novo usuário')),
     h('div', { class: 'card' }, h('div', { class: 'table-wrap' }, h('table', {},
-      h('thead', {}, h('tr', {}, h('th', {}, 'Usuário'), h('th', {}, 'Nome'), h('th', {}, 'Permissão'), h('th', {}, 'Situação'), h('th', {}, 'Último acesso'), h('th', {}, ''))),
+      h('thead', {}, h('tr', {}, h('th', {}, 'Usuário'), h('th', {}, 'Nome'), h('th', {}, 'Permissão'), h('th', {}, 'Operação'), h('th', {}, 'Situação'), h('th', {}, 'Último acesso'), h('th', {}, ''))),
       h('tbody', {}, lista.map(u => h('tr', {}, h('td', {}, u.usuario), h('td', {}, u.nome || '—'),
-        h('td', {}, u.papel === 'admin' ? 'Administrador' : 'Só leitura'),
+        h('td', {}, PAPEL_NOME[u.papel] || u.papel), h('td', {}, acessoTexto(u)),
         h('td', {}, u.ativo ? h('span', { class: 'badge ok' }, 'ativo') : h('span', { class: 'badge danger' }, 'bloqueado')),
-        h('td', { class: 'muted' }, quando(u.ultimo_login)), h('td', {}, h('button', { onclick: () => alterar(u) }, 'Alterar')))))))));
+        h('td', { class: 'muted' }, quando(u.ultimo_login)), h('td', {}, h('button', { onclick: () => editar(u) }, 'Alterar')))))))),
+    h('p', { class: 'muted' }, 'Operadores entram nesta mesma página e veem só a operação (ao vivo, busca e gravações) das instalações escolhidas. ',
+      'Alterar, bloquear ou trocar a senha de um operador corta o vídeo que ele estiver assistindo em até 30 segundos.'));
 }
 
 // ---------------- licenciamento (D5)
@@ -1156,16 +1238,475 @@ async function telaConfig() {
 TELAS.config.atualizar = false;
 TELAS.usuarios.atualizar = false;
 
+// ------------------------------------------------------------------ operação (D6: operador multi-servidor)
+// O operador vê um catálogo único de câmeras (instalação, setor, nome) sem saber em qual servidor cada uma roda.
+// O vídeo e as fotos vêm direto do servidor certo, com a credencial curta que a Central assina para cada servidor
+// (POST /api/operador/acesso). A Central não repassa vídeo.
+const eOperador = () => EU && EU.papel === 'operador';
+const temPerm = p => !!EU && (EU.permissoes || []).includes(p);
+let aoSair = null;   // limpeza da tela de operação aberta (conexões de vídeo)
+// A tela registra a limpeza dela; se o usuário já foi para outra tela enquanto esta carregava, limpa na hora
+function aoSairDa(g, f) { if (g !== geracao) { f(); return; } aoSair = f; }
+
+const acessoOp = {
+  dados: null, em: 0, pedido: null,
+  async obter(renovar) {
+    const d = this.dados;
+    if (!renovar && d && Date.now() / 1000 < this.em + d.validade_s * 0.6) return d;
+    if (!this.pedido) {
+      this.pedido = api('/api/operador/acesso', { method: 'POST' })
+        .then(r => { this.dados = r; this.em = Date.now() / 1000; return r; })
+        .finally(() => { this.pedido = null; });
+    }
+    return this.pedido;
+  },
+  limpar() { this.dados = null; this.em = 0; },
+};
+
+// Endereço de um arquivo de um servidor (foto de evento, gravação) com a credencial dele
+function urlServidor(a, s, caminho) {
+  const srv = a && a.servidores[s];
+  if (!srv) return '';
+  return `${srv.url}${caminho}${caminho.includes('?') ? '&' : '?'}credencial=${encodeURIComponent(srv.credencial)}`;
+}
+
+// Por que não deu para conectar: certificado não aceito/servidor inacessível (o navegador não responde) ou
+// credencial recusada (o servidor responde 401)
+async function diagnosticar(srv) {
+  try {
+    const r = await fetch(`${srv.url}/api/cameras/0/timeline?start=0&end=1&credencial=${encodeURIComponent(srv.credencial)}`,
+      { cache: 'no-store', credentials: 'omit' });
+    return r.status === 401 ? 'recusado' : 'ok';
+  } catch { return 'inacessivel'; }
+}
+
+const MOTIVO_CONEXAO = {
+  inacessivel: 'O navegador não conseguiu falar com o servidor do local. Se for a primeira vez neste computador, abra o servidor e aceite o certificado dele.',
+  recusado: 'O servidor do local recusou a credencial da Central (confira o relógio do servidor e se ele está conectado à Central).',
+};
+
+// Uma conexão de vídeo por servidor (WebSocket com as imagens de todas as câmeras do mosaico daquele servidor)
+class ConexaoVideo {
+  constructor(s) { this.s = s; this.alvos = new Map(); this.ws = null; this.timer = null; this.tentativas = 0; this.estado = 'parado'; this.motivo = ''; this.srv = null; }
+  assinar(cam, alvo) {
+    if (!this.alvos.has(cam)) this.alvos.set(cam, new Set());
+    this.alvos.get(cam).add(alvo);
+    alvo.estado(this);
+    this.agendar();
+    return () => { const set = this.alvos.get(cam); if (set) { set.delete(alvo); if (!set.size) this.alvos.delete(cam); } this.agendar(); };
+  }
+  agendar() {
+    if (this.pendente) return;
+    this.pendente = true;
+    queueMicrotask(() => {
+      this.pendente = false;
+      if (!this.alvos.size) { this.fechar(); return; }
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) this.enviar();
+      else if (!this.ws && !this.timer && !this.abrindo) this.conectar();
+    });
+  }
+  enviar() {
+    const subs = [...this.alvos.entries()].map(([cam, set]) => ({ cam, hd: [...set].some(t => t.hd), fps: Math.max(...[...set].map(t => t.fps || 8)) }));
+    this.ws.send(JSON.stringify({ subs }));
+  }
+  mudar(estado, motivo = '') {
+    this.estado = estado; this.motivo = motivo;
+    for (const set of this.alvos.values()) for (const t of set) t.estado(this);
+  }
+  async conectar(renovar = false) {
+    this.abrindo = true;
+    let a;
+    try { a = await acessoOp.obter(renovar); } catch (e) { this.abrindo = false; this.mudar('erro', e.message); this.repetir(); return; }
+    this.abrindo = false;
+    if (!this.alvos.size || this.ws) return;
+    const srv = a.servidores[this.s];
+    if (!srv) { this.mudar('indisponivel', a.indisponiveis[this.s] || 'servidor indisponível'); this.repetir(20000, true); return; }
+    this.srv = srv;
+    if (this.estado !== 'ok') this.mudar('conectando');
+    const ws = new WebSocket(`${srv.url.replace(/^https:/, 'wss:')}/api/live/ws?credencial=${encodeURIComponent(srv.credencial)}`);
+    ws.binaryType = 'arraybuffer';
+    this.ws = ws;
+    let abriu = false;
+    ws.onopen = () => { abriu = true; this.tentativas = 0; this.mudar('ok'); this.enviar(); };
+    ws.onmessage = e => {
+      if (typeof e.data === 'string') return;
+      const set = this.alvos.get(new DataView(e.data).getUint32(0));
+      if (!set) return;
+      const blob = new Blob([new Uint8Array(e.data, 5)], { type: 'image/jpeg' });
+      for (const t of set) t.quadro(blob);
+    };
+    ws.onclose = async e => {
+      if (this.ws !== ws) return;
+      this.ws = null;
+      if (!this.alvos.size) return;
+      if (abriu) {   // caiu depois de aberta: 4401 = credencial vencida ou revogada; outra = rede
+        this.mudar('conectando');
+        this.repetir(e.code === 4401 ? 500 : 0, e.code === 4401);
+        return;
+      }
+      const causa = await diagnosticar(srv);
+      if (causa === 'ok') { this.mudar('conectando'); this.repetir(0, true); return; }
+      this.mudar(causa, MOTIVO_CONEXAO[causa]);
+      this.repetir(causa === 'inacessivel' ? 15000 : 30000, causa === 'recusado');
+    };
+  }
+  repetir(ms, renovar = false) {
+    clearTimeout(this.timer);
+    this.tentativas++;
+    const espera = ms || Math.min(30000, 1500 * this.tentativas);
+    this.timer = setTimeout(() => { this.timer = null; if (this.alvos.size && !this.ws) this.conectar(renovar); }, espera);
+  }
+  agora() { clearTimeout(this.timer); this.timer = null; if (!this.ws && this.alvos.size) this.conectar(true); }
+  fechar() {
+    clearTimeout(this.timer); this.timer = null;
+    if (this.ws) { const ws = this.ws; this.ws = null; ws.onclose = null; ws.close(); }
+    this.estado = 'parado';
+  }
+}
+
+const conexoesVideo = new Map();
+function conexaoVideo(s) {
+  if (!conexoesVideo.has(s)) conexoesVideo.set(s, new ConexaoVideo(s));
+  return conexoesVideo.get(s);
+}
+function fecharVideo() { for (const c of conexoesVideo.values()) c.fechar(); conexoesVideo.clear(); }
+
+// Mosaico salvo por operador neste navegador
+const chaveMosaico = () => `visionia.central.mosaico.${EU ? EU.usuario : ''}`;
+function lerMosaico() {
+  try {
+    const m = JSON.parse(localStorage.getItem(chaveMosaico()) || 'null');
+    if (m && [1, 4, 9, 16].includes(m.n) && Array.isArray(m.cams)) return m;
+  } catch { /* sem armazenamento local */ }
+  return { n: 4, cams: [] };
+}
+function salvarMosaico(m) { try { localStorage.setItem(chaveMosaico(), JSON.stringify(m)); } catch { /* sem armazenamento */ } }
+
+async function telaAoVivo() {
+  const g = geracao;
+  const [cams, a] = await Promise.all([api('/api/operador/cameras'), acessoOp.obter().catch(() => null)]);
+  const porUid = new Map(cams.map(c => [c.uid, c]));
+  const m = lerMosaico();
+  m.cams = m.cams.slice(0, 16).map(u => (porUid.has(u) ? u : null));
+  let selecionado = Math.max(0, m.cams.findIndex(u => !u));
+  const grade = h('div', { class: 'op-grade' });
+  const paradas = [];
+  let filtro = '';
+
+  const desenharGrade = () => {
+    while (paradas.length) paradas.pop()();
+    grade.className = `op-grade op-n${m.n}`;
+    grade.replaceChildren();
+    for (let i = 0; i < m.n; i++) grade.append(quadro(i));
+  };
+
+  const quadro = i => {
+    const c = porUid.get(m.cams[i]);
+    const el = h('div', { class: 'op-quadro' + (i === selecionado ? ' sel' : ''), onclick: () => { selecionado = i; grade.querySelectorAll('.op-quadro').forEach((q, n) => q.classList.toggle('sel', n === i)); } });
+    if (!c) { el.append(h('div', { class: 'op-vazio' }, 'Escolha uma câmera na lista')); return el; }
+    const img = h('img', { alt: c.nome });
+    const msg = h('div', { class: 'op-msg' });
+    const titulo = h('div', { class: 'op-titulo' }, h('b', {}, c.nome), h('span', {}, [c.instalacao, c.setor].filter(Boolean).join(' · ')));
+    const fechar = h('button', { class: 'op-fechar', title: 'Tirar do mosaico', 'aria-label': 'Tirar do mosaico', onclick: e => { e.stopPropagation(); m.cams[i] = null; salvarMosaico(m); selecionado = i; desenharGrade(); } }, '×');
+    el.append(img, msg, titulo, fechar);
+    el.addEventListener('dblclick', () => {
+      if (m.n === 1 && m.anterior) { m.n = m.anterior.n; m.cams = m.anterior.cams; delete m.anterior; selecionado = 0; }
+      else if (m.n !== 1) { m.anterior = { n: m.n, cams: [...m.cams] }; m.n = 1; m.cams = [c.uid]; selecionado = 0; }
+      salvarMosaico(m); desenharGrade(); marcarBotoes();
+    });
+    const local = a && a.cameras[c.uid];
+    if (!c.disponivel) { msg.textContent = c.motivo || 'indisponível'; el.classList.add('op-off'); return el; }
+    if (!local) { msg.textContent = (a && a.indisponiveis[c.s]) || 'câmera ainda não informada pelo servidor do local'; el.classList.add('op-off'); return el; }
+    let ultimo = 0;
+    const alvo = {
+      hd: m.n === 1, fps: m.n >= 9 ? 5 : 8,
+      quadro(blob) {
+        ultimo = Date.now();
+        const antiga = img.dataset.url;
+        const url = URL.createObjectURL(blob);
+        img.src = url; img.dataset.url = url;
+        if (antiga) URL.revokeObjectURL(antiga);
+        el.classList.remove('op-off', 'op-espera');
+        msg.replaceChildren();
+      },
+      estado(cx) {
+        if (cx.estado === 'ok') { if (!ultimo) { msg.textContent = 'aguardando imagem…'; el.classList.add('op-espera'); } return; }
+        el.classList.add('op-off');
+        if (cx.estado === 'inacessivel' && cx.srv) {
+          msg.replaceChildren(h('span', {}, cx.motivo), h('span', { class: 'op-acoes' },
+            h('a', { href: cx.srv.url, target: '_blank', rel: 'noopener', onclick: e => e.stopPropagation() }, 'Abrir servidor'),
+            h('button', { onclick: e => { e.stopPropagation(); cx.agora(); } }, 'Tentar de novo')),
+            cx.srv.sha256 && h('small', { class: 'op-sha', title: 'Impressão digital do certificado que o navegador deve mostrar' }, `certificado ${cx.srv.sha256.slice(0, 23)}…`));
+        } else {
+          msg.textContent = cx.motivo || (cx.estado === 'conectando' ? 'conectando…' : cx.estado === 'parado' ? '' : cx.estado);
+        }
+      },
+    };
+    paradas.push(conexaoVideo(c.s).assinar(local, alvo));
+    // sem imagem há 10 s com a conexão aberta: a câmera não está mandando vídeo
+    const vigia = setInterval(() => {
+      if (ultimo && Date.now() - ultimo > 10000) { msg.textContent = 'sem imagem da câmera'; el.classList.add('op-espera'); }
+      else if (!ultimo && conexaoVideo(c.s).estado === 'ok' && !c.online) msg.textContent = 'câmera sem imagem no servidor do local';
+    }, 3000);
+    paradas.push(() => clearInterval(vigia), () => { if (img.dataset.url) URL.revokeObjectURL(img.dataset.url); });
+    return el;
+  };
+
+  const colocar = uid => {
+    if (m.n === 1 && m.cams[0] === uid) return;
+    let i = m.cams.indexOf(uid);
+    if (i >= 0 && i < m.n) { selecionado = i; desenharGrade(); return; }
+    i = selecionado < m.n ? selecionado : 0;
+    m.cams[i] = uid;
+    const prox = m.cams.findIndex((u, n) => n < m.n && !u);
+    selecionado = prox >= 0 ? prox : (i + 1) % m.n;
+    salvarMosaico(m); desenharGrade();
+  };
+
+  const botoes = h('div', { class: 'vc-filtros' }, h('span', { class: 'muted' }, 'Mosaico:'),
+    [1, 4, 9, 16].map(n => h('button', { 'data-n': n, onclick: () => { m.n = n; delete m.anterior; selecionado = Math.max(0, m.cams.findIndex((u, k) => k < n && !u)); salvarMosaico(m); desenharGrade(); marcarBotoes(); } }, n === 1 ? '1 câmera' : `${n}`)),
+    h('button', { onclick: () => { m.cams = []; selecionado = 0; salvarMosaico(m); desenharGrade(); } }, 'Limpar'));
+  const marcarBotoes = () => botoes.querySelectorAll('[data-n]').forEach(b => b.classList.toggle('on', Number(b.dataset.n) === m.n));
+  marcarBotoes();
+
+  const arvore = h('div', { class: 'op-arvore' });
+  const desenharArvore = () => {
+    const f = filtro.trim().toLowerCase();
+    const grupos = new Map();
+    for (const c of cams) {
+      if (f && !`${c.nome} ${c.setor} ${c.instalacao}`.toLowerCase().includes(f)) continue;
+      const g = grupos.get(c.instalacao) || new Map();
+      grupos.set(c.instalacao, g);
+      const setor = c.setor || 'Sem setor';
+      if (!g.has(setor)) g.set(setor, []);
+      g.get(setor).push(c);
+    }
+    arvore.replaceChildren(...[...grupos.entries()].map(([inst, setores]) => h('details', { open: true }, h('summary', {}, inst),
+      [...setores.entries()].map(([setor, lista]) => h('div', { class: 'op-setor' }, h('div', { class: 'op-setor-nome' }, setor),
+        lista.map(c => h('button', { class: 'op-cam' + (c.disponivel ? '' : ' off'), title: c.disponivel ? (c.online ? 'on-line' : 'sem imagem no servidor do local') : c.motivo, onclick: () => colocar(c.uid) },
+          h('span', { class: 'vc-estado ' + (c.disponivel && c.online ? 'on' : 'off') }), h('span', {}, c.nome))))))));
+    if (!grupos.size) arvore.append(h('p', { class: 'empty' }, cams.length ? 'Nenhuma câmera com esse nome.' : 'Nenhuma câmera nas instalações que você acompanha.'));
+  };
+  desenharArvore();
+  const busca = h('input', { type: 'search', placeholder: 'Procurar câmera, setor ou local', oninput: e => { filtro = e.target.value; desenharArvore(); } });
+
+  desenharGrade();
+  // a lista acompanha o estado das câmeras e dos locais (o vídeo aberto não é refeito)
+  const relogio = setInterval(async () => {
+    if (document.hidden) return;
+    try {
+      const novas = await api('/api/operador/cameras');
+      cams.splice(0, cams.length, ...novas);
+      for (const c of novas) porUid.set(c.uid, c);
+      desenharArvore();
+    } catch { /* tenta de novo no próximo ciclo */ }
+  }, 30000);
+  aoSairDa(g, () => { clearInterval(relogio); while (paradas.length) paradas.pop()(); });
+  const indisp = a ? Object.keys(a.indisponiveis).length : 0;
+  return h('div', { class: 'op-aovivo' },
+    h('aside', { class: 'card op-lista' }, h('h3', {}, plural(cams.length, 'câmera', 'câmeras')), busca, arvore),
+    h('div', { class: 'op-centro' }, h('div', { class: 'toolbar' }, botoes,
+      indisp ? h('span', { class: 'badge warn' }, plural(indisp, 'local indisponível', 'locais indisponíveis')) : null), grade));
+}
+
+// ---------------- busca (eventos, placas e rosto em todos os servidores)
+let abaBusca = null;
+function telaBusca() {
+  const abas = [['eventos', 'Eventos', temPerm('eventos') || temPerm('placas') || temPerm('faces')], ['placas', 'Placas', temPerm('placas')],
+    ['rosto', 'Rosto', temPerm('faces')]].filter(x => x[2]);
+  if (!abas.length) return h('div', { class: 'card' }, h('p', { class: 'empty' }, 'Seu usuário não tem permissão para buscas. Fale com o administrador da Central.'));
+  if (!abas.some(x => x[0] === abaBusca)) abaBusca = abas[0][0];
+  const corpo = h('div', { class: 'vc-pagina' });
+  const barra = h('div', { class: 'vc-filtros' }, abas.map(([id, t]) => h('button', { class: id === abaBusca ? 'on' : '', onclick: () => { abaBusca = id; navegar(); } }, t)));
+  const tela = { eventos: buscaEventos, placas: buscaPlacas, rosto: buscaRosto }[abaBusca];
+  corpo.append(barra);
+  return tela(corpo);
+}
+
+function fotoServidor(a, s, foto, alt) {
+  if (!foto) return h('span', { class: 'op-semfoto muted' }, 'sem foto');
+  const url = urlServidor(a, s, `/media/snapshots/${foto.split('/').map(encodeURIComponent).join('/')}`);
+  if (!url) return h('span', { class: 'op-semfoto muted', title: (a && a.indisponiveis[s]) || '' }, 'local indisponível');
+  const img = h('img', { class: 'op-foto', src: url, alt, loading: 'lazy', onclick: () => modal(alt, h('img', { class: 'op-foto-grande', src: url, alt })) });
+  img.addEventListener('error', () => img.replaceWith(h('span', { class: 'op-semfoto muted', title: 'O navegador não conseguiu abrir a foto no servidor do local' }, 'foto indisponível')), { once: true });
+  return img;
+}
+
+function situacaoServidores(sit) {
+  if (!sit.length) return h('p', { class: 'empty' }, 'Nenhum servidor com câmeras nas suas instalações.');
+  const rot = { ok: ['respondeu', 'ok'], fora: ['fora do ar', 'danger'], sem_resposta: ['sem resposta', 'warn'], erro: ['erro', 'danger'] };
+  return h('div', { class: 'op-sit' }, sit.map((x, n) => h('span', { class: 'badge ' + (rot[x.estado] || ['', ''])[1], title: x.mensagem },
+    `Local ${n + 1}: ${(rot[x.estado] || [x.estado])[0]}${x.estado === 'ok' ? ` (${x.total})` : ''}`)));
+}
+
+const filtroOp = { horas: 24, q: '', instalacao: '' };
+async function buscaEventos(corpo) {
+  const [cams, a] = await Promise.all([api('/api/operador/cameras'), acessoOp.obter().catch(() => null)]);
+  const insts = [...new Map(cams.map(c => [c.instalacao_uid, c.instalacao])).entries()];
+  const tabela = h('tbody');
+  let ultimo = null;
+  const mais = h('button', { class: 'hidden' }, 'Carregar mais');
+  const carregar = async proximos => {
+    const p = new URLSearchParams({ horas: filtroOp.horas, q: filtroOp.q, limite: 100 });
+    if (filtroOp.instalacao) p.set('instalacao', filtroOp.instalacao);
+    if (proximos && ultimo) p.set('antes', ultimo);
+    const lista = await api(`/api/operador/eventos?${p}`);
+    if (!proximos) tabela.replaceChildren();
+    for (const e of lista) {
+      tabela.append(h('tr', {}, h('td', {}, fotoServidor(a, e.s, e.foto, e.titulo || e.tipo_nome)), h('td', { class: 'muted' }, quando(e.ts)),
+        h('td', {}, h('b', {}, e.titulo || e.tipo_nome), h('div', { class: 'muted' }, e.tipo_nome)),
+        h('td', {}, e.camera || '—', h('div', { class: 'muted' }, e.instalacao)),
+        h('td', {}, h('span', { class: 'badge ' + (e.prioridade === 'alta' ? 'danger' : e.prioridade === 'baixa' ? '' : 'warn') }, e.prioridade || 'normal'))));
+    }
+    if (!tabela.children.length) tabela.append(h('tr', {}, h('td', { colspan: 5, class: 'empty' }, 'Nenhum evento no período.')));
+    ultimo = lista.length ? lista[lista.length - 1].ts : null;
+    mais.classList.toggle('hidden', lista.length < 100);
+  };
+  mais.onclick = () => carregar(true).catch(e => aviso(e.message, 'alta'));
+  const q = h('input', { type: 'search', placeholder: 'Texto, câmera ou tipo', value: filtroOp.q });
+  const form = h('form', { class: 'vc-filtros op-form', onsubmit: e => { e.preventDefault(); filtroOp.q = q.value; carregar().catch(err => aviso(err.message, 'alta')); } },
+    h('select', { onchange: e => { filtroOp.horas = Number(e.target.value); carregar().catch(err => aviso(err.message, 'alta')); } },
+      [[1, 'Última hora'], [24, 'Últimas 24 horas'], [168, 'Últimos 7 dias'], [720, 'Últimos 30 dias']].map(([v, t]) => h('option', { value: v, selected: v === filtroOp.horas }, t))),
+    insts.length > 1 && h('select', { onchange: e => { filtroOp.instalacao = e.target.value; carregar().catch(err => aviso(err.message, 'alta')); } },
+      h('option', { value: '' }, 'Todas as instalações'), insts.map(([v, t]) => h('option', { value: v, selected: v === filtroOp.instalacao }, t))),
+    q, h('button', { class: 'primary', type: 'submit' }, 'Buscar'));
+  await carregar();
+  corpo.append(h('div', { class: 'card' }, form, h('div', { class: 'table-wrap' }, h('table', {},
+    h('thead', {}, h('tr', {}, h('th', {}, 'Foto'), h('th', {}, 'Quando'), h('th', {}, 'Evento'), h('th', {}, 'Câmera'), h('th', {}, 'Prioridade'))), tabela)), mais));
+  return corpo;
+}
+
+const hoje = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+const diasAtras = n => new Date(Date.now() - n * 86400000 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+
+function buscaPlacas(corpo) {
+  const placa = h('input', { name: 'placa', required: true, maxlength: 10, minlength: 2, placeholder: 'ABC1D23 ou parte dela', autocomplete: 'off', style: 'text-transform:uppercase' });
+  const desde = h('input', { type: 'date', value: diasAtras(7) }), ate = h('input', { type: 'date', value: hoje() });
+  const saida = h('div', { class: 'vc-pagina' });
+  const botao = h('button', { class: 'primary', type: 'submit' }, 'Buscar em todos os locais');
+  const form = h('form', { class: 'vc-filtros op-form', onsubmit: async e => {
+    e.preventDefault();
+    botao.disabled = true;
+    saida.replaceChildren(h('p', { class: 'muted' }, 'Pesquisando nos servidores dos locais (até 20 s)…'));
+    try {
+      const [r, a] = await Promise.all([api('/api/operador/busca/placas', { method: 'POST', body: { placa: placa.value, desde: desde.value, ate: ate.value } }), acessoOp.obter().catch(() => null)]);
+      saida.replaceChildren(situacaoServidores(r.servidores), r.resultados.length ? h('div', { class: 'table-wrap' }, h('table', {},
+        h('thead', {}, h('tr', {}, h('th', {}, 'Foto'), h('th', {}, 'Placa'), h('th', {}, 'Onde'), h('th', {}, 'Primeira'), h('th', {}, 'Última'), h('th', { class: 'num' }, 'Leituras'), h('th', { class: 'num' }, 'Confiança'))),
+        h('tbody', {}, r.resultados.map(x => h('tr', {}, h('td', {}, fotoServidor(a, x.s, x.foto, x.placa)),
+          h('td', {}, h('b', { class: 'op-placa' }, x.placa), x.exata ? null : h('div', { class: 'muted' }, 'parecida'), x.lista ? h('span', { class: 'badge ' + (x.lista === 'bloqueada' ? 'danger' : x.lista === 'monitorada' ? 'warn' : 'ok') }, x.lista) : null),
+          h('td', {}, x.camera || (x.cameras || []).map(c => c.nome).join(', ') || '—', h('div', { class: 'muted' }, [x.instalacao, x.setor].filter(Boolean).join(' · '))),
+          h('td', { class: 'muted' }, quando(x.primeira)), h('td', { class: 'muted' }, quando(x.ultima)),
+          h('td', { class: 'num' }, num(x.leituras)), h('td', { class: 'num' }, pct((x.confianca || 0) * 100))))))) : h('p', { class: 'empty' }, 'Nenhuma placa encontrada nos locais que responderam.'));
+    } catch (err) { saida.replaceChildren(h('p', { class: 'error' }, err.message)); } finally { botao.disabled = false; }
+  } }, h('label', {}, 'Placa', placa), h('label', {}, 'De', desde), h('label', {}, 'Até', ate), botao);
+  corpo.append(h('div', { class: 'card' }, form, saida));
+  return corpo;
+}
+
+function buscaRosto(corpo) {
+  const arquivo = h('input', { type: 'file', accept: 'image/jpeg,image/png', required: true });
+  const motivo = h('textarea', { rows: 2, maxlength: 300, minlength: 10, required: true, placeholder: 'Ex.: ocorrência 1234/2026 — localizar suspeito de furto' });
+  const desde = h('input', { type: 'date', value: diasAtras(7) }), ate = h('input', { type: 'date', value: hoje() });
+  const saida = h('div', { class: 'vc-pagina' });
+  const botao = h('button', { class: 'primary', type: 'submit' }, 'Buscar em todos os locais');
+  const form = h('form', { class: 'vc-form op-form-rosto', onsubmit: async e => {
+    e.preventDefault();
+    const f = arquivo.files[0];
+    if (!f) return;
+    if (f.size > 4 * 1024 * 1024) { aviso('Foto grande demais (máximo 4 MB)', 'alta'); return; }
+    botao.disabled = true;
+    saida.replaceChildren(h('p', { class: 'muted' }, 'Pesquisando nos servidores dos locais (até 20 s)…'));
+    try {
+      const b64 = await new Promise((ok, falha) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => falha(new Error('Não foi possível ler a foto')); r.readAsDataURL(f); });
+      const [r, a] = await Promise.all([api('/api/operador/busca/faces', { method: 'POST', body: { foto: b64, motivo: motivo.value, desde: desde.value, ate: ate.value } }), acessoOp.obter().catch(() => null)]);
+      saida.replaceChildren(h('p', { class: 'op-aviso' }, r.aviso), situacaoServidores(r.servidores), r.resultados.length ? h('div', { class: 'op-rostos' },
+        r.resultados.map(x => h('div', { class: 'op-rosto' + (x.acima_do_limiar ? ' forte' : '') }, fotoServidor(a, x.s, x.foto, x.camera || 'Rosto'),
+          h('b', {}, `${Math.round((x.similaridade || 0) * 100)}% parecido`), h('span', {}, x.pessoa || 'pessoa não cadastrada'),
+          h('span', { class: 'muted' }, `${x.camera || '—'} · ${[x.instalacao, x.setor].filter(Boolean).join(' · ')}`), h('span', { class: 'muted' }, quando(x.quando)))))
+        : h('p', { class: 'empty' }, 'Nenhum rosto parecido nos locais que responderam.'));
+    } catch (err) { saida.replaceChildren(h('p', { class: 'error' }, err.message)); } finally { botao.disabled = false; }
+  } },
+  h('p', { class: 'muted' }, 'A busca facial exige justificativa. Ela fica registrada na Central e na auditoria de cada servidor; a foto não é guardada.'),
+  h('label', {}, 'Foto do rosto (JPEG ou PNG, até 4 MB)', arquivo), h('label', {}, 'Justificativa', motivo),
+  h('div', { class: 'vc-filtros' }, h('label', {}, 'De', desde), h('label', {}, 'Até', ate)), h('div', { class: 'vc-acoes' }, botao));
+  corpo.append(h('div', { class: 'card' }, form, saida));
+  return corpo;
+}
+
+// ---------------- gravações (trechos gravados no servidor do local, direto do servidor)
+let gravSel = { cam: '', dia: '' };
+async function telaGravacoes() {
+  const g = geracao;
+  const [cams, acesso] = await Promise.all([api('/api/operador/cameras'), acessoOp.obter(true)]);
+  let a = acesso;
+  const lista = cams.filter(c => c.grava);
+  if (!lista.length) return h('div', { class: 'card' }, h('p', { class: 'empty' }, 'Nenhuma câmera com gravação nas instalações que você acompanha.'));
+  if (!lista.some(c => c.uid === gravSel.cam)) gravSel.cam = lista[0].uid;
+  gravSel.dia = gravSel.dia || hoje();
+  const sel = h('select', {}, lista.map(c => h('option', { value: c.uid, selected: c.uid === gravSel.cam }, `${c.instalacao} · ${c.setor ? c.setor + ' · ' : ''}${c.nome}`)));
+  const dia = h('input', { type: 'date', value: gravSel.dia, max: hoje() });
+  const video = h('video', { class: 'op-video', controls: true, playsinline: true });
+  const info = h('div', { class: 'muted' });
+  const trechos = h('div', { class: 'op-trechos' });
+  let segs = [], atual = -1;
+  const tocar = async i => {
+    const c = lista.find(x => x.uid === gravSel.cam);
+    atual = i;
+    trechos.querySelectorAll('button').forEach(b => b.classList.toggle('on', Number(b.dataset.de) <= i && i <= Number(b.dataset.ate)));
+    try { a = await acessoOp.obter(); } catch { /* usa a credencial que já tem */ }
+    video.src = urlServidor(a, c.s, `/media/recordings/${segs[i].path.split('/').map(encodeURIComponent).join('/')}`);
+    video.play().catch(() => { /* o navegador pode exigir um clique */ });
+    info.textContent = `${quando(segs[i].start)} até ${quando(segs[i].end)}`;
+  };
+  video.addEventListener('ended', () => { if (atual >= 0 && atual + 1 < segs.length) tocar(atual + 1); });
+  video.addEventListener('error', () => { if (atual >= 0) info.textContent = 'O navegador não tocou este trecho (formato de vídeo ou servidor do local inacessível).'; });
+  const carregar = async () => {
+    gravSel = { cam: sel.value, dia: dia.value || hoje() };
+    const c = lista.find(x => x.uid === gravSel.cam);
+    const local = a.cameras[c.uid];
+    trechos.replaceChildren(); segs = []; atual = -1; video.removeAttribute('src'); video.load(); info.textContent = '';
+    try { a = await acessoOp.obter(); } catch { /* usa a credencial que já tem */ }
+    if (!a.servidores[c.s] || !local) { info.textContent = a.indisponiveis[c.s] || c.motivo || 'local indisponível'; return; }
+    const ini = new Date(`${gravSel.dia}T00:00:00`).getTime() / 1000;
+    let r;
+    try {
+      const resp = await fetch(urlServidor(a, c.s, `/api/cameras/${local}/timeline?start=${ini}&end=${ini + 86400}`), { cache: 'no-store', credentials: 'omit' });
+      if (!resp.ok) throw new Error(resp.status === 401 ? MOTIVO_CONEXAO.recusado : `O servidor do local respondeu ${resp.status}`);
+      r = await resp.json();
+    } catch (e) { info.replaceChildren(e instanceof TypeError ? MOTIVO_CONEXAO.inacessivel : e.message, ' ', e instanceof TypeError ? h('a', { href: a.servidores[c.s].url, target: '_blank', rel: 'noopener' }, 'Abrir servidor') : ''); return; }
+    segs = r.local || [];
+    if (!segs.length) { info.textContent = 'Nenhum trecho gravado neste dia.'; return; }
+    // trechos seguidos viram um bloco na lista (a reprodução passa de um para o outro sozinha)
+    let bloco = null;
+    segs.forEach((s, i) => {
+      if (bloco && s.start - bloco.fim < 5) { bloco.fim = s.end; bloco.el.dataset.ate = i; bloco.el.lastChild.textContent = new Date(s.end * 1000).toLocaleTimeString('pt-BR', { timeStyle: 'short' }); return; }
+      const el = h('button', { 'data-de': i, 'data-ate': i, onclick: () => tocar(i) }, new Date(s.start * 1000).toLocaleTimeString('pt-BR', { timeStyle: 'short' }), ' – ', h('span', {}, new Date(s.end * 1000).toLocaleTimeString('pt-BR', { timeStyle: 'short' })));
+      bloco = { fim: s.end, el };
+      trechos.append(el);
+    });
+    info.textContent = 'Escolha um horário para assistir.';
+  };
+  sel.onchange = carregar; dia.onchange = carregar;
+  await carregar();
+  aoSairDa(g, () => { video.pause(); video.removeAttribute('src'); video.load(); });
+  return h('div', { class: 'vc-pagina' }, h('div', { class: 'card' }, h('div', { class: 'vc-filtros' }, h('label', {}, 'Câmera', sel), h('label', {}, 'Dia', dia)),
+    h('div', { class: 'op-play' }, video, h('div', {}, info, trechos))));
+}
+
 // ------------------------------------------------------------------ entrada
 function mostrar(id) {
   for (const x of ['login', 'troca', 'shell']) $('#' + x).classList.toggle('hidden', x !== id);
 }
-function mostrarLogin() { EU = null; clearInterval(atualizador); mostrar('login'); $('#login-form [name=usuario]').focus(); }
+function mostrarLogin() {
+  if (aoSair) { try { aoSair(); } catch { /* tela já fechada */ } aoSair = null; }
+  fecharVideo(); acessoOp.limpar();
+  EU = null; clearInterval(atualizador); mostrar('login'); $('#login-form [name=usuario]').focus(); }
 
 async function carregarEu() {
   EU = await api('/api/eu');
   $('#user-name').textContent = EU.nome || EU.usuario;
-  $('#user-role').textContent = EU.papel === 'admin' ? 'Administrador' : 'Só leitura';
+  $('#user-role').textContent = PAPEL_NOME[EU.papel] || EU.papel;
+  $('.brand').setAttribute('href', `#/${telaInicial()}`);
   $('#user-avatar').textContent = (EU.nome || EU.usuario).slice(0, 1).toUpperCase();
   $('#top-central').textContent = EU.central;
   $('#side-version').textContent = `Central ${EU.versao}`;
