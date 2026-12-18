@@ -74,7 +74,8 @@ cp models/face_detection_yunet.onnx models/face_detection_yunet_2023mar.onnx mod
    models/cct_xs_v2_global_plate_config.yaml "$STAGE/models/"
 
 # Scripts PowerShell com BOM (o Windows PowerShell 5 lê arquivos sem BOM como ANSI)
-for f in instalar_servico.ps1 remover_servico.ps1 liberar_firewall.ps1 porta_livre.ps1; do
+for f in instalar_servico.ps1 remover_servico.ps1 liberar_firewall.ps1 porta_livre.ps1 definir_funcoes.ps1 \
+         verificar_requisitos.ps1; do
     printf '\xEF\xBB\xBF' > "$STAGE/scripts/$f"; cat "installer/$f" >> "$STAGE/scripts/$f"
 done
 

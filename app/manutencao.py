@@ -114,6 +114,20 @@ def _probe_ai_process():
     from . import config
     from .ai import processo
 
+    origem = processo.origem()
+    if origem == "nenhuma":
+        return True, "este servidor não tem IA (funções)"
+    if origem == "remota":
+        st = processo.process().status()
+        par = st.get("servidor_ia") or {}
+        quem = par.get("nome") or st.get("endereco")
+        if st["state"] == "parado":
+            return True, f"IA remota em {st.get('endereco')}: conecta no primeiro uso"
+        if st["state"] != "ok":
+            return False, f"IA remota ({quem}) {st['state']}: {st['detail']} — o vídeo e a gravação continuam"
+        remoto = st.get("remoto_estado")
+        extra = f"; lá: processo de IA {remoto} ({st.get('remoto_detalhe')})" if remoto and remoto != "ok" else ""
+        return not extra, f"IA remota em {quem} ({st.get('endereco')}), {st['models']} modelo(s){extra}"
     if not config.AI_PROCESS:
         return True, "desligado (IA no próprio servidor)"
     procs = [p for p in processo.all_processes() if p.state != "parado" or p.targets]
@@ -163,10 +177,11 @@ def _probe_vehicles():
 
 def start(stop: threading.Event):
     """Registra e liga os serviços internos e a vigia. Chamado na subida do servidor."""
-    from . import api_operacao, recorder, server
+    from . import api_operacao, funcoes, recorder, server
 
-    servicos.register_loop("gravacao", "Manutenção das gravações", recorder.maintenance_loop, (stop,), stale_after=900,
-                           description="Indexa as gravações, aplica a retenção e libera espaço no disco")
+    if funcoes.tem("gravacao"):
+        servicos.register_loop("gravacao", "Manutenção das gravações", recorder.maintenance_loop, (stop,), stale_after=900,
+                               description="Indexa as gravações, aplica a retenção e libera espaço no disco")
     servicos.register_loop("saude", "Saúde e métricas do servidor", saude._loop, (stop,), stale_after=300,
                            description="Mede CPU, memória, disco, GPU e latência das câmeras")
     servicos.register_loop("backup", "Backup automático", api_operacao.backup_loop, (stop,), stale_after=1800,

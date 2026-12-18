@@ -69,6 +69,8 @@ async def lifespan(app: FastAPI):
     from . import winjob
     winjob.mark_children()           # FFmpeg e processo de IA levam a marca deste servidor (limpeza depois de queda)
     db.init()
+    from . import funcoes
+    funcoes.carregar()               # vídeo, gravação, IA: valem até o próximo reinício (D3)
     from . import plates_log
     plates_log.init()
     stats.init()
@@ -89,6 +91,9 @@ async def lifespan(app: FastAPI):
     manutencao.start(_stop)  # liga e vigia os serviços internos (gravação, saúde, backup, descoberta)
     from . import agente
     agente.ao_subir(_stop)  # Central de Infraestrutura (opcional): só liga se o servidor estiver registrado
+    if funcoes.tem("ia_rede"):   # servidor de IA: atende as câmeras de outros servidores (D3)
+        from .ai import rede
+        rede.servir(funcoes.atuais()["porta"])
     from . import energia
     energia.start()          # Windows: não suspender por inatividade enquanto o servidor grava
     threading.Thread(target=_face_startup, daemon=True, name="face-migracao").start()
@@ -98,7 +103,8 @@ async def lifespan(app: FastAPI):
     _stop.set()
     energia.stop()
     manager.stop_all()
-    from .ai import processo
+    from .ai import processo, rede
+    rede.parar_servidor()
     processo.shutdown()  # encerra o processo de IA separado (se estiver rodando)
     try:
         stats.flush()
@@ -123,6 +129,7 @@ from .manutencao import router as _manutencao_router  # noqa: E402
 from .veiculos import router as _veiculos_router  # noqa: E402
 from .face.api import router as _face_router  # noqa: E402
 from .agente import router as _agente_router  # noqa: E402
+from .api_funcoes import router as _funcoes_router  # noqa: E402
 from .face.ajustes import get as _face_settings  # noqa: E402
 from . import saude as _saude  # noqa: E402
 
@@ -283,8 +290,17 @@ def _check_url(url: str | None, ctx=None):
     raise HTTPException(400, "Endereço inválido: use rtsp://, http:// ou o caminho de um arquivo")
 
 
+def _exige_video():
+    from . import funcoes
+
+    if not funcoes.tem("video"):
+        raise HTTPException(409, "Este servidor não tem a função de vídeo: cadastre as câmeras no servidor de vídeo. "
+                                 "As funções ficam em Manutenção > Funções deste servidor.")
+
+
 @app.post("/api/cameras")
 def create_camera(body: CameraIn, ctx=need("cameras.manage")):
+    _exige_video()
     _check_url(body.main_url, ctx)
     _check_url(body.sub_url, ctx)
     company = body.company_id if ctx.superadmin and body.company_id else ctx.new_company_id()
@@ -1457,6 +1473,7 @@ class RecorderImport(RecorderIn):
 @app.post("/api/recorders")
 def import_recorder(body: RecorderImport, ctx=need("cameras.manage")):
     """Cadastra o gravador e todas as câmeras escolhidas de uma vez."""
+    _exige_video()
     if not body.channels:
         raise HTTPException(400, "Escolha pelo menos um canal")
     company = ctx.new_company_id()
@@ -1937,6 +1954,7 @@ def _health_provider() -> dict:
 # Rotas da plataforma (depois das antigas: /api/events/stream precisa vir antes de /api/events/{id})
 app.include_router(_acesso_router)
 app.include_router(_agente_router)
+app.include_router(_funcoes_router)
 app.include_router(_operacao_router)
 app.include_router(_marcadores_router)
 app.include_router(_contratos_router)

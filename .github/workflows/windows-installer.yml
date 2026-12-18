@@ -899,6 +899,84 @@ jobs:
           Start-Process -Wait -FilePath 'C:\Program Files\Vision IA\Desinstalar.exe' -ArgumentList '/S', '_?=C:\Program Files\Vision IA'
           if (Get-NetFirewallRule -DisplayName 'Vision IA*' -ErrorAction SilentlyContinue) { throw 'A desinstalação deixou regras no firewall' }
           Write-Host 'Desinstalação da instalação nova OK'
+      - name: Instalação de cada combinação de funções (servidor de IA, de vídeo e completo, D3)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Remove-Item -Recurse -Force 'C:\ProgramData\Vision IA' -ErrorAction SilentlyContinue
+          $setup = (Get-ChildItem dist\VisionIA-Servidor-Setup-*.exe | Select-Object -First 1).FullName
+          $env_ = 'C:\ProgramData\Vision IA\vision-ia.env'
+          $base = 'http://localhost:37080'
+          function Instalar([string[]]$opcoes) {
+            Start-Process -Wait -FilePath $setup -ArgumentList (@('/S') + $opcoes)
+            Get-Content 'C:\ProgramData\Vision IA\logs\instalacao.log' -Tail 25 | Out-Host
+            $cfg = Get-Content $env_
+            $cfg | Where-Object { $_ -notmatch 'PASSWORD' } | Out-Host
+            return $cfg
+          }
+          function Funcoes([string]$esperadas) {
+            # espera o serviço novo subir com as funções gravadas pelo instalador
+            foreach ($i in 1..90) {
+              try {
+                $s = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+                Invoke-RestMethod "$base/api/login" -Method Post -WebSession $s -ContentType 'application/json' `
+                  -Body '{"username":"admin","password":"TesteCI12345"}' | Out-Null
+                $f = Invoke-RestMethod "$base/api/funcoes" -WebSession $s
+                if (($f.em_uso.ativas -join ',') -eq $esperadas) { Write-Host "Funções em uso: $esperadas ($($f.ia_das_cameras))"; return @($s, $f) }
+              } catch { }
+              Start-Sleep 2
+            }
+            Get-Content 'C:\ProgramData\Vision IA\logs\vision-ia.log' -Tail 40 -ErrorAction SilentlyContinue
+            throw "O servidor não subiu com as funções $esperadas"
+          }
+          function RegraIa() {
+            $r = Get-NetFirewallRule -DisplayName 'Vision IA (IA pela rede)' -ErrorAction SilentlyContinue
+            if (-not $r) { return '' }
+            $pf = $r | Get-NetFirewallPortFilter
+            return "$($pf.Protocol) $(@($pf.LocalPort) -join ',') | $($r.Profile) | $($r.Enabled) | $($r.Action) | $($r.Direction)"
+          }
+
+          # 1) Servidor de IA: sem câmeras, atende a IA de outros servidores na porta 37510
+          $cfg = Instalar @('/PASSWORD=TesteCI12345', '/FUNCOES=ia', '/IAPORTA=37510')
+          if ($cfg -notcontains 'VMS_FUNCOES=ia,ia_rede' -or $cfg -notcontains 'VMS_IA_PORTA=37510') { throw 'As funções do servidor de IA não foram gravadas' }
+          if (-not (Select-String 'C:\ProgramData\Vision IA\logs\instalacao.log' -Pattern 'Requisitos \(ia\)' -Quiet)) { throw 'A verificação de requisitos não rodou' }
+          $s, $f = Funcoes 'ia,ia_rede'
+          if ($f.ia_das_cameras -ne 'local' -or $f.servidor_ia.porta -ne 37510) { throw "Servidor de IA inesperado: $($f | ConvertTo-Json -Depth 4 -Compress)" }
+          $t = New-Object System.Net.Sockets.TcpClient
+          $t.Connect('127.0.0.1', 37510); $t.Close()
+          Write-Host 'Porta da IA pela rede (37510) aberta'
+          if ((RegraIa) -ne 'TCP 37510 | Any | True | Allow | Inbound') { throw "Regra da IA pela rede: '$(RegraIa)'" }
+          try {
+            Invoke-RestMethod "$base/api/cameras" -Method Post -WebSession $s -ContentType 'application/json' -Body '{"name":"X","main_url":"C:\\x.mp4"}' | Out-Null
+            throw 'O servidor de IA aceitou cadastrar câmera'
+          } catch { if ($_.Exception.Response.StatusCode.value__ -ne 409) { throw } }
+          Write-Host 'OK: servidor de IA (sem câmeras, porta 37510 liberada no firewall)'
+
+          # 2) Atualização para servidor de vídeo com a IA em outro servidor (aqui, o endereço de teste)
+          $cfg = Instalar @('/FUNCOES=video', '/IAREMOTA=127.0.0.1:37510')
+          if ($cfg -notcontains 'VMS_FUNCOES=video,gravacao' -or $cfg -notcontains 'VMS_IA_REMOTA=127.0.0.1:37510') { throw 'As funções do servidor de vídeo não foram gravadas' }
+          if (@($cfg | Where-Object { $_ -match '^VMS_FUNCOES=' }).Count -ne 1) { throw 'VMS_FUNCOES ficou repetida no arquivo' }
+          $s, $f = Funcoes 'video,gravacao'
+          if ($f.ia_das_cameras -ne 'remota' -or $f.em_uso.ia_remota -ne '127.0.0.1:37510') { throw "IA remota não configurada: $($f.em_uso | ConvertTo-Json -Compress)" }
+          if (RegraIa) { throw 'A regra da IA pela rede ficou no servidor de vídeo' }
+          $cam = Invoke-RestMethod "$base/api/cameras" -Method Post -WebSession $s -ContentType 'application/json' -Body '{"name":"Teste D3","main_url":"C:\\x.mp4"}'
+          Invoke-RestMethod "$base/api/cameras/$($cam.id)" -Method Delete -WebSession $s | Out-Null
+          Write-Host 'OK: servidor de vídeo com IA remota (câmeras aceitas, regra da IA removida)'
+
+          # 3) De volta ao servidor completo
+          $cfg = Instalar @('/FUNCOES=completo')
+          if ($cfg -notcontains 'VMS_FUNCOES=video,gravacao,ia' -or $cfg -notcontains 'VMS_IA_REMOTA=') { throw 'O servidor completo não foi gravado' }
+          $s, $f = Funcoes 'video,gravacao,ia'
+          if ($f.ia_das_cameras -ne 'local') { throw 'O servidor completo não usa a IA local' }
+          # 4) Atualização sem /FUNCOES mantém as funções
+          $cfg = Instalar @()
+          if ($cfg -notcontains 'VMS_FUNCOES=video,gravacao,ia') { throw 'A atualização mudou as funções' }
+          $s, $f = Funcoes 'video,gravacao,ia'
+          Write-Host 'OK: servidor completo e atualização mantendo as funções'
+
+          Start-Process -Wait -FilePath 'C:\Program Files\Vision IA\Desinstalar.exe' -ArgumentList '/S', '_?=C:\Program Files\Vision IA'
+          if (Get-NetFirewallRule -DisplayName 'Vision IA*' -ErrorAction SilentlyContinue) { throw 'A desinstalação deixou regras no firewall' }
+          Write-Host 'Desinstalação OK'
 
   # Central de Infraestrutura instalada de verdade no Windows: serviço com o PostgreSQL próprio, firewall,
   # primeiro acesso, registro de um servidor Vision IA instalado na mesma máquina, parada controlada,

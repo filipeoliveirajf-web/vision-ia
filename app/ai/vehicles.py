@@ -302,7 +302,9 @@ def _selftest(folder: Path, manifest: dict):
     """Carrega e roda uma imagem de teste. Com o processo de IA (padrão), lá: um modelo defeituoso que derrube o
     ONNX Runtime derruba só o processo de IA (que volta sozinho), não o servidor."""
     dummy = np.full((96, 160, 3), 127, np.uint8)
-    if config.AI_PROCESS:
+    from . import processo
+
+    if processo.externo():
         from .processo import call_all
 
         try:
@@ -460,7 +462,8 @@ def remoto_rodar(folder: str, crops: list[np.ndarray]) -> tuple[list[np.ndarray]
         model = _worker_models.get(folder)
         if model is None:
             path = Path(folder)
-            if path.resolve().parent.parent.parent != MODELS_DIR.resolve():
+            recebidos = (config.DATA_DIR / "ia_rede" / "veiculos").resolve()   # vindos de outro servidor (D3)
+            if path.resolve().parent.parent.parent != MODELS_DIR.resolve() and path.resolve().parent != recebidos:
                 raise PermissionError("pasta de modelo fora da área de modelos de veículos")
             model = _Model(path, json.loads((path / "manifest.json").read_text(encoding="utf-8")))
             if len(_worker_models) >= 4:
@@ -492,7 +495,9 @@ def active_model(task: str) -> _Model | None:
         try:
             manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
             # Por padrão a sessão fica no processo de IA separado (uma falha do modelo não derruba o servidor)
-            model = _RemoteModel(folder, manifest) if config.AI_PROCESS else _Model(folder, manifest)
+            from . import processo
+
+            model = _RemoteModel(folder, manifest) if processo.externo() else _Model(folder, manifest)
         except Exception:  # noqa: BLE001
             log.exception("não foi possível carregar o modelo %s", key)
             return None

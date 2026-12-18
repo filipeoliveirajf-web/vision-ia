@@ -105,7 +105,7 @@ class AIService:
             out["faces_rec"] = face_service.embedder.engine.metrics()
         from .ai import processo
 
-        st = processo.status() if config.AI_PROCESS else None
+        st = processo.status() if processo.externo() else None
         if st is not None:
             out["processo"] = st
         return out
@@ -114,7 +114,9 @@ class AIService:
     def plates(cls):
         with cls._lock:
             if cls._plates is None:
-                if config.AI_PROCESS:
+                from .ai import processo
+
+                if processo.externo():
                     from .ai.processo import RemotePlateService
 
                     cls._plates = RemotePlateService()   # leitores no processo de IA separado

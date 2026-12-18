@@ -1,5 +1,24 @@
 # Notas da versão
 
+## 1.6.0 — em preparação (ainda não publicada)
+
+Terceira etapa da arquitetura distribuída (D3): **funções por servidor**. Inclui tudo da 1.5.0, que não chegou a
+ser publicada. Detalhes e testes em `docs/ARQUITETURA_DISTRIBUIDA.md` (seção 7.4).
+
+**Banco e configuração:** nada muda para quem atualiza — sem escolher nada, o servidor continua completo (vídeo,
+gravação e IA). As funções ficam na tabela de configurações e em três linhas novas do `vision-ia.env`.
+
+- **Funções deste servidor** (*Manutenção*): ligar e desligar vídeo, gravação, IA neste computador e atender a IA
+  de outros servidores. Um servidor sem vídeo não abre câmeras; sem gravação, as câmeras seguem ao vivo e com
+  analíticos sem gravar.
+- **IA em outro servidor:** um servidor de vídeo e gravação pode usar a IA de um servidor com placa de vídeo pela
+  rede local (TLS 1.3 com os certificados da Central; os dois servidores registrados na mesma Central; o servidor
+  de IA autoriza cada servidor de vídeo). Todos os analíticos funcionam iguais. Se o servidor de IA cair, o vídeo
+  e a gravação continuam e a IA volta sozinha.
+- **Instalador:** tela *Componentes* (completo, vídeo com IA em outro servidor, servidor de IA), verificação de
+  requisitos e porta da IA (TCP 37510) liberada no Firewall do Windows só no servidor de IA. Instalação
+  silenciosa: `/FUNCOES=completo|video|ia`, `/IAREMOTA=endereço:porta`, `/IAPORTA=37510`.
+
 ## 1.5.0 — em preparação (ainda não publicada)
 
 Duas primeiras etapas da arquitetura distribuída (D1 e D2): **Central de Infraestrutura** opcional, que acompanha

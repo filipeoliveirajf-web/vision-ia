@@ -72,7 +72,7 @@ function mtAlertsPanel(d) {
 
 // ------------------------------------------------------------------ módulo Manutenção
 routes["manutencao"] = async () => {
-  const el = h(`<div class="stack" style="max-width:1200px"><div id="mt-up"></div><div id="mt-ce"></div><div id="mt-bk"></div><div id="mt-su"></div></div>`);
+  const el = h(`<div class="stack" style="max-width:1200px"><div id="mt-up"></div><div id="mt-ce"></div><div id="mt-fn"></div><div id="mt-bk"></div><div id="mt-su"></div></div>`);
   page().append(el);
 
   // ---------------- Central de Infraestrutura (opcional: o servidor funciona igual sem ela)
@@ -111,6 +111,96 @@ routes["manutencao"] = async () => {
       if (!confirm("Desligar este servidor da Central?\n\nO certificado dele é apagado e a Central deixa de receber as informações. O monitoramento local não muda.")) return;
       try { await api("/api/central", { method: "DELETE" }); toast("Servidor desligado da Central"); } catch (err) { showError(err); }
       await loadCentral();
+    });
+  };
+
+  // ---------------- funções deste servidor (D3): vídeo, gravação, IA local, IA para outros servidores, IA remota
+  const loadFuncoes = async () => {
+    if (!(can("settings.manage") && state.user?.superadmin)) return;
+    const d = await api("/api/funcoes");
+    const sv = d.salvas, uso = d.em_uso;
+    const marca = (f) => `<label class="inline" style="margin-right:16px"><input type="checkbox" name="f_${f}" ${sv.ativas.includes(f) ? "checked" : ""}> ${esc(d.nomes[f])}</label>`;
+    const origem = { local: "IA deste computador", remota: "IA de outro servidor (pela rede)", nenhuma: "<span style='color:var(--warn)'>sem IA (analíticos desligados)</span>" }[d.ia_das_cameras];
+    const usaRede = uso.ativas.includes("ia_rede") || uso.ia_remota;
+    const ir = d.ia_remota;
+    const irPar = ir?.servidor_ia || {};
+    const irTxt = !ir ? "" : `<div class="mt-box" style="margin-top:8px"><b>IA remota</b> em <code>${esc(ir.endereco)}</code>: ${mtBadge({ ok: "ok", reiniciando: "reiniciando", falhou: "falhou", parado: "parado" }[ir.state] || "atencao")}
+        ${irPar.nome ? ` · servidor <b>${esc(irPar.nome)}</b> (versão ${esc(irPar.versao || "?")})` : ""}${irPar.plano ? ` · ${esc(irPar.plano.acelerador)}, ${irPar.plano.sessoes} sessão(ões)` : ""}
+        ${ir.state === "ok" ? ` · ${ir.models} modelo(s) carregado(s) lá · ligado há ${mtDur(ir.uptime)}` : ""}
+        ${ir.detail ? `<div style="font-size:12px;margin-top:4px;color:var(--warn)">${esc(ir.detail)}${irPar.pendente ? " — no servidor de IA: Manutenção > Funções deste servidor > Pedidos de acesso > Autorizar." : ""}</div>` : ""}
+        ${ir.state !== "ok" ? '<div class="muted" style="font-size:12px">O ao vivo, a gravação e os eventos continuam; as análises voltam sozinhas quando a IA remota responder.</div>' : ""}
+        ${ir.restarts ? `<div class="muted" style="font-size:12px">${ir.restarts} reconexão(ões)${ir.last_crash ? `, última queda em ${mtWhen(ir.last_crash)}` : ""}</div>` : ""}</div>`;
+    const si = d.servidor_ia;
+    const srvTxt = !si ? "" : `<div class="mt-box" style="margin-top:8px"><b>Atendendo a IA de outros servidores</b> na porta <code>${si.porta}</code>: ${si.escutando && !si.erro ? mtBadge("ok") : mtBadge("falhou")}
+        ${si.erro ? `<div style="font-size:12px;color:var(--danger)">${esc(si.erro)}</div>` : ""}
+        ${table([["nome", "Servidor", (v, r) => `<b>${esc(v)}</b><div class="muted" style="font-size:11px">${esc(r.uid)}</div>`], ["ip", "Endereço"],
+          ["modelos", "Modelos"], ["analises_por_s", "Análises/s"], ["desde", "Conectado desde", mtWhen]], si.conectados, "Nenhum servidor usando a IA deste agora.")}</div>`;
+    const pedidos = d.pedidos.length ? `<h4 style="margin:12px 0 4px">Pedidos de acesso</h4>
+      <p class="muted" style="font-size:12px;margin:0 0 6px">Servidores registrados na mesma Central que tentaram usar a IA deste. Só autorize os que você reconhece (confira o identificador na Central).</p>
+      ${table([["nome", "Servidor", (v, r) => `<b>${esc(v || "—")}</b><div class="muted" style="font-size:11px">${esc(r.uid)}</div>`], ["ip", "Endereço"],
+        ["tentativas", "Tentativas"], ["ultimo", "Última", mtWhen],
+        ["uid", "", (v) => `<div class="row-actions"><button class="btn primary" data-aut="${esc(v)}">Autorizar</button><button class="btn" data-rec="${esc(v)}">Recusar</button></div>`]], d.pedidos)}` : "";
+    const autorizados = d.autorizados.length ? `<h4 style="margin:12px 0 4px">Servidores autorizados</h4>
+      ${table([["nome", "Servidor", (v, r) => `<b>${esc(v || "—")}</b><div class="muted" style="font-size:11px">${esc(r.uid)}</div>`], ["ip", "Endereço"],
+        ["desde", "Desde", mtWhen], ["por", "Por"], ["uid", "", (v) => `<button class="btn" data-rev="${esc(v)}">Revogar</button>`]], d.autorizados)}` : "";
+    const p = panel("Funções deste servidor", "server", `
+      <p class="muted" style="font-size:13px;margin-top:0">Numa instalação com vários servidores, cada um pode ter só parte das funções: por exemplo, um servidor de vídeo e gravação usando a IA de um servidor com placa de vídeo.
+        Um servidor completo (o padrão) tem tudo. <b>Mudanças valem ao reiniciar o servidor.</b></p>
+      <div class="mt-box">Agora: <b>${uso.ativas.map((f) => esc(d.nomes[f])).join(" · ") || "—"}</b> · IA das câmeras: ${origem}
+        ${d.reiniciar ? `<div style="margin-top:6px;color:var(--warn)">Há mudanças salvas que valem no próximo início. <button class="btn" id="mt-fn-rs">Reiniciar o servidor agora</button></div>` : ""}
+        ${usaRede && !d.registrado ? '<div style="margin-top:6px;color:var(--warn)">IA pela rede precisa deste servidor registrado na Central (acima) — os dois servidores na mesma Central.</div>' : ""}</div>
+      ${irTxt}${srvTxt}${pedidos}${autorizados}
+      <form id="mt-fn-f" style="margin-top:12px">
+        <div>${["video", "gravacao", "ia", "ia_rede"].map(marca).join("")}</div>
+        <div class="row" style="gap:12px;flex-wrap:wrap;align-items:flex-end;margin-top:8px">
+          <label style="flex:1;min-width:260px">IA remota: endereço do servidor de IA (vazio = não usar) <input name="ia_remota" value="${esc(sv.ia_remota)}" placeholder="ex.: 192.168.0.20 ou ia01:${d.porta_padrao}" autocomplete="off"></label>
+          <button type="button" class="btn" id="mt-fn-t">Testar conexão</button>
+          <label>Porta para atender outros servidores <input name="porta" type="number" min="1024" max="65535" value="${sv.porta}" style="width:110px"></label>
+          <button class="primary">Salvar funções</button>
+        </div>
+        <div id="mt-fn-res" class="muted" style="font-size:12px;margin-top:6px"></div>
+      </form>`);
+    $("#mt-fn", el).replaceChildren(p);
+    paintIcons(p);
+    const form = $("#mt-fn-f", p);
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const f = new FormData(form);
+      const ativas = ["video", "gravacao", "ia", "ia_rede"].filter((x) => f.get(`f_${x}`));
+      try {
+        const r = await api("/api/funcoes", { method: "PUT", body: { ativas, ia_remota: (f.get("ia_remota") || "").trim(), porta: Number(f.get("porta")) || d.porta_padrao } });
+        toast(r.reiniciar ? "Funções salvas: valem ao reiniciar o servidor" : "Funções salvas");
+      } catch (err) { showError(err); }
+      await loadFuncoes();
+    });
+    $("#mt-fn-t", p).addEventListener("click", async (e) => {
+      const end = (new FormData(form).get("ia_remota") || "").trim();
+      const out = $("#mt-fn-res", p);
+      if (!end) { out.textContent = "Informe o endereço do servidor de IA."; return; }
+      e.target.disabled = true; out.textContent = "Testando…";
+      try {
+        const r = await api("/api/funcoes/testar-ia-remota", { method: "POST", body: { endereco: end } });
+        out.innerHTML = r.ok ? `<span style="color:var(--ok)">Conectou: servidor <b>${esc(r.nome || r.uid)}</b>, versão ${esc(r.versao)}, ${esc(r.plano?.acelerador || "")} com ${r.plano?.sessoes} sessão(ões).</span>`
+          : `<span style="color:var(--warn)">${esc(r.erro)}</span>${r.pendente ? " O pedido já aparece lá para autorizar." : ""}`;
+      } catch (err) { showError(err); out.textContent = ""; }
+      e.target.disabled = false;
+    });
+    $("#mt-fn-rs", p)?.addEventListener("click", async () => {
+      if (!confirm("Reiniciar o servidor agora?\n\nAs câmeras e as estações reconectam sozinhas em instantes.")) return;
+      try { const r = await api("/api/atualizacao/reiniciar", { method: "POST" }); toast(r.mensagem); } catch (err) { showError(err); }
+    });
+    p.addEventListener("click", async (e) => {
+      const b = e.target.closest("button[data-aut],button[data-rec],button[data-rev]");
+      if (!b) return;
+      try {
+        if (b.dataset.aut) { await api(`/api/ia-rede/pedidos/${encodeURIComponent(b.dataset.aut)}/autorizar`, { method: "POST" }); toast("Servidor autorizado a usar a IA deste"); }
+        else if (b.dataset.rec) { await api(`/api/ia-rede/pedidos/${encodeURIComponent(b.dataset.rec)}`, { method: "DELETE" }); toast("Pedido recusado"); }
+        else {
+          if (!confirm("Revogar o acesso deste servidor à IA?\n\nEle para de ser atendido na hora (as câmeras dele ficam sem análises).")) return;
+          await api(`/api/ia-rede/autorizados/${encodeURIComponent(b.dataset.rev)}`, { method: "DELETE" }); toast("Acesso revogado");
+        }
+      } catch (err) { showError(err); }
+      await loadFuncoes();
     });
   };
 
@@ -270,5 +360,5 @@ routes["manutencao"] = async () => {
     e.target.disabled = false;
   });
 
-  await Promise.all([loadUpdate(), loadBackup(), loadCentral().catch(() => {})]);
+  await Promise.all([loadUpdate(), loadBackup(), loadCentral().catch(() => {}), loadFuncoes().catch(() => {})]);
 };

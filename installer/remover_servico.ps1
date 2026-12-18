@@ -36,5 +36,7 @@ if (-not $KeepFirewall) {
     & netsh.exe advfirewall firewall delete rule name="$TaskName" 2>&1 | Out-Null
     Get-NetFirewallRule -DisplayName "$TaskName (busca na rede)" | Remove-NetFirewallRule
     & netsh.exe advfirewall firewall delete rule name="$TaskName (busca na rede)" 2>&1 | Out-Null
+    Get-NetFirewallRule -DisplayName "$TaskName (IA pela rede)" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+    & netsh.exe advfirewall firewall delete rule name="$TaskName (IA pela rede)" 2>&1 | Out-Null
 }
 exit 0

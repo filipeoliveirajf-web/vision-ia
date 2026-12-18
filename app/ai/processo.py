@@ -607,14 +607,47 @@ class AIProcess:
 
 
 _process: AIProcess | None = None          # o processo único (sem divisão por placa)
+_fora = None                               # IA remota (rede.IARemota) ou servidor sem IA (rede.SemIA)
 _processes: dict[int, AIProcess] = {}      # um por placa de vídeo
 _plock = threading.Lock()
 _group_cache: tuple[float, list] = (0.0, [None])
 GROUP_CACHE_S = 30.0
 
 
+def origem() -> str:
+    """De onde vem a IA das câmeras deste servidor: 'local', 'remota' (outro servidor) ou 'nenhuma' (D3)."""
+    from .. import funcoes
+
+    return funcoes.ia_das_cameras()
+
+
+def externo() -> bool:
+    """A IA roda fora deste processo do servidor (processo de IA local ou servidor de IA pela rede)?"""
+    return config.AI_PROCESS or origem() != "local"
+
+
+def _de_fora():
+    """O "processo de IA" quando a IA não é deste computador: a IA remota ou o aviso de servidor sem IA."""
+    global _fora
+    from .. import funcoes
+    from . import rede
+
+    alvo = funcoes.ia_remota()
+    with _plock:
+        if alvo is None:
+            if not isinstance(_fora, rede.SemIA):
+                _fora = rede.SemIA()
+        elif not (isinstance(_fora, rede.IARemota) and (_fora.host, _fora.porta) == alvo):
+            if _fora is not None:
+                _fora.shutdown()
+            _fora = rede.IARemota(*alvo)
+        return _fora
+
+
 def process(device: int | None = None) -> AIProcess:
     global _process
+    if origem() != "local":
+        return _de_fora()
     with _plock:
         if device is None:
             if _process is None:
@@ -628,14 +661,15 @@ def process(device: int | None = None) -> AIProcess:
 
 def all_processes() -> list[AIProcess]:
     with _plock:
-        return ([_process] if _process is not None else []) + [_processes[d] for d in sorted(_processes)]
+        return (([_fora] if _fora is not None else []) + ([_process] if _process is not None else [])
+                + [_processes[d] for d in sorted(_processes)])
 
 
 def group_devices(refresh: bool = False) -> list:
     """Placas que têm processo próprio: [None] (um processo só) ou a lista de placas do plano (duas ou mais).
     refresh=True relê o plano agora (ao criar um motor: o administrador pode ter acabado de trocar as placas)."""
     global _group_cache
-    if not config.AI_PROCESS_PER_GPU:
+    if not config.AI_PROCESS_PER_GPU or origem() != "local":
         return [None]
     now = time.monotonic()
     ts, devs = _group_cache

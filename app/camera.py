@@ -50,7 +50,9 @@ class CameraWorker:
         self.want_until = 0.0
         self.decoding = False
         self.last_check = 0.0
-        self.record_enabled = bool(cam["record"])
+        from . import funcoes
+
+        self.record_enabled = bool(cam["record"]) and funcoes.tem("gravacao")   # servidor sem gravação: só ao vivo
         self.direct_viewers = 0  # ao vivo direto (vídeo sem recodificar) sendo assistido agora
         self.codecs: dict[str, str] = {}  # endereço -> codec (h264/hevc), lido na verificação da câmera
         self.analytics = CameraAnalytics(self.id, self.name, json.loads(cam["analytics"] or "{}"))
@@ -585,6 +587,10 @@ class CameraManager:
         if old:
             old.stop()
         if not cam["enabled"]:
+            return
+        from . import funcoes
+
+        if not funcoes.tem("video"):   # servidor só de IA: nenhuma câmera é aberta aqui
             return
         w = CameraWorker(cam)
         with self.lock:

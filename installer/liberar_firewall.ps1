@@ -1,4 +1,5 @@
-# Libera o Vision IA no Firewall do Windows: as portas do servidor (TCP) e a busca pelos clientes (UDP 37020).
+# Libera o Vision IA no Firewall do Windows: as portas do servidor (TCP), a busca pelos clientes (UDP 37020) e, num
+# servidor de IA (VMS_FUNCOES com ia_rede), a porta da IA pela rede (VMS_IA_PORTA, TCP 37510 por padrão).
 # Chamado pelo instalador (instalar_servico.ps1) e pelo atalho "Liberar o Vision IA no Firewall do Windows".
 #
 # As portas vêm de <DataDir>\vision-ia.env (VMS_PORT e VMS_HTTPS_PORT) quando não são informadas: rodar este
@@ -21,6 +22,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $Rule = 'Vision IA'
 $DiscoveryRule = "$Rule (busca na rede)"
+$IaRule = "$Rule (IA pela rede)"        # servidor de IA (D3): porta que os servidores de vídeo usam
 $DiscoveryPort = 37020
 $config = Join-Path $DataDir 'vision-ia.env'
 $logDir = Join-Path $DataDir 'logs'
@@ -132,9 +134,15 @@ $HttpsPort = Read-Port $HttpsPort 'VMS_HTTPS_PORT' 8443
 $ports = @($Port)
 if ($HttpsPort -ne $Port) { $ports += $HttpsPort }
 
+# Servidor de IA: a porta da IA pela rede (VMS_FUNCOES com ia_rede; VMS_IA_PORTA, padrão 37510)
+$funcoes = (Get-EnvValue 'VMS_FUNCOES').ToLowerInvariant()
+$iaPorta = Read-Port 0 'VMS_IA_PORTA' 37510
+$serveIa = ($funcoes -split '[,; ]+') -contains 'ia_rede'
+
 if ($mode -eq 'nao') {
     Remove-Rule $Rule
     Remove-Rule $DiscoveryRule
+    Remove-Rule $IaRule
     Log "Firewall do Windows: nenhuma regra criada (opção 'nao'). Libere as portas TCP $($ports -join ' e ') e a UDP $DiscoveryPort por conta própria."
     exit 0
 }
@@ -149,6 +157,14 @@ else { Log "ERRO: não foi possível liberar as portas TCP $($ports -join ' e ')
 $okBusca = Add-Rule $DiscoveryRule 'UDP' @($DiscoveryPort) $profiles 'busca do servidor pelo Vision IA Cliente'
 if ($okBusca) { Log "Firewall do Windows: busca pelos clientes liberada (UDP $DiscoveryPort, $where)." }
 else { Log "Aviso: a busca pelos clientes (UDP $DiscoveryPort) não foi liberada; as estações precisam informar o IP e a porta." }
+
+if ($serveIa) {
+    $okIa = Add-Rule $IaRule 'TCP' @($iaPorta) $profiles 'IA pela rede para outros servidores Vision IA (TLS com certificado)'
+    if ($okIa) { Log "Firewall do Windows: IA pela rede liberada (TCP $iaPorta, $where)." }
+    else { Log "ERRO: a porta da IA pela rede (TCP $iaPorta) não foi liberada; os servidores de vídeo não vão conseguir usar este servidor de IA." }
+} else {
+    Remove-Rule $IaRule   # não atende mais a IA de outros: a porta volta a ficar fechada
+}
 
 # Situação das redes deste computador (ajuda o suporte quando uma estação não conecta)
 try {

@@ -25,6 +25,29 @@ pasta de dados separada do programa, que é o que precisa de backup.
 Instalação silenciosa: `VisionIA-Servidor-Setup-<versão>.exe /S /PASSWORD=SenhaForte2026`. Opções:
 `/PORT=` (porta de acesso), `/HTTPSPORT=` (porta do HTTPS) e `/FIREWALL=todas|privadas|nao`.
 
+### Componentes: um servidor completo ou funções separadas (1.6.0)
+
+Na instalação nova, a tela *Componentes* pergunta o que o computador vai fazer:
+
+- **Servidor completo** (padrão): câmeras, gravação e IA no mesmo computador — como sempre foi.
+- **Servidor de vídeo e gravação, com a IA em outro servidor:** informe o endereço do servidor de IA
+  (`192.168.0.20` ou `ia01:37510`), ou deixe para depois em *Manutenção › Funções deste servidor*.
+- **Servidor de IA:** sem câmeras; atende a IA das câmeras de outros servidores pela porta **TCP 37510**, liberada
+  no Firewall do Windows (regra "Vision IA (IA pela rede)").
+
+Para a IA pela rede, **os dois servidores precisam estar registrados na mesma Central de Infraestrutura**
+(seção 1b): a conexão usa os certificados emitidos por ela. Depois, no painel do servidor de IA, em *Manutenção ›
+Funções deste servidor*, autorize o pedido de acesso do servidor de vídeo.
+
+Antes de instalar, o instalador confere o mínimo da opção escolhida e avisa (dá para continuar mesmo assim):
+memória (8 GB com IA, 4 GB sem), 4 núcleos, disco livre na pasta de dados (100 GB com gravação, 10 GB sem) e,
+no servidor de IA, se há placa de vídeo. Isso não mede quantas câmeras cabem: meça depois em *Desempenho da IA ›
+Medir capacidade*. O resultado fica em `C:\ProgramData\Vision IA\logs\instalacao.log`.
+
+Instalação silenciosa: `/FUNCOES=completo|video|ia`, `/IAREMOTA=endereço:porta` (servidor de vídeo) e
+`/IAPORTA=37510` (servidor de IA). **Atualizar por cima sem `/FUNCOES` mantém as funções**; com `/FUNCOES`, troca.
+As funções ficam em `VMS_FUNCOES`, `VMS_IA_REMOTA` e `VMS_IA_PORTA` no `vision-ia.env`.
+
 ### Porta e Firewall do Windows (1.3.2)
 
 - **Instalação nova:** o servidor usa a porta própria do Vision IA, **37080**, e **37443** para o HTTPS. Se uma

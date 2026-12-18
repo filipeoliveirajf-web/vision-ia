@@ -320,7 +320,9 @@ def motor(name: str, spec, outputs: str = "first", float32: bool = False, worker
     """
     from .. import config
 
-    if config.AI_PROCESS and isinstance(spec, SessionSpec):
+    from . import processo
+
+    if processo.externo() and isinstance(spec, SessionSpec):
         from .processo import RemoteEngine
 
         return RemoteEngine(name, spec, outputs, float32, workers, max_batch, batched)

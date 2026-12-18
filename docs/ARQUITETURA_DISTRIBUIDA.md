@@ -232,9 +232,11 @@ hardware deles; depois da D2 já recebe todos os alertas mesmo com internet inst
 | D1a — Central, agente e registro | **Pronta no código e testada** (ver abaixo) |
 | D1b — instalador da Central no Windows | **Pronta e testada** na CI do Windows (instalação, servidor registrado, atualização por cima, desinstalação; ver 7.2) |
 | D2 — sincronização confiável | **Pronta no código e testada** (ver 7.3) |
-| D3 a D8 | Não iniciadas |
+| D3 — funções por servidor | **Pronta no código e testada** (ver 7.4) |
+| D4 a D8 | Não iniciadas |
 
-D1 e D2 saem juntas na versão **1.5.0** (a 1.4.0 não chegou a ser publicada).
+D1 e D2 saem juntas na versão **1.5.0** (a 1.4.0 não chegou a ser publicada); a D3 entra na **1.6.0**, que inclui
+tudo da 1.5.0.
 
 ### 7.1 O que a D1a entrega
 
@@ -373,3 +375,70 @@ e auditoria durante a queda chegam todos, uma vez, na ordem, e a queda aparece n
 Central fora do ar** (o servidor mostra o motivo, guarda tudo e envia quando o banco volta); **Central antiga sem o
 recurso** (nada é mandado e nada se perde); API das telas novas. As telas foram conferidas num navegador de verdade.
 
+### 7.4 O que a D3 entrega
+
+**Funções por servidor** (`app/funcoes.py`; guardadas na tabela `settings`, sem migração de banco):
+
+| Função | O que liga | Observação |
+|---|---|---|
+| Vídeo | câmeras, ao vivo, analíticos | sem ela o servidor não abre câmeras e recusa cadastrar (409) |
+| Gravação | gravação contínua e por evento | exige vídeo; desligada, as câmeras continuam ao vivo e com analíticos |
+| IA neste computador | o processo de IA local | |
+| Atender a IA de outros servidores | a IA pela rede (porta TCP 37510 por padrão) | exige IA neste computador |
+| IA remota | as câmeras daqui usam a IA de outro servidor | exige vídeo; não combina com "atender outros" |
+
+A Central mostra as funções reais de cada servidor (armazenamento = gravação; gateway = vídeo; banco e agente
+sempre presentes quando registrado). As funções vêm da instalação (`VMS_FUNCOES`, `VMS_IA_REMOTA`,
+`VMS_IA_PORTA`) e mudam em *Manutenção › Funções deste servidor*; valem no próximo início (botão de reiniciar na
+própria tela). Se o arquivo de configuração mudar (reinstalação com outra escolha), vale o do arquivo.
+
+**IA pela rede** (`app/ai/rede.py`): o servidor de vídeo usa a mesma interface do processo de IA local, e por
+isso todos os analíticos (detecção, placas, faces, veículos, capacidade) funcionam iguais com a IA em outro
+computador.
+
+- **Segurança:** TLS 1.3 com certificado dos dois lados, emitido pela AC da Central (os dois servidores precisam
+  estar registrados na mesma Central). O servidor de vídeo confere que o certificado do servidor de IA foi emitido
+  pela AC e fixa o identificador dele na primeira conexão (trocar a máquina no endereço é recusado). O servidor de
+  IA **só atende servidores autorizados** no painel dele (pedido de acesso → Autorizar/Recusar; Revogar derruba a
+  conexão na hora). Tudo isso fica na auditoria.
+- **Formato próprio sem pickle** (JSON + buffers de números), sem execução de código vindo da rede; caminhos de
+  modelos presos às pastas do servidor de IA. O servidor de IA usa o **próprio plano** (placa de vídeo e modelos
+  dele) e divide o mesmo motor entre vários servidores de vídeo. Modelos de veículos treinados no servidor de
+  vídeo são enviados uma vez (identificados por SHA-256) e guardados no servidor de IA.
+- **Banda:** a imagem vai sem compressão com perdas, cortando só as bordas de enchimento (letterbox): cerca de
+  **0,29 MB por análise** com o modelo leve e **0,69 MB** com o modelo de 640 em câmera 16:9 — na ordem de
+  **9 a 22 Mbit/s por câmera a 4 análises/s** antes da economia por movimento. Para dezenas de câmeras, rede
+  gigabit dedicada entre os servidores.
+- **Queda:** com o servidor de IA fora do ar, as câmeras seguem ao vivo e gravando, os analíticos ficam parados
+  (o painel mostra "IA remota indisponível — o vídeo e a gravação continuam") e a conexão volta sozinha
+  (1 s, 2 s, 5 s… até 60 s), sem reiniciar nada.
+
+**Instalador:** nova tela *Componentes* (servidor completo; vídeo e gravação com IA em outro servidor; servidor
+de IA), opções silenciosas `/FUNCOES=completo|video|ia`, `/IAREMOTA=endereço:porta`, `/IAPORTA=37510`,
+**verificação de requisitos** da opção escolhida (memória, processador, disco e placa de vídeo, com aviso e
+opção de continuar) e liberação da porta da IA no Firewall do Windows só no servidor de IA (regra
+"Vision IA (IA pela rede)", removida ao trocar de função ou desinstalar). Atualizar por cima sem escolher
+mantém as funções. O instalador da Central já existe desde a D1b.
+
+**Testes** (`tests/test_ia_rede.py`, `tests/test_instalador_funcoes.py`; CI do Windows):
+combinações válidas e inválidas de funções; servidor sem vídeo não abre câmeras e sem gravação não grava;
+**vídeo num servidor e IA em outro** (dois servidores de verdade, em processos separados, registrados numa Central
+real: pedido de acesso, autorização, resultado da IA igual ao local, placas, faces e veículos, revogação);
+outro computador no endereço e cliente sem certificado da Central recusados; **IA remota caindo** (o servidor de
+IA é encerrado: vídeo e gravação continuam, o painel avisa; ele volta e as detecções retornam sozinhas);
+formato sem pickle, corte sem perda e caminhos presos. Na CI do Windows, **instalação de cada combinação**:
+servidor de IA (porta 37510 aberta e liberada, câmera recusada), atualização para servidor de vídeo com IA
+remota (regra da IA removida, câmeras aceitas), volta ao completo, atualização sem escolha mantendo as funções e
+desinstalação sem regras.
+
+**Medição (não é capacidade suportada):** no mesmo computador de 4 núcleos, sem placa de vídeo, servidor de IA e
+de vídeo ligados pela rede local da própria máquina, 8 análises simultâneas por 15 s:
+
+| Modelo | IA pela rede | IA local | Bytes por análise |
+|---|---|---|---|
+| YOLOX tiny | 39,5 análises/s (mediana 202 ms, p95 217 ms) | 39,8/s (200 ms, 217 ms) | 292 KB |
+| YOLOX S | 11,0 análises/s (mediana 738 ms, p95 792 ms) | 10,7/s (774 ms, 806 ms) | 691 KB |
+
+Ou seja, o protocolo não acrescenta custo visível quando a rede não é o gargalo. Isso **não** mede uma rede real
+entre dois computadores nem um servidor de IA com placa de vídeo; a capacidade de cada instalação continua sendo
+medida no próprio servidor (*Desempenho da IA › Medir capacidade*).

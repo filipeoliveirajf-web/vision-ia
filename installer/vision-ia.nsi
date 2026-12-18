@@ -38,6 +38,7 @@ OutFile "${OUTFILE}"
 
 ; Usados antes da cópia dos arquivos (escolha da porta): ficam no começo do pacote compactado
 ReserveFile "${STAGE}\scripts\porta_livre.ps1"
+ReserveFile "${STAGE}\scripts\verificar_requisitos.ps1"
 ReserveFile /plugin nsExec.dll
 
 ; Assinatura do desinstalador (installer/assinar.sh, só com o certificado da empresa: -DASSINAR=...)
@@ -60,10 +61,10 @@ VIAddVersionKey "LegalCopyright" "${APP}"
 !define MUI_UNICON "${STAGE}\vision-ia.ico"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Instalação do ${PRODUCT}"
-!define MUI_WELCOMEPAGE_TEXT "Este assistente vai instalar o ${PRODUCT} ${VERSION} no computador que vai gravar e analisar as câmeras (cerca virtual, contagem, placas e reconhecimento facial).$\r$\n$\r$\nO servidor roda como serviço: inicia junto com o Windows, mesmo sem ninguém conectado. Nos computadores dos operadores, instale o Vision IA Cliente.$\r$\n$\r$\nSe já houver uma versão do Vision IA neste computador, ela será atualizada mantendo câmeras, usuários e gravações.$\r$\n$\r$\nClique em Avançar para continuar."
+!define MUI_WELCOMEPAGE_TEXT "Este assistente vai instalar o ${PRODUCT} ${VERSION} no computador que vai gravar e analisar as câmeras (cerca virtual, contagem, placas e reconhecimento facial).$\r$\n$\r$\nCom vários servidores, cada um pode ter só parte das funções: vídeo e gravação num, IA em outro (próximas telas).$\r$\n$\r$\nO servidor roda como serviço: inicia junto com o Windows, mesmo sem ninguém conectado. Nos computadores dos operadores, instale o Vision IA Cliente.$\r$\n$\r$\nSe já houver uma versão do Vision IA neste computador, ela será atualizada mantendo câmeras, usuários e gravações.$\r$\n$\r$\nClique em Avançar para continuar."
 !define MUI_FINISHPAGE_TITLE "${PRODUCT} instalado"
 !define MUI_FINISHPAGE_TEXT_LARGE   ; a página final também diz a porta e a situação do firewall
-!define MUI_FINISHPAGE_TEXT "O serviço já está em execução.$\r$\n$\r$\nNeste computador, use o atalho Vision IA na Área de Trabalho.$\r$\n$\r$\nNos computadores dos operadores, instale o Vision IA Cliente e clique em $\"Procurar na rede$\" (ou informe o IP deste computador e a porta $Port).$\r$\n$\r$\n$FwNote$\r$\n$\r$\nUsuário: admin"
+!define MUI_FINISHPAGE_TEXT "O serviço já está em execução.$\r$\n$\r$\nNeste computador, use o atalho Vision IA na Área de Trabalho.$\r$\n$\r$\nNos computadores dos operadores, instale o Vision IA Cliente e clique em $\"Procurar na rede$\" (ou informe o IP deste computador e a porta $Port).$\r$\n$\r$\n$FwNote$FnNote$\r$\n$\r$\nUsuário: admin"
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "Abrir o ${APP} agora"
 !define MUI_FINISHPAGE_RUN_FUNCTION OpenApp
@@ -74,6 +75,7 @@ Var PortGiven    ; "1" = /PORT= informada
 Var HttpsGiven   ; "1" = /HTTPSPORT= informada
 Var Firewall     ; /FIREWALL=todas|privadas|nao ("" = a opção gravada, ou todas)
 Var FwNote       ; frase da página final sobre o firewall
+Var FnNote       ; frase da página final sobre as funções (servidor de vídeo ou de IA)
 Var Password
 Var DataDir
 Var Upgrade
@@ -83,10 +85,18 @@ Var hPass2
 Var AutoOpen   ; "" = não abrir; "normal"; "telacheia"
 Var hAuto
 Var hFull
+Var Funcoes    ; completo | video | ia ("" = atualização sem escolha: mantém as funções atuais)
+Var IaRemota   ; servidor de vídeo: endereço do servidor de IA (pode ficar para depois, no painel)
+Var IaPorta    ; servidor de IA: porta da IA pela rede
+Var hComp1
+Var hComp2
+Var hComp3
+Var hIaEnd
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${STAGE}\LICENCAS.txt"
 !insertmacro MUI_PAGE_DIRECTORY
+Page custom ComponentesPage ComponentesPageLeave
 Page custom ConfigPage ConfigPageLeave
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -115,8 +125,13 @@ Function .onInit
   StrCpy $HttpsGiven "0"
   StrCpy $Firewall ""
   StrCpy $FwNote ""
+  StrCpy $FnNote ""
   StrCpy $Upgrade "0"
+  StrCpy $Funcoes ""
+  StrCpy $IaRemota ""
+  StrCpy $IaPorta "37510"
   ; Instalação silenciosa: VisionIA-Setup.exe /S /PASSWORD=senha [/PORT=37080] [/HTTPSPORT=37443] [/FIREWALL=todas|privadas|nao]
+  ;   [/FUNCOES=completo|video|ia] [/IAREMOTA=endereço:porta] [/IAPORTA=37510]
   ${GetParameters} $R0
   ClearErrors
   ${GetOptions} $R0 "/PASSWORD=" $R1
@@ -140,6 +155,22 @@ Function .onInit
   ${GetOptions} $R0 "/FIREWALL=" $R2
   ${IfNot} ${Errors}
     StrCpy $Firewall $R2
+  ${EndIf}
+  ; Funções do servidor (D3): completo (padrão), video (IA em outro servidor) ou ia (servidor de IA)
+  ClearErrors
+  ${GetOptions} $R0 "/FUNCOES=" $R2
+  ${IfNot} ${Errors}
+    StrCpy $Funcoes $R2
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $R0 "/IAREMOTA=" $R2
+  ${IfNot} ${Errors}
+    StrCpy $IaRemota $R2
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $R0 "/IAPORTA=" $R2
+  ${IfNot} ${Errors}
+    StrCpy $IaPorta $R2
   ${EndIf}
   ; Abrir ao iniciar o Windows: /AUTOABRIR=normal ou /AUTOABRIR=telacheia
   StrCpy $AutoOpen ""
@@ -222,6 +253,62 @@ Function PickPort
     ${If} $R9 != ""
       StrCpy $Port $R9
     ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+; ------------------------------------------------------------------ componentes (funções deste servidor)
+Function ComponentesPage
+  ${If} $Upgrade == "1"
+    Abort  ; atualização: mantém as funções (trocam no painel, em Manutenção > Funções deste servidor)
+  ${EndIf}
+  !insertmacro MUI_HEADER_TEXT "Componentes" "O que este computador vai fazer"
+  nsDialogs::Create 1018
+  Pop $0
+  ${NSD_CreateLabel} 0 0 100% 20u "Numa instalação com vários servidores, cada computador pode ter só parte das funções. Na dúvida, escolha o servidor completo (dá para mudar depois no painel)."
+  Pop $0
+  ${NSD_CreateRadioButton} 0 24u 100% 12u "Servidor completo: câmeras, gravação e IA neste computador"
+  Pop $hComp1
+  ${NSD_CreateRadioButton} 0 40u 100% 12u "Servidor de vídeo e gravação, com a IA em outro servidor"
+  Pop $hComp2
+  ${NSD_CreateLabel} 12u 54u 45% 12u "Endereço do servidor de IA (opcional):"
+  Pop $0
+  ${NSD_CreateText} 57% 52u 40% 12u "$IaRemota"
+  Pop $hIaEnd
+  ${NSD_CreateRadioButton} 0 72u 100% 12u "Servidor de IA: atende a IA das câmeras de outros servidores (sem câmeras aqui)"
+  Pop $hComp3
+  ${NSD_CreateLabel} 0 92u 100% 30u "IA em outro servidor usa a rede local: os dois servidores precisam estar registrados na mesma Central de Infraestrutura, e o servidor de IA autoriza cada servidor de vídeo no painel dele. Antes de instalar, o instalador confere memória, processador e disco para a opção escolhida."
+  Pop $0
+  ${If} $Funcoes == "video"
+    ${NSD_Check} $hComp2
+  ${ElseIf} $Funcoes == "ia"
+    ${NSD_Check} $hComp3
+  ${Else}
+    ${NSD_Check} $hComp1
+  ${EndIf}
+  nsDialogs::Show
+FunctionEnd
+
+Function ComponentesPageLeave
+  StrCpy $Funcoes "completo"
+  ${NSD_GetState} $hComp2 $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $Funcoes "video"
+  ${EndIf}
+  ${NSD_GetState} $hComp3 $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $Funcoes "ia"
+  ${EndIf}
+  ${NSD_GetText} $hIaEnd $IaRemota
+  ; Requisitos da função escolhida: avisa e deixa decidir (não mede capacidade; isso é feito depois, no painel)
+  File "/oname=$PLUGINSDIR\verificar_requisitos.ps1" "${STAGE}\scripts\verificar_requisitos.ps1"
+  ${DisableX64FSRedirection}
+  nsExec::ExecToStack '${PS} -File "$PLUGINSDIR\verificar_requisitos.ps1" -DataDir "$DataDir" -Funcoes $Funcoes'
+  Pop $0
+  Pop $1
+  ${EnableX64FSRedirection}
+  ${If} $0 == "1"
+    MessageBox MB_ICONEXCLAMATION|MB_YESNO "Este computador está abaixo do mínimo para a opção escolhida:$\r$\n$\r$\n$1$\r$\nInstalar mesmo assim?" IDYES +2
+    Abort
   ${EndIf}
 FunctionEnd
 
@@ -368,6 +455,27 @@ Section "Vision IA" SecMain
     FileWrite $0 "VMS_ADMIN_USER=admin$\r$\n"
     FileWrite $0 "VMS_ADMIN_PASSWORD=$Password$\r$\n"
     FileClose $0
+    ${If} $Funcoes == ""
+      StrCpy $Funcoes "completo"
+    ${EndIf}
+  ${EndIf}
+
+  ; Funções deste servidor (instalação nova, ou atualização com /FUNCOES=): antes do serviço e do firewall
+  ${If} $Funcoes != ""
+    ${DisableX64FSRedirection}
+    nsExec::ExecToLog '${PS} -File "$INSTDIR\scripts\verificar_requisitos.ps1" -DataDir "$DataDir" -Funcoes $Funcoes'
+    Pop $0
+    nsExec::ExecToLog '${PS} -File "$INSTDIR\scripts\definir_funcoes.ps1" -DataDir "$DataDir" -Funcoes $Funcoes -IaRemota "$IaRemota" -IaPorta $IaPorta'
+    Pop $0
+    ${EnableX64FSRedirection}
+    ${If} $Funcoes == "ia"
+      StrCpy $FnNote "$\r$\n$\r$\nServidor de IA: registre-o na Central de Infraestrutura e autorize os servidores de vídeo no painel (Manutenção > Funções deste servidor). Porta da IA pela rede: TCP $IaPorta."
+    ${ElseIf} $Funcoes == "video"
+      StrCpy $FnNote "$\r$\n$\r$\nServidor de vídeo: a IA das câmeras vem de outro servidor. Registre os dois na mesma Central e informe o endereço do servidor de IA no painel (Manutenção > Funções deste servidor), se ainda não informou."
+    ${EndIf}
+    ${If} $0 != "0"
+      MessageBox MB_ICONEXCLAMATION "Não foi possível gravar as funções do servidor ($Funcoes). O servidor sobe como servidor completo; ajuste em Manutenção > Funções deste servidor." /SD IDOK
+    ${EndIf}
   ${EndIf}
 
   DetailPrint "Registrando e iniciando o serviço (pode levar até 2 minutos)…"

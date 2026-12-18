@@ -41,7 +41,13 @@ INTERVALO_INVENTARIO = 6 * 3600
 ESPERA_MAX = 60.0               # espera máxima entre tentativas de reconexão
 JANELA_LOTES = 4                # lotes da fila de saída enviados sem confirmação ao mesmo tempo
 INTERVALO_PODA = 600.0          # limites da fila de saída conferidos a cada 10 min (com ou sem conexão)
-FUNCOES = ["video", "ia", "gravacao", "banco", "armazenamento", "agente"]  # servidor completo (D3 separa)
+
+
+def _funcoes() -> list[str]:
+    """Funções reais deste servidor (app/funcoes.py), como a Central mostra."""
+    from . import funcoes
+
+    return funcoes.lista_para_central(registrado=True)
 
 
 class ErroAgente(Exception):
@@ -376,7 +382,7 @@ def _canal_uma_vez(stop: threading.Event) -> None:
     ident = server.identity()
     from . import licenca
 
-    mandar(ola=pb.Ola(servidor_uid=_uid(), nome=ident.get("name", ""), versao=config.VERSION, funcoes=FUNCOES,
+    mandar(ola=pb.Ola(servidor_uid=_uid(), nome=ident.get("name", ""), versao=config.VERSION, funcoes=_funcoes(),
                       id_local=ident.get("id", ""), codigo_instalacao=licenca.installation_id(),
                       fuso=time.strftime("%z")))
     parar_envio = threading.Event()

@@ -184,14 +184,14 @@ def medir(cameras_ativas: int = 0, uso_antes: float = 0.0, segundos: float = 2.0
         params = {"model_file": desempenho.detector_model(), "devices": p.devices or [None],
                   "workers": p.workers, "threads": p.threads, "segundos": segundos,
                   "lotes": [b for b in LOTES if b <= max(1, p.max_batch)]}
-        if config.AI_PROCESS:
-            from . import processo
+        from . import processo
 
+        if processo.externo():
             r = processo.call("capacidade.medir", params, timeout=600)
         else:
             r = remoto_medir(params)
         r |= {"quando": time.time(), "cameras_ativas": int(cameras_ativas), "uso_antes": round(float(uso_antes), 3),
-              "acelerador": p.accelerator}
+              "acelerador": r.get("acelerador") or p.accelerator}   # IA remota: o acelerador do servidor de IA
         data = _ler()
         data.setdefault("medicoes", {})[_chave(r["modelo"], r["provider"], r["placas"])] = r
         data["ultima"] = r

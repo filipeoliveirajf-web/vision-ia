@@ -41,7 +41,9 @@ ACTIONS = {
     "atualizacao_aplicada": "Atualização aplicada", "atualizacao_revertida": "Atualização revertida",
     "servidor_reiniciado": "Servidor reiniciado pelo painel",
     "central_registrado": "Servidor registrado na Central", "central_registro_recusado": "Registro na Central recusado",
-    "central_desligado": "Servidor desligado da Central", "suporte_pacote": "Pacote de suporte gerado", "retencao": "Limpeza por retenção",
+    "central_desligado": "Servidor desligado da Central", "funcoes_alteradas": "Funções do servidor alteradas",
+    "ia_rede_autorizado": "Servidor autorizado a usar a IA deste", "ia_rede_recusado": "Pedido de uso da IA recusado",
+    "ia_rede_revogado": "Acesso à IA deste servidor revogado", "suporte_pacote": "Pacote de suporte gerado", "retencao": "Limpeza por retenção",
 }
 
 
