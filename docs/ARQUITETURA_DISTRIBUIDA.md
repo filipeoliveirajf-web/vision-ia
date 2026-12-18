@@ -233,10 +233,11 @@ hardware deles; depois da D2 já recebe todos os alertas mesmo com internet inst
 | D1b — instalador da Central no Windows | **Pronta e testada** na CI do Windows (instalação, servidor registrado, atualização por cima, desinstalação; ver 7.2) |
 | D2 — sincronização confiável | **Pronta no código e testada** (ver 7.3) |
 | D3 — funções por servidor | **Pronta no código e testada** (ver 7.4) |
-| D4 a D8 | Não iniciadas |
+| D4 — distribuição de câmeras e tarefas de IA | **Pronta no código e testada** (ver 7.5) |
+| D5 a D8 | Não iniciadas |
 
 D1 e D2 saem juntas na versão **1.5.0** (a 1.4.0 não chegou a ser publicada); a D3 entra na **1.6.0**, que inclui
-tudo da 1.5.0.
+tudo da 1.5.0; a D4 entra na **1.7.0**, que inclui tudo da 1.6.0.
 
 ### 7.1 O que a D1a entrega
 
@@ -442,3 +443,69 @@ de vídeo ligados pela rede local da própria máquina, 8 análises simultâneas
 Ou seja, o protocolo não acrescenta custo visível quando a rede não é o gargalo. Isso **não** mede uma rede real
 entre dois computadores nem um servidor de IA com placa de vídeo; a capacidade de cada instalação continua sendo
 medida no próprio servidor (*Desempenho da IA › Medir capacidade*).
+
+### 7.5 O que a D4 entrega
+
+**Catálogo de câmeras na Central** (migração 3 do PostgreSQL, aditiva): cada câmera pelo identificador global,
+com o servidor em que roda agora, imagem, gravação, analíticos, carga que pede à IA (análises/s), prioridade e
+as **tarefas de IA** (detecção, placas, faces) com modelo, ritmo pedido, ritmo que coube na divisão da IA, ritmo
+conseguido nos últimos 10 s, estado (rodando, limitada, sem imagem, sem IA, erro, parada), último erro e tempo da
+última análise. Vem do inventário que cada servidor já manda.
+
+**Configuração das câmeras na Central:** o servidor só manda a configuração completa (endereços com senha,
+analíticos, zonas) a uma Central que anuncia o recurso `distribuicao`, pelo canal mTLS. Na Central ela fica
+**cifrada** (Fernet) com uma chave guardada na pasta dos certificados (`cameras.chave`), fora do banco: o banco
+e os comandos guardados nele nunca têm a senha legível; ela só é aberta na hora de enviar ao servidor de destino.
+**Faça backup dessa pasta junto com o banco** (sem a chave, as configurações guardadas não abrem, e as câmeras
+voltam a ser enviadas pelos servidores na próxima conexão).
+
+**Limites e capacidade:** por servidor, o máximo de câmeras (definido na Central) e a **capacidade da IA medida no
+próprio servidor** (ao vivo ou pelo *Medir capacidade*). Nenhum número é presumido: sem limite de câmeras
+definido, o servidor não recebe câmeras automaticamente; sem capacidade medida, não recebe câmeras com
+analíticos. A **reserva** (padrão 20%) fica livre para picos.
+
+**Modos** por instalação: *manual* (só quem opera transfere), *assistido* (a Central sugere, um administrador
+aplica ou descarta) e *automático* (a Central transfere sozinha). Câmeras **fixas** nunca saem por decisão
+automática. A Central age quando:
+
+- um servidor fica sem comunicação além da **tolerância** (padrão 5 min): todas as câmeras dele;
+- a IA de um servidor para além da tolerância (placa de vídeo que falhou sem voltar, IA remota fora do ar): as
+  câmeras com analíticos;
+- a IA passa do teto (por exemplo, voltou só no processador depois de perder a placa de vídeo): as de menor
+  prioridade, até voltar ao teto.
+
+O planejamento coloca primeiro as câmeras de maior prioridade e cada uma no destino que fica menos ocupado;
+**nenhum destino passa do limite de câmeras nem da capacidade medida menos a reserva**. O que não couber fica num
+alerta com o motivo. Destino que recusou uma câmera não é tentado de novo para ela por 30 minutos.
+
+**Transferência em duas fases** (comandos pelo canal, guardados e reenviados até concluir, idempotentes):
+`camera.importar` no destino (mesma configuração, licença do destino conferida, auditoria "câmera recebida da
+Central") e, **só depois de o destino confirmar**, `camera.liberar` na origem (a câmera é desligada e marcada
+"transferida para …"; as gravações antigas continuam lá). Com a origem fora do ar, o pedido espera por ela. Destino
+sem resposta em 10 minutos: transferência falha e alerta. A cópia antiga na origem não toma a câmera de volta no
+catálogo; se alguém religar à mão, a Central alerta "câmera ativa em dois servidores".
+
+**Ritmo por analítico:** detecção (0,2 a 30 análises/s), placas (leituras por segundo, 0 = acompanha a detecção;
+antes era fixo em 2/s) e faces (0,2 a 25/s), mais a prioridade da câmera na divisão da IA — no próprio servidor
+(*Analíticos* da câmera) ou pela Central (`camera.ritmo`).
+
+**Telas da Central:** *Mapa de infraestrutura* (servidores de cada instalação com funções, câmeras/limite, IA
+pedida/capacidade com a reserva marcada, situação da IA e câmeras), *Câmeras* (catálogo, transferir com o motivo
+de cada destino que não pode receber, fixar), *Distribuição* (modo, reserva, tolerância, limites, sugestões e
+histórico de transferências) e *Analíticos* (gerenciador das tarefas de IA, com ajuste de ritmo e prioridade).
+Mudanças ficam no histórico de operações da Central e na auditoria do servidor.
+
+**Testes** (`tests/test_distribuicao_servidor.py`, `tests/test_distribuicao_central.py`,
+`tests/test_distribuicao_ponta.py`): **servidor cheio recusa**; limite de câmeras não definido e IA não medida
+recusam; **queda de servidor redistribui sem passar do limite** (prioridade alta primeiro, a que não cabe vira
+alerta, o ciclo seguinte não repete); **destino que recusa** (licença cheia) falha com alerta e não é tentado de
+novo; **falha de GPU** (IA "falhou" e "IA remota fora") no modo assistido vira sugestão, aplicada vira
+transferência, e vence quando a IA volta; câmera fixa fica; configuração nunca legível no banco; **transferência de
+ida e volta com um servidor Vision IA de verdade** pelo canal gRPC (desligar na origem, religar com a senha
+íntegra, ritmo de placas e prioridade aplicados, comando inválido recusado); no servidor: receber, liberar e
+receber de volta sem duplicar; recusas (URL apontando para arquivos do servidor, identificador inválido, licença
+cheia, servidor sem vídeo); ritmo de placas limitando as leituras.
+
+**Limites desta etapa:** a Central não move gravações antigas (ficam na origem); não há balanceamento contínuo por
+equilíbrio de carga (só reação a queda, falha de IA e IA acima do teto, além das transferências manuais). Não
+foi medida com centenas de câmeras: a bancada de carga é a D8.

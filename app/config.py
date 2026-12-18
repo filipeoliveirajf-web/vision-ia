@@ -15,7 +15,7 @@ os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")  # ONNX Runtime sem telemetr
 # assim o número da placa escolhida no Desempenho da IA é o mesmo que o painel mostra
 os.environ.setdefault("CUDA_DEVICE_ORDER", "PCI_BUS_ID")
 
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 # Primeira versão com o runtime atual (Python 3.13 e as bibliotecas de requirements.lock). Uma atualização
 # offline (.vupd) não troca o Python nem as bibliotecas: só pode ir para instalações a partir desta versão.
 # Ao trocar o Python ou uma biblioteca, subir esta versão junto (as anteriores precisam do instalador completo).

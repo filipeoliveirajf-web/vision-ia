@@ -1,5 +1,26 @@
 # Notas da versão
 
+## 1.7.0 — em preparação (ainda não publicada)
+
+Quarta etapa da arquitetura distribuída (D4): **distribuição de câmeras e tarefas de IA** entre os servidores de
+uma instalação, pela Central. Inclui tudo da 1.6.0, que não chegou a ser publicada. Detalhes e testes em
+`docs/ARQUITETURA_DISTRIBUIDA.md` (seção 7.5).
+
+**Banco:** migração aditiva no servidor (duas colunas em câmeras: para onde foi transferida e quando) e na Central
+(catálogo de câmeras, distribuição, transferências e sugestões). Sem Central, nada muda.
+
+- **Transferir câmera** de um servidor para outro pela Central: o destino liga a câmera com a mesma configuração
+  (endereços, senha, analíticos, zonas) e só depois a origem desliga. As gravações antigas ficam na origem; a
+  câmera aparece lá como "transferida para …".
+- **Modos manual, assistido e automático**, com limite de câmeras por servidor, capacidade da IA medida e reserva:
+  servidor fora do ar, IA parada (placa de vídeo) ou IA acima do limite fazem a Central sugerir ou transferir
+  câmeras, sem passar de nenhum limite.
+- **Central — telas novas:** *Mapa de infraestrutura*, *Câmeras*, *Distribuição* e *Analíticos* (tarefas de IA de
+  cada câmera com ritmo, prioridade, estado e erros).
+- **Placas:** leituras por segundo configuráveis em *Analíticos* da câmera (antes fixo em 2 por segundo).
+- A configuração das câmeras guardada na Central fica cifrada com uma chave na pasta dos certificados: inclua essa
+  pasta no backup da Central.
+
 ## 1.6.0 — em preparação (ainda não publicada)
 
 Terceira etapa da arquitetura distribuída (D3): **funções por servidor**. Inclui tudo da 1.5.0, que não chegou a
