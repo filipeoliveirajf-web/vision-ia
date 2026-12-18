@@ -1,5 +1,31 @@
 # Notas da versão
 
+## 2.0.0 — em preparação (ainda não publicada)
+
+Sétima etapa da arquitetura distribuída (D7): **operação central**. A Central passa a definir a configuração, as
+atualizações e o acesso aos painéis dos servidores, com verificação em duas etapas obrigatória e backups cifrados.
+Inclui tudo da 1.9.0, que não chegou a ser publicada. Detalhes e testes em `docs/ARQUITETURA_DISTRIBUIDA.md`
+(seção 7.8).
+
+**Banco:** migrações aditivas na Central (verificação em duas etapas, configuração dos servidores, pacotes e
+implantações, perfil nos servidores). O banco do servidor não muda. Sem Central, só o backup cifrado muda (abaixo).
+
+- **Verificação em duas etapas obrigatória na Central** para administradores e "Só leitura" (operadores conforme a
+  política em *Segurança*): aplicativo autenticador, cadastro no primeiro acesso, 8 códigos de recuperação, o
+  administrador zera a de quem perdeu o celular.
+- **Backup cifrado da Central** (`.vcbk`, senha de backup): banco, certificados e configuração. Agenda diária,
+  retenção, teste de restauração e restauração pelo atalho *Restaurar backup da Vision IA Central*.
+- **Backup do servidor:** com senha de backup, o banco também vai cifrado no arquivo (antes só a chave ia cifrada).
+- **Configuração dos servidores** definida na Central (backup automático, exigir HTTPS, limite de fotos por
+  minuto), para todos ou por instalação. Servidor desligado recebe quando voltar; a tela mostra aplicada, pendente
+  ou erro, com *Reenviar*.
+- **Atualizações em lote** com o pacote `.vupd` do fornecedor: piloto, tamanho do lote, prazo, verificação de cada
+  servidor depois de reiniciar e **reversão** do lote quando um falha; cancelar e reverter manualmente.
+- **Painel do servidor pela Central:** cada usuário da Central tem um perfil nos servidores; *Abrir painel do
+  servidor* entra direto, sem senha do servidor, com esse perfil. Mudar o perfil ou bloquear o usuário corta o
+  acesso em todos os servidores.
+- Comandos de console da Central (nova senha do admin, restaurar backup) funcionam também com o serviço parado.
+
 ## 1.9.0 — em preparação (ainda não publicada)
 
 Sexta etapa da arquitetura distribuída (D6): **operador multi-servidor**. O operador entra na Central e acompanha

@@ -58,6 +58,7 @@ _status = {"conectado": False, "erro": "", "desde": None, "ultimo_contato": None
            "sincroniza": False, "distribui": False, "central_versao": ""}
 _lock = threading.Lock()
 _desligar = threading.Event()   # pedido para largar o canal atual (registro novo ou desligamento)
+_acordar_laco = threading.Event()   # registro novo: tenta conectar já, sem esperar a próxima tentativa
 _chamada = None                 # chamada gRPC aberta (para cancelar)
 
 
@@ -210,6 +211,7 @@ def registrar(codigo: str, endereco: str | None = None) -> dict:
                                ensure_ascii=False).encode())
     _desligar.clear()
     _set(erro="", tentativas=0)
+    _acordar_laco.set()
     from . import sincronizacao
 
     sincronizacao.ativar()  # daqui em diante, eventos e auditoria sobem para a Central
@@ -631,6 +633,20 @@ def _canal_uma_vez(stop: threading.Event) -> None:
         _set(conectado=False)
 
 
+def _pausa(stop: threading.Event, segundos: float) -> bool:
+    """Espera entre tentativas. Volta antes (True) quando um registro novo pede para conectar já: depois de várias
+    quedas a espera chega a 1 minuto, e quem acabou de registrar o servidor não deve esperar por ela."""
+    fim = time.time() + segundos
+    while not stop.is_set():
+        resta = fim - time.time()
+        if resta <= 0:
+            return False
+        if _acordar_laco.wait(min(resta, 0.5)):
+            _acordar_laco.clear()
+            return True
+    return False
+
+
 def _laco(stop: threading.Event) -> None:
     from . import servicos
 
@@ -650,7 +666,7 @@ def _laco(stop: threading.Event) -> None:
     while not stop.is_set():
         servicos.beat("central")
         if not registrado():
-            stop.wait(5)
+            _pausa(stop, 5)
             continue
         podar()
         _desligar.clear()
@@ -670,8 +686,7 @@ def _laco(stop: threading.Event) -> None:
             _status["tentativas"] += 1
         _set(conectado=False, erro=erro)
         log.warning("canal com a Central: %s (nova tentativa em %.0f s)", erro, espera)
-        stop.wait(espera + random.uniform(0, espera / 2))
-        espera = min(espera * 2, ESPERA_MAX)
+        espera = 2.0 if _pausa(stop, espera + random.uniform(0, espera / 2)) else min(espera * 2, ESPERA_MAX)
 
 
 def _explicar(e: Exception) -> str:

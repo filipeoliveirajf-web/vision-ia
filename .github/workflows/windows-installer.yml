@@ -1258,6 +1258,50 @@ jobs:
           Invoke-RestMethod "$c/api/eu/senha" -Method Post -WebSession $cs -SkipCertificateCheck -ContentType 'application/json' `
             -Body (@{ atual = $nova; nova = 'CentralCI#2026x' } | ConvertTo-Json) | Out-Null
           Write-Host 'OK: senha redefinida pelo console sem derrubar a Central'
+      - name: Configuração definida na Central e painel do servidor aberto pela Central (D7)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cfg = Get-Content 'C:\ProgramData\Vision IA\vision-ia.env'
+          $porta = ($cfg | Where-Object { $_ -match '^VMS_PORT=' }) -replace 'VMS_PORT=', ''
+          $base = "http://localhost:$porta"
+          $s = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+          Invoke-RestMethod "$base/api/login" -Method Post -WebSession $s -ContentType 'application/json' `
+            -Body '{"username":"admin","password":"TesteCI12345"}' | Out-Null
+          $c = 'https://127.0.0.1:37500'
+          Import-Module "$env:GITHUB_WORKSPACE\src\.github\ci\Central.psm1"
+          $cs = Enter-Central 'admin' 'CentralCI#2026x' $c
+          # limite de fotos por minuto definido para todos os servidores: chega pelo canal e o servidor aplica
+          Invoke-RestMethod "$c/api/config-servidores/global" -Method Put -WebSession $cs -SkipCertificateCheck `
+            -ContentType 'application/json' -Body '{"capturas_por_min":45}' | Out-Null
+          $meu = $null
+          foreach ($i in 1..40) {
+            $sit = Invoke-RestMethod "$c/api/config-servidores" -WebSession $cs -SkipCertificateCheck
+            $meu = @($sit.servidores) | Where-Object { $_.uid -eq $env:SERVIDOR }
+            if ($meu.estado -eq 'aplicada') { break }
+            Start-Sleep 3
+          }
+          $meu | ConvertTo-Json | Out-Host
+          if ($meu.estado -ne 'aplicada') { throw "A configuração não foi aplicada no servidor ($($meu.estado) $($meu.erro))" }
+          $pol = (Invoke-RestMethod "$base/api/captures/stats" -WebSession $s).policy
+          if ($pol.per_minute -ne 45 -or -not $pol.central) { throw "O servidor não ficou com o limite da Central: $($pol | ConvertTo-Json -Compress)" }
+          # painel do servidor aberto pela Central: credencial curta, de uso único, com o perfil do usuário da Central
+          $p = Invoke-RestMethod "$c/api/servidores/$env:SERVIDOR/painel" -Method Post -WebSession $cs -SkipCertificateCheck
+          if ($p.perfil -ne 'superadmin') { throw "Perfil inesperado do admin da Central: $($p.perfil)" }
+          $u = [uri]$p.url
+          $sb = "$($u.Scheme)://$($u.Authority)"
+          $token = $u.Fragment.TrimStart('#')
+          $ps = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+          $r = Invoke-RestMethod "$sb/api/central/entrar" -Method Post -WebSession $ps -SkipCertificateCheck `
+            -ContentType 'application/json' -Body (@{ credencial = $token } | ConvertTo-Json)
+          $me = Invoke-RestMethod "$sb/api/me" -WebSession $ps -SkipCertificateCheck
+          if ($me.username -ne 'admin@central' -or $me.role -ne 'superadmin') { throw "Sessão aberta com o usuário errado: $($me.username) $($me.role)" }
+          try {
+            Invoke-RestMethod "$sb/api/central/entrar" -Method Post -SkipCertificateCheck -ContentType 'application/json' `
+              -Body (@{ credencial = $token } | ConvertTo-Json) | Out-Null
+            throw 'A mesma credencial abriu o painel duas vezes'
+          } catch { if ($_.Exception.Message -eq 'A mesma credencial abriu o painel duas vezes') { throw }; Write-Host "Segundo uso recusado: $($_.ErrorDetails.Message)" }
+          Write-Host 'OK: configuração da Central aplicada no servidor e painel aberto pela Central com o perfil dela'
       - name: Backup cifrado da Central, teste de restauração e restauração pelo console (D7)
         shell: pwsh
         run: |

@@ -236,11 +236,13 @@ hardware deles; depois da D2 já recebe todos os alertas mesmo com internet inst
 | D4 — distribuição de câmeras e tarefas de IA | **Pronta no código e testada** (ver 7.5) |
 | D5 — License Manager | **Pronta no código e testada** (ver 7.6) |
 | D6 — operador multi-servidor | **Pronta no código e testada** (ver 7.7) |
-| D7 e D8 | Não iniciadas |
+| D7 — operação central | **Pronta no código e testada** (ver 7.8) |
+| D8 | Não iniciada |
 
 D1 e D2 saem juntas na versão **1.5.0** (a 1.4.0 não chegou a ser publicada); a D3 entra na **1.6.0**, que inclui
 tudo da 1.5.0; a D4 entra na **1.7.0**, que inclui tudo da 1.6.0; a D5 entra na **1.8.0**, que inclui tudo
-da 1.7.0; a D6 entra na **1.9.0**, que inclui tudo da 1.8.0.
+da 1.7.0; a D6 entra na **1.9.0**, que inclui tudo da 1.8.0; a D7 entra na **2.0.0**, que inclui tudo da
+1.9.0.
 
 ### 7.1 O que a D1a entrega
 
@@ -648,3 +650,75 @@ um local fora do ar, servidor inacessível com "Abrir servidor").
 de leitura e de um servidor; os registros de acesso do servidor a mostram. Gravações do gravador (DVR/NVR) não
 entram na tela da Central nesta etapa (só os trechos gravados pelo Vision IA). A decisão "uma empresa ou
 integrador" (seção 6), tomada depois desta etapa (uma empresa só), não muda o que ela entrega.
+
+### 7.8 O que a D7 entrega
+
+**Verificação em duas etapas obrigatória na Central.** Administradores e usuários "Só leitura" sempre usam código
+de aplicativo autenticador (TOTP, o mesmo código do servidor, em `app/protocolo/totp.py`); operadores também, a
+não ser que o administrador desligue em *Segurança*. Quem ainda não cadastrou entra numa sessão que só serve para o
+cadastro (nenhuma tela abre antes). Cada código vale uma vez; 8 códigos de recuperação de uso único; o
+administrador zera a verificação de quem perdeu o celular. O segredo fica cifrado no banco (AES-256-GCM, chave em
+`certificados/segredos.key`).
+
+**Backup cifrado da Central** (`.vcbk`): banco inteiro (`pg_dump`), certificados (autoridade certificadora, chave
+das credenciais, chave dos segredos) e configuração, cifrados com a senha de backup (scrypt + AES-256-GCM em blocos
+de 4 MB, com bloco final marcado: arquivo cortado é recusado). Agenda diária, quantos manter, backup agora, **teste
+de restauração** (decifra, confere o manifesto e restaura num banco temporário contando as linhas) e restauração
+pelo console (`restaurar_backup_central.cmd`, com a Central parada; a pasta de certificados anterior fica ao lado
+como `certificados.antes-…`).
+
+**Backup do servidor com o banco cifrado.** Com senha de backup definida, o `vms.db` vai no zip como
+`vms.db.cifrado` (mesmo formato em blocos, chave própria de cada arquivo derivada da chave mestra); a conferência,
+o teste de restauração e a restauração pelo terminal decifram. Sem senha, nada muda.
+
+**Configuração dos servidores definida na Central** (tela *Configuração dos servidores*): backup automático (com
+hora, quantos manter e senha opcional, guardada cifrada na Central e enviada só pelo canal mTLS), exigir HTTPS e
+limite de fotos por minuto. Vale para todos os servidores ou por instalação (a instalação substitui a chave
+inteira). Cada servidor recebe um comando `config.aplicar` com só as chaves definidas; o que a Central não define
+continua sendo do servidor. **Servidor desligado recebe quando voltar** (os comandos pendentes são reenviados na
+reconexão; uma mudança nova substitui a anterior que ainda não tinha chegado). A tela mostra por servidor:
+aplicada, pendente, erro (com a mensagem e o botão *Reenviar*) ou sem configuração. No painel do servidor, os
+campos definidos aparecem com a marca "definido pela Central".
+
+**Atualizações em lote com reversão** (tela *Atualizações*): o administrador envia o pacote `.vupd` do fornecedor
+(o mesmo da atualização offline), que a Central confere (assinatura do fornecedor e SHA-256 de cada arquivo) antes
+de aceitar. A implantação escolhe os servidores (ou todos os que precisam), o tamanho do lote, **piloto** (um
+servidor sozinho primeiro), prazo e se **reverte o lote** quando um falha. Servidores já na versão ou abaixo da
+versão mínima do pacote ficam de fora, com o motivo. Cada servidor baixa o pacote da Central por HTTPS (token do
+comando, certificado da AC da Central), confere de novo, faz backup, aplica e reinicia; a Central espera ele voltar
+na versão nova e manda **verificar** (versão, banco, serviços essenciais). Falha, prazo vencido ou servidor que
+voltou sozinho na versão antiga interrompem a implantação; com *reverter o lote*, os servidores já atualizados do
+lote voltam para a versão anterior. Também dá para cancelar (o que já foi fica) e reverter tudo manualmente. Uma
+implantação em andamento por vez.
+
+**Usuários e permissões centrais nos servidores.** Em *Usuários* da Central, cada administrador ou usuário "Só
+leitura" recebe um **perfil nos painéis dos servidores** (Superadministrador, Administrador da empresa, Supervisor
+de segurança, Analista, Auditor, Somente leitura ou Sem acesso; os perfis são os do próprio servidor). Em
+*Servidores › servidor*, **Abrir painel do servidor** emite uma credencial assinada pela Central (2 minutos, uso
+único, para aquele servidor); a página `central-entrar.html` do servidor a troca por uma sessão de até 8 horas do
+usuário local `nome@central` com esse perfil (criado ou atualizado na hora, senha aleatória que ninguém conhece).
+Mudar o perfil, desativar ou excluir o usuário na Central desativa o `nome@central` em todos os servidores
+(desligados recebem quando voltarem). Recusas ficam na auditoria do servidor ("login_central_recusado").
+
+**Banco:** migrações aditivas 6 a 9 da Central (verificação em duas etapas, configuração dos servidores, pacotes e
+implantações, perfil nos servidores). No servidor, nenhuma mudança de esquema (o estado da configuração da Central
+fica no estado do agente; os usuários `@central` são usuários comuns).
+
+**Testes:** `tests/test_seguranca_central.py` (cadastro obrigatório, código reusado recusado, recuperação, zerar,
+política dos operadores, backup cifrado sem conteúdo legível, senha errada, arquivo cortado, teste de restauração e
+restauração); `tests/test_manutencao.py` (banco cifrado no backup do servidor e restauração pelo terminal);
+`tests/test_config_central.py` (o servidor aplica só o que veio; **servidor fora do ar recebe a configuração quando
+volta**, a instalação substitui a global, recusa com erro e *Reenviar*); `tests/test_atualizacao_central.py`
+(pacote adulterado recusado; **de ponta a ponta com um servidor Vision IA de verdade**: baixa, aplica, reinicia,
+verifica e conclui, e uma verificação que falha reverte; lotes com piloto e falha revertendo o lote; prazo,
+servidor que voltou sozinho, cancelar e reverter); `tests/test_painel_central.py` (perfil levado ao servidor,
+credencial de uso único, outro servidor, vencida, adulterada, revogação ao mudar o perfil e ao desativar);
+`tests/test_postgres_local_console.py`. Na CI do Windows: login na Central com código, operador com verificação no
+Cliente, backup cifrado com teste de restauração e restauração pelo console, configuração da Central aplicada no
+servidor instalado na mesma máquina e painel do servidor aberto pela Central. As telas foram conferidas no Chromium.
+
+**Limites desta etapa:** a atualização em lote leva o que o `.vupd` leva (código, telas, documentos); mudanças no
+Python embutido, FFmpeg ou executáveis continuam exigindo o instalador completo. A atualização de ponta a ponta foi
+testada no Linux com um servidor de verdade; no Windows, a aplicação do `.vupd` e o reinício pelo serviço são os
+mesmos da atualização offline já testada na CI. O painel aberto pela Central precisa que o navegador alcance o
+HTTPS do servidor (como o vídeo dos operadores na D6).

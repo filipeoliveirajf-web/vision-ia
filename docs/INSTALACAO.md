@@ -138,9 +138,23 @@ digital mostrada com a de *Configurações › Certificados* da Central. O víde
 pela porta HTTPS deles (padrão 37443): as estações dos operadores precisam alcançar essa porta (rede da empresa ou
 VPN). Se chegam por outro endereço, informe-o em *Servidores › servidor › Acesso dos operadores*.
 
-**Cópia de segurança da Central:** com o serviço parado, copie a pasta `C:\ProgramData\Vision IA Central` inteira
-(o banco, a chave da autoridade certificadora e a chave que assina as cotas de licença, `licenca_central.pem`,
-estão nela; guarde a cópia em lugar protegido).
+**Verificação em duas etapas (a partir da 2.0.0):** no primeiro acesso, cada administrador cadastra o código no
+aplicativo autenticador do celular (Google Authenticator, Microsoft Authenticator ou outro TOTP) e guarda os 8
+códigos de recuperação. Sem isso nenhuma tela da Central abre. Quem perder o celular pede a outro administrador
+*Usuários › usuário › Zerar verificação*.
+
+**Cópia de segurança da Central:** em *Segurança*, defina a senha de backup (guarde-a fora da Central: sem ela o
+backup não abre), a pasta (de preferência outro disco ou um compartilhamento) e a hora do backup diário; use
+*Testar restauração* de vez em quando. Para restaurar, use o atalho **Restaurar backup da Vision IA Central** (para a Central,
+pede o arquivo `.vcbk` e a senha e inicia de novo). Sem a 2.0.0, ou como cópia extra: com o serviço parado, copie a
+pasta `C:\ProgramData\Vision IA Central` inteira (o banco, a chave da autoridade certificadora e a chave que assina
+as cotas de licença, `licenca_central.pem`, estão nela; guarde a cópia em lugar protegido).
+
+**Operação central (a partir da 2.0.0):** *Configuração dos servidores* define backup, HTTPS e limite de fotos de
+todos os servidores (ou por instalação); *Atualizações* recebe o pacote `.vupd` do fornecedor e o aplica em lotes,
+com piloto e reversão; em *Usuários*, o campo **Painel dos servidores** define com que perfil cada usuário entra
+no painel de um servidor por *Servidores › servidor › Abrir painel do servidor* (o navegador precisa alcançar a
+porta HTTPS do servidor, padrão 37443).
 
 ## 2. Docker
 

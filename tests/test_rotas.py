@@ -10,6 +10,7 @@ PUBLICAS = {  # rotas que, por desenho, funcionam sem sessão
     ("POST", "/api/login"), ("GET", "/api/server"), ("GET", "/api/health"), ("GET", "/metrics"), ("GET", "/api/server/ping"),
     ("GET", "/api/info"), ("GET", "/api/branding"),
     ("GET", "/api/tls/certificado.crt"),   # certificado público do HTTPS (nunca a chave) para o navegador confiar
+    ("POST", "/api/central/entrar"),       # D7: só entra com credencial assinada pela Central (curta, de uso único)
 }
 STREAMS = ("/api/events/stream", "/stream", "/mjpeg", "/live")           # respostas sem fim: fora da varredura de GET
 PERIGOSAS = ("/api/atualizacao/reiniciar", "/api/logout")                 # derrubam o servidor ou a sessão de teste
