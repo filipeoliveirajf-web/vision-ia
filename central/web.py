@@ -20,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import config
+from .distribuicao import ErroDistribuicao
 from .nucleo import Central, ErroRegistro
 
 log = logging.getLogger("central.web")
@@ -108,6 +109,31 @@ class ServidorIn(BaseModel):
 
 class ComandoIn(BaseModel):
     tipo: str
+
+
+class LimitesIn(BaseModel):
+    max_cameras: int | None = Field(None, ge=0, le=10000)
+
+
+class DistribuicaoIn(BaseModel):
+    modo: str = Field(pattern="^(manual|assistido|automatico)$")
+    reserva: float = Field(0.2, ge=0, le=0.8)
+    tolerancia_min: int = Field(5, ge=1, le=1440)
+
+
+class TransferirIn(BaseModel):
+    destino: str = Field(max_length=40)
+    motivo: str = Field("", max_length=300)
+
+
+class FixarIn(BaseModel):
+    fixa: bool
+
+
+class RitmoIn(BaseModel):
+    analitico: str = Field(pattern="^(deteccao|placas|faces)$")
+    ritmo: float | None = Field(None, ge=0, le=30)
+    prioridade: str | None = Field(None, pattern="^(alta|normal|baixa)$")
 
 
 class UsuarioIn(BaseModel):
@@ -440,6 +466,126 @@ def criar_app(central: Central) -> FastAPI:
                            "s.inventario->>'ram_total_gb' AS ram_total_gb FROM servidores s "
                            "JOIN instalacoes i ON i.uid = s.instalacao_uid WHERE NOT s.revogado ORDER BY i.nome, s.nome")
         return [_linha(r) | {"online": central.online(str(r["uid"]))} for r in rows]
+
+    # ------------------------------------------------------------------ D4: distribuição de câmeras e tarefas de IA
+    dist = central.distribuicao
+
+    def _erro_dist(e: ErroDistribuicao):
+        raise HTTPException(e.status, str(e)) from None
+
+    @app.get("/api/mapa")
+    def mapa(_=Depends(usuario_atual)):
+        """Mapa de infraestrutura: instalações, servidores (funções, limites, IA) e câmeras por servidor."""
+        out = []
+        for i in banco.todos("SELECT uid, nome, cidade FROM instalacoes ORDER BY nome"):
+            inst = str(i["uid"])
+            srvs = dist.servidores(inst)
+            cams = dist.catalogo(inst)
+            for s in srvs:
+                s["online"] = central.online(s["uid"])
+                s["cameras_lista"] = [{"uid": c["uid"], "nome": c["nome"], "online": c["online"], "ia": c["ia"],
+                                       "sem_imagem": c["sem_imagem"], "carga": c["carga"]}
+                                      for c in cams if c["servidor_uid"] == s["uid"] and c["ativa"]]
+            out.append({"uid": inst, "nome": i["nome"], "cidade": i["cidade"],
+                        "distribuicao": _linha(dist.config_instalacao(inst)), "servidores": srvs,
+                        "sem_servidor": sum(1 for c in cams if not c["servidor_uid"])})
+        return out
+
+    @app.get("/api/cameras")
+    def cameras(instalacao: uuid.UUID | None = None, servidor: uuid.UUID | None = None, q: str = "",
+                _=Depends(usuario_atual)):
+        return dist.catalogo(str(instalacao or ""), str(servidor or ""), q[:80])
+
+    @app.get("/api/cameras/{cuid}/destinos")
+    def destinos(cuid: uuid.UUID, _=Depends(usuario_atual)):
+        try:
+            return dist.destinos(str(cuid))
+        except ErroDistribuicao as e:
+            _erro_dist(e)
+
+    @app.post("/api/cameras/{cuid}/transferir")
+    def transferir(cuid: uuid.UUID, body: TransferirIn, u=Depends(admin)):
+        try:
+            return dist.transferir(str(cuid), body.destino, body.motivo or "manual", u["usuario"])
+        except ErroDistribuicao as e:
+            _erro_dist(e)
+
+    @app.post("/api/cameras/{cuid}/fixar")
+    def fixar(cuid: uuid.UUID, body: FixarIn, u=Depends(admin)):
+        try:
+            dist.fixar(str(cuid), body.fixa, u["usuario"])
+        except ErroDistribuicao as e:
+            _erro_dist(e)
+        return {"ok": True}
+
+    @app.post("/api/cameras/{cuid}/ritmo")
+    def ritmo(cuid: uuid.UUID, body: RitmoIn, request: Request, u=Depends(admin)):
+        r = banco.um("SELECT k.nome, k.servidor_uid, s.revogado FROM cameras k LEFT JOIN servidores s "
+                     "ON s.uid = k.servidor_uid WHERE k.uid = %s", (cuid,))
+        if not r or not r["servidor_uid"] or r["revogado"]:
+            raise HTTPException(404, "Câmera não encontrada ou sem servidor")
+        if body.ritmo is None and body.prioridade is None:
+            raise HTTPException(400, "Informe o ritmo ou a prioridade")
+        dados = {"uid": str(cuid), "analitico": body.analitico}
+        if body.ritmo is not None:
+            dados["ritmo"] = body.ritmo
+        if body.prioridade is not None:
+            dados["prioridade"] = body.prioridade
+        cid = central.criar_comando(str(r["servidor_uid"]), "camera.ritmo", dados, u["usuario"])
+        central.operacao(u["usuario"], "ritmo de analítico alterado", r["nome"], dados, ip_de(request))
+        return {"id": cid, "online": central.online(str(r["servidor_uid"]))}
+
+    @app.get("/api/comandos/{cid}")
+    def comando_situacao(cid: uuid.UUID, _=Depends(usuario_atual)):
+        r = banco.um("SELECT id, tipo, criado, enviado_em, concluido_em, ok, detalhe FROM comandos WHERE id = %s",
+                     (cid,))
+        if not r:
+            raise HTTPException(404, "Comando não encontrado")
+        return _linha(r)
+
+    @app.get("/api/tarefas")
+    def tarefas(instalacao: uuid.UUID | None = None, servidor: uuid.UUID | None = None, estado: str = "",
+                _=Depends(usuario_atual)):
+        return dist.tarefas(str(instalacao or ""), str(servidor or ""), estado[:20])
+
+    @app.get("/api/distribuicao/{inst}")
+    def distribuicao(inst: uuid.UUID, _=Depends(usuario_atual)):
+        if not banco.um("SELECT 1 FROM instalacoes WHERE uid = %s", (inst,)):
+            raise HTTPException(404, "Instalação não encontrada")
+        d = dist.painel(str(inst))
+        for s in d["servidores"]:
+            s["online"] = central.online(s["uid"])
+        return d
+
+    @app.put("/api/distribuicao/{inst}")
+    def distribuicao_alterar(inst: uuid.UUID, body: DistribuicaoIn, u=Depends(admin)):
+        try:
+            return _linha(dist.definir_modo(str(inst), body.modo, body.reserva, body.tolerancia_min, u["usuario"]))
+        except ErroDistribuicao as e:
+            _erro_dist(e)
+
+    @app.put("/api/servidores/{uid}/limites")
+    def limites(uid: uuid.UUID, body: LimitesIn, u=Depends(admin)):
+        try:
+            dist.definir_limites(str(uid), body.max_cameras, u["usuario"])
+        except ErroDistribuicao as e:
+            _erro_dist(e)
+        return {"ok": True}
+
+    @app.post("/api/sugestoes/{sid}/aplicar")
+    def sugestao_aplicar(sid: uuid.UUID, u=Depends(admin)):
+        try:
+            return dist.aplicar_sugestao(str(sid), u["usuario"])
+        except ErroDistribuicao as e:
+            _erro_dist(e)
+
+    @app.post("/api/sugestoes/{sid}/descartar")
+    def sugestao_descartar(sid: uuid.UUID, u=Depends(admin)):
+        try:
+            dist.descartar_sugestao(str(sid), u["usuario"])
+        except ErroDistribuicao as e:
+            _erro_dist(e)
+        return {"ok": True}
 
     # ------------------------------------------------------------------ alertas e operações
     @app.get("/api/alertas")

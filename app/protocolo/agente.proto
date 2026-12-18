@@ -25,6 +25,7 @@ message MensagemAgente {
     Metricas metricas = 12;
     ResultadoComando resultado = 13;
     LoteSincronizacao lote = 14;   // D2: eventos e auditoria da fila de saída (outbox) do servidor
+    ConfigCameras configs = 15;    // D4: configuração das câmeras (para transferir e redistribuir)
   }
 }
 
@@ -67,6 +68,25 @@ message Camera {
   bool grava = 5;
   bool ia = 6;
   string setor = 7;
+  // D4: distribuição de câmeras e tarefas de IA
+  repeated TarefaIA tarefas = 8;   // um item por analítico ligado (detecção, placas, faces)
+  double carga = 9;                // análises/s de detector que a câmera pede (0 = sem analíticos)
+  string transferida_para = 10;    // câmera desligada aqui porque foi transferida (nome do servidor de destino)
+  bool sem_imagem = 11;
+}
+
+// Tarefa de IA de uma câmera (AI Task Manager da Central)
+message TarefaIA {
+  string analitico = 1;            // deteccao, placas, faces
+  string modelo = 2;
+  string prioridade = 3;           // alta, normal, baixa
+  double ritmo = 4;                // análises/s pedidas (0 = acompanha a detecção)
+  double efetivo = 5;              // ritmo que coube na divisão da IA (0 = sem limite)
+  double conseguido = 6;           // análises/s de fato nos últimos 10 s
+  string estado = 7;               // rodando, limitada, sem_imagem, sem_ia, erro, parada
+  string erro = 8;
+  double ultima = 9;               // hora da última análise (0 = nenhuma)
+  double ms = 10;                  // tempo da última análise
 }
 
 message Inventario {
@@ -105,6 +125,26 @@ message Metricas {
   uint64 sync_pendentes = 17;
   double sync_mais_antigo = 18;  // hora do item mais antigo na fila (0: fila vazia)
   uint64 sync_descartados = 19;  // itens apagados da fila por limite de tamanho/idade (total desde o registro)
+  // D4: capacidade da IA (medida, nunca presumida) e de onde vem a IA das câmeras
+  double capacidade_ia = 20;     // imagens/s que o detector aguenta (0 = ainda não medida)
+  string capacidade_origem = 21; // ao_vivo, medicao ou vazio
+  double demanda_ia = 22;        // imagens/s que as câmeras pedem
+  string ia_estado = 23;         // estado do processo de IA (pronto, iniciando, reiniciando, falhou, desligada...)
+  string ia_origem = 24;         // local, remota ou nenhuma
+}
+
+// ------------------------------------------------------------------ D4: configuração das câmeras
+// Vai só para uma Central que anunciou o recurso "distribuicao" (BoasVindas), pelo canal mTLS, quando muda.
+// A Central guarda cifrado (chave fora do banco) para transferir a câmera ou redistribuir se este servidor cair.
+message ConfigCameras {
+  repeated ConfigCamera cameras = 1;
+  bool completo = 2;             // true: é a lista inteira (câmeras ausentes não existem mais aqui)
+}
+
+message ConfigCamera {
+  string uid = 1;
+  string json = 2;               // endereços com usuário e senha, analíticos, gravação, organização
+  string hash = 3;
 }
 
 // ------------------------------------------------------------------ D2: sincronização
@@ -169,6 +209,7 @@ message ResultadoComando {
   string comando_id = 1;
   bool ok = 2;
   string detalhe = 3;
+  string json = 4;               // D4: dados do resultado (ex.: câmera importada)
 }
 
 message MensagemCentral {
@@ -192,6 +233,7 @@ message Confirmacao {
 
 message Comando {
   string id = 1;
-  string tipo = 2;               // "inventario" (enviar o inventário de novo)
+  // "inventario" (enviar o inventário de novo); D4: "camera.importar", "camera.liberar", "camera.ritmo"
+  string tipo = 2;
   string json = 3;
 }

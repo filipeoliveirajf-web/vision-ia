@@ -56,6 +56,7 @@ class CameraWorker:
         self.direct_viewers = 0  # ao vivo direto (vídeo sem recodificar) sendo assistido agora
         self.codecs: dict[str, str] = {}  # endereço -> codec (h264/hevc), lido na verificação da câmera
         self.analytics = CameraAnalytics(self.id, self.name, json.loads(cam["analytics"] or "{}"))
+        self.ai_erro, self.ai_erro_ts = "", 0.0   # último erro dos analíticos (tarefas de IA na Central)
         self.analytics.hd_source = self._hd_for_plates
 
         self.frame: np.ndarray | None = None
@@ -376,12 +377,15 @@ class CameraWorker:
             interval = 1.0 / max(0.2, efetivo)
             try:
                 self.analytics.process(frame, self._cota)
-            except IAIndisponivel:
+                self.ai_erro = ""
+            except IAIndisponivel as e:
                 # Processo de IA reiniciando: pula as análises por um instante; o vídeo e a gravação seguem
                 self.analytics.overlay = []
+                self.ai_erro, self.ai_erro_ts = f"IA indisponível: {e}"[:300], time.time()
                 self.stop_event.wait(1)
-            except Exception:
+            except Exception as e:
                 log.exception("câmera %s: erro nos analíticos", self.id)
+                self.ai_erro, self.ai_erro_ts = f"{type(e).__name__}: {e}"[:300], time.time()
                 self.stop_event.wait(2)
             self.stop_event.wait(max(0.0, interval - (time.time() - t0)))
 

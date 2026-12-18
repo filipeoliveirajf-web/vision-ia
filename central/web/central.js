@@ -223,6 +223,10 @@ const TELAS = {
   servidores: { titulo: 'Servidores', sub: 'Servidores Vision IA registrados na Central', render: telaServidores },
   servidor: { titulo: 'Servidor', sub: '', render: telaServidor, oculta: true },
   recursos: { titulo: 'Recursos', sub: 'Uso de processador, memória, disco e placas de vídeo agora', render: telaRecursos },
+  mapa: { titulo: 'Mapa de infraestrutura', sub: 'Servidores de cada instalação, limites, capacidade da IA e câmeras', render: telaMapa },
+  cameras: { titulo: 'Câmeras', sub: 'Onde cada câmera roda, transferência entre servidores', render: telaCameras },
+  distribuicao: { titulo: 'Distribuição', sub: 'Modo, reserva, limites, sugestões e histórico de transferências', render: telaDistribuicao },
+  analiticos: { titulo: 'Analíticos', sub: 'Tarefas de IA de cada câmera: ritmo, prioridade, estado e erros', render: telaAnaliticos },
   alertas: { titulo: 'Alertas', sub: 'Infraestrutura e alertas recebidos dos servidores', render: telaAlertas },
   eventos: { titulo: 'Eventos', sub: 'Eventos recebidos dos servidores (fila de saída sincronizada)', render: telaEventos, atualizar: false },
   auditoria: { titulo: 'Auditoria', sub: 'Quem fez o quê nos servidores e na Central', render: telaAuditoria, atualizar: false },
@@ -690,6 +694,221 @@ async function telaSincronizacao() {
       'Sem conexão, a fila acumula (até 500 mil itens ou 30 dias) e esvazia sozinha quando a conexão volta. ',
       '"Reenvios ignorados" são itens que já tinham chegado e foram mandados de novo depois de uma queda: a Central reconhece e não duplica. ',
       'Servidores com versão anterior à 1.5 não enviam eventos (só métricas).'));
+}
+
+// ---------------- D4: distribuição de câmeras e tarefas de IA
+const ANALITICO = { deteccao: 'Detecção', placas: 'Placas', faces: 'Faces' };
+const PRIO_ROTULO = { alta: 'alta', normal: 'normal', baixa: 'baixa' };
+const IA_ESTADO = { ok: ['IA funcionando', 'ok'], so_processador: ['IA só no processador', 'warn'], falhou: ['IA falhou', 'danger'],
+  remota_indisponivel: ['IA remota fora do ar', 'danger'], parado: ['IA parada', 'danger'], desligada: ['sem IA neste servidor', ''] };
+const TAREFA_ESTADO = { rodando: ['rodando', 'ok'], limitada: ['limitada pela capacidade', 'warn'], sem_imagem: ['sem imagem', 'danger'],
+  sem_ia: ['sem IA', 'danger'], erro: ['erro', 'danger'], parada: ['parada', ''] };
+const MODO = { manual: 'Manual', assistido: 'Assistido', automatico: 'Automático' };
+const TRANSF = { importando: ['enviando ao destino', 'warn'], liberando: ['desligando na origem', 'warn'], concluida: ['concluída', 'ok'], falhou: ['falhou', 'danger'] };
+const selo2 = (mapa, v) => { const [t, c] = mapa[v] || [v || '—', '']; return h('span', { class: 'badge' + (c ? ' ' + c : '') }, t); };
+
+function iaDoServidor(s) {
+  if (!s.funcoes.includes('ia') && !s.ia_estado) return h('span', { class: 'muted' }, 'sem a função de IA');
+  return selo2(IA_ESTADO, s.ia_estado || 'desligada');
+}
+
+function ocupacao(usado, total, rotulo, reserva) {
+  if (!total) return h('div', { class: 'muted' }, rotulo);
+  const p = 100 * usado / total;
+  const teto = reserva !== undefined ? 100 * (1 - reserva) : null;
+  const b = h('div', { class: 'vc-barra' + (teto !== null ? (p > teto ? ' alta' : p > teto * 0.85 ? ' media' : '') : (p >= 100 ? ' alta' : p >= 85 ? ' media' : '')) },
+    h('i', { style: `width:${Math.min(100, p)}%` }), teto !== null && h('b', { class: 'vc-teto', style: `left:${teto}%`, title: `reserva de ${Math.round(reserva * 100)}%` }));
+  return h('div', { class: 'vc-ocup' }, h('span', {}, rotulo), b);
+}
+
+let instSelecionada = '';
+async function seletorInstalacao(aoMudar) {
+  const insts = await api('/api/instalacoes');
+  if (!insts.length) return { insts, sel: null };
+  if (!insts.some(i => i.uid === instSelecionada)) instSelecionada = insts[0].uid;
+  const sel = h('select', { onchange: e => { instSelecionada = e.target.value; aoMudar(); } },
+    insts.map(i => h('option', { value: i.uid, selected: i.uid === instSelecionada }, i.nome)));
+  return { insts, sel };
+}
+
+function editarLimite(s) {
+  modal(`Limite de câmeras — ${s.nome || s.uid}`, formulario([
+    { nome: 'max_cameras', rotulo: 'Máximo de câmeras neste servidor (vazio = sem limite definido; sem limite, a Central não coloca câmeras nele automaticamente)', tipo: 'number' },
+  ], { max_cameras: s.max_cameras ?? '' }, async d => {
+    const v = d.max_cameras === '' ? null : Number(d.max_cameras);
+    await api(`/api/servidores/${s.uid}/limites`, { method: 'PUT', body: { max_cameras: v } });
+    fecharModal(); aviso('Limite salvo'); navegar();
+  }));
+}
+
+// ---------------- mapa de infraestrutura
+async function telaMapa() {
+  const mapa = await api('/api/mapa');
+  if (!mapa.length) return h('div', { class: 'card' }, h('p', { class: 'empty' }, 'Nenhuma instalação ainda. Crie uma em Instalações.'));
+  return h('div', { class: 'vc-pagina' }, mapa.map(inst => h('div', { class: 'card' },
+    h('div', { class: 'toolbar' }, h('h3', {}, inst.nome, inst.cidade && h('span', { class: 'muted' }, ` · ${inst.cidade}`)),
+      h('span', { class: 'muted' }, `Distribuição: ${MODO[inst.distribuicao.modo]} · reserva de ${Math.round(inst.distribuicao.reserva * 100)}% da IA`)),
+    inst.servidores.length ? h('div', { class: 'vc-mapa' }, inst.servidores.map(s => h('div', { class: 'vc-no' + (s.online ? '' : ' off') },
+      h('div', { class: 'vc-no-topo' }, h('a', { href: `#/servidor/${s.uid}`, class: 'vc-estado ' + (s.online ? 'on' : 'off') }, s.nome || s.uid),
+        eAdmin() && h('button', { class: 'vc-mini', title: 'Limite de câmeras', onclick: () => editarLimite(s) }, 'Limite')),
+      h('div', { class: 'muted' }, s.funcoes.length ? s.funcoes.map(f => ({ video: 'vídeo', gravacao: 'gravação', ia: 'IA' }[f] || f)).join(' · ') : 'funções não informadas'),
+      ocupacao(s.cameras, s.max_cameras, s.max_cameras ? `${s.cameras} de ${s.max_cameras} câmeras` : `${s.cameras} câmeras · limite não definido`),
+      s.capacidade ? ocupacao(s.carga, s.capacidade, `IA: ${num(s.carga, 1)} de ${num(s.capacidade, 1)} análises/s`, inst.distribuicao.reserva)
+        : h('div', { class: 'muted' }, s.carga ? `IA: ${num(s.carga, 1)} análises/s pedidas · capacidade ainda não medida` : 'IA: capacidade ainda não medida'),
+      h('div', {}, iaDoServidor(s)),
+      h('div', { class: 'vc-chips' }, s.cameras_lista.map(c => h('span', { class: 'vc-chip' + (c.online && !c.sem_imagem ? '' : ' off'), title: c.ia ? `${num(c.carga, 1)} análises/s` : 'sem analíticos' }, c.nome))))))
+      : h('p', { class: 'empty' }, 'Nenhum servidor nesta instalação.'),
+    inst.sem_servidor ? h('p', { class: 'vc-nivel-media' }, `${plural(inst.sem_servidor, 'câmera', 'câmeras')} do catálogo sem servidor (servidor removido).`) : null)),
+  h('p', { class: 'muted' }, 'Capacidade da IA: a medida no próprio servidor (ao vivo, ou pelo teste "Medir capacidade" no Vision IA). Sem medição, o servidor não recebe câmeras com analíticos automaticamente. ',
+    'A faixa marcada na barra é a reserva, que fica livre para picos.'));
+}
+
+// ---------------- câmeras (catálogo e transferência)
+const filtroCam = { q: '' };
+async function transferirCamera(c) {
+  const destinos = await api(`/api/cameras/${c.uid}/destinos`);
+  const livres = destinos.filter(d => !d.recusa);
+  const corpo = h('div', { class: 'vc-form' },
+    h('p', {}, `De ${c.servidor_nome || 'sem servidor'} para:`),
+    destinos.length ? h('div', { class: 'table-wrap' }, h('table', {}, h('tbody', {}, destinos.map(d => h('tr', {},
+      h('td', {}, d.nome || d.uid), h('td', {}, d.recusa ? h('span', { class: 'vc-nivel-media' }, d.recusa) : h('span', { class: 'badge ok' }, 'pode receber'))))))) :
+      h('p', { class: 'empty' }, 'Não há outro servidor nesta instalação.'));
+  if (livres.length) {
+    corpo.append(formulario([
+      { nome: 'destino', rotulo: 'Servidor de destino', tipo: 'select', opcoes: livres.map(d => [d.uid, d.nome || d.uid]) },
+      { nome: 'motivo', rotulo: 'Motivo (fica no histórico)', max: 300 },
+    ], {}, async d => {
+      await api(`/api/cameras/${c.uid}/transferir`, { method: 'POST', body: { destino: d.destino, motivo: d.motivo || 'manual' } });
+      fecharModal(); aviso('Transferência iniciada: o destino liga a câmera e, confirmado, a origem desliga'); navegar();
+    }, 'Transferir'));
+  } else {
+    corpo.append(h('div', { class: 'vc-acoes' }, h('button', { onclick: fecharModal }, 'Fechar')));
+  }
+  modal(`Transferir ${c.nome}`, corpo);
+}
+
+async function telaCameras() {
+  const { insts, sel } = await seletorInstalacao(navegar);
+  if (!insts.length) return h('div', { class: 'card' }, h('p', { class: 'empty' }, 'Nenhuma instalação ainda.'));
+  const lista = await api('/api/cameras?' + parametros({ instalacao: instSelecionada, q: filtroCam.q }));
+  const busca = h('input', { type: 'search', placeholder: 'Buscar câmera ou setor', value: filtroCam.q, style: 'max-width:240px' });
+  busca.addEventListener('keydown', e => { if (e.key === 'Enter') { filtroCam.q = busca.value.trim(); navegar(); } });
+  const estadoCam = c => !c.ativa ? h('span', { class: 'badge' }, 'desligada') : c.sem_imagem || !c.online ? h('span', { class: 'badge danger' }, 'sem imagem') : h('span', { class: 'badge ok' }, 'com imagem');
+  return h('div', { class: 'vc-pagina' },
+    h('div', { class: 'toolbar' }, h('h2', {}, plural(lista.length, 'câmera', 'câmeras')), h('div', { class: 'vc-filtros' }, sel, busca)),
+    h('div', { class: 'card' }, lista.length ? h('div', { class: 'table-wrap' }, h('table', {},
+      h('thead', {}, h('tr', {}, h('th', {}, 'Câmera'), h('th', {}, 'Servidor'), h('th', {}, 'Imagem'), h('th', {}, 'Analíticos'),
+        h('th', { class: 'num' }, 'Carga da IA'), h('th', {}, 'Prioridade'), h('th', {}, 'Última transferência'), h('th', {}, ''))),
+      h('tbody', {}, lista.map(c => {
+        const t = c.ultima_transferencia;
+        return h('tr', {},
+          h('td', {}, c.nome, c.setor && h('div', { class: 'muted' }, c.setor), c.fixa && h('span', { class: 'badge', title: 'Não sai deste servidor por decisão automática' }, 'fixa')),
+          h('td', {}, c.servidor_uid ? h('a', { href: `#/servidor/${c.servidor_uid}`, class: 'vc-estado ' + (c.servidor_online ? 'on' : 'off') }, c.servidor_nome) : h('span', { class: 'muted' }, 'sem servidor')),
+          h('td', {}, estadoCam(c)),
+          h('td', {}, (c.tarefas || []).length ? c.tarefas.map(x => ANALITICO[x.analitico] || x.analitico).join(', ') : h('span', { class: 'muted' }, 'nenhum')),
+          h('td', { class: 'num' }, c.ia ? `${num(c.carga, 1)}/s` : '—'),
+          h('td', {}, c.ia ? PRIO_ROTULO[c.prioridade] || c.prioridade : '—'),
+          h('td', {}, t ? h('div', {}, selo2(TRANSF, t.estado), h('div', { class: 'muted', title: t.detalhe }, ha(t.criada))) : h('span', { class: 'muted' }, '—')),
+          h('td', {}, eAdmin() && h('div', { class: 'vc-acoes' },
+            h('button', { class: 'vc-mini', disabled: !c.tem_config, title: c.tem_config ? '' : 'A Central ainda não recebeu a configuração desta câmera (servidor anterior à 1.7)', onclick: () => transferirCamera(c).catch(e => aviso(e.message, 'alta')) }, 'Transferir'),
+            h('button', { class: 'vc-mini', onclick: async () => {
+              try { await api(`/api/cameras/${c.uid}/fixar`, { method: 'POST', body: { fixa: !c.fixa } }); navegar(); } catch (e) { aviso(e.message, 'alta'); }
+            } }, c.fixa ? 'Soltar' : 'Fixar'))));
+      })))) : h('p', { class: 'empty' }, filtroCam.q ? 'Nenhuma câmera encontrada.' : 'Nenhuma câmera nesta instalação. As câmeras aparecem aqui quando os servidores mandam o inventário.')),
+    h('p', { class: 'muted' }, 'Transferir: o servidor de destino liga a câmera com a mesma configuração (endereços, senha, analíticos e zonas) e, só depois de confirmar, a Central pede à origem para desligá-la. ',
+      'As gravações anteriores continuam no servidor de origem. Se a origem estiver fora do ar, o pedido de desligar espera por ela.'));
+}
+
+// ---------------- distribuição (modo, limites, sugestões e histórico)
+async function telaDistribuicao() {
+  const { insts, sel } = await seletorInstalacao(navegar);
+  if (!insts.length) return h('div', { class: 'card' }, h('p', { class: 'empty' }, 'Nenhuma instalação ainda.'));
+  const d = await api(`/api/distribuicao/${instSelecionada}`);
+  const cfg = d.config;
+  const form = formulario([
+    { nome: 'modo', rotulo: 'Modo', tipo: 'select', opcoes: [['manual', 'Manual — só quem opera transfere'], ['assistido', 'Assistido — a Central sugere, alguém aprova'], ['automatico', 'Automático — a Central transfere sozinha']] },
+    { nome: 'reserva', rotulo: 'Reserva da IA de cada servidor (%)', tipo: 'number' },
+    { nome: 'tolerancia_min', rotulo: 'Tolerância antes de agir (minutos sem comunicação ou com a IA parada)', tipo: 'number' },
+  ], { modo: cfg.modo, reserva: Math.round(cfg.reserva * 100), tolerancia_min: cfg.tolerancia_min }, async v => {
+    await api(`/api/distribuicao/${instSelecionada}`, { method: 'PUT', body: { modo: v.modo, reserva: Number(v.reserva) / 100, tolerancia_min: Number(v.tolerancia_min) } });
+    aviso('Distribuição salva'); navegar();
+  });
+  form.querySelector('button[type=button]').remove();
+  if (!eAdmin()) form.querySelectorAll('input, select, button').forEach(x => { x.disabled = true; });
+  return h('div', { class: 'vc-pagina' },
+    h('div', { class: 'toolbar' }, h('h2', {}, 'Distribuição'), sel),
+    h('div', { class: 'grid-2' },
+      h('div', { class: 'card' }, h('h3', {}, 'Regras desta instalação'), form,
+        cfg.atualizado_por && h('p', { class: 'muted' }, `Alterado por ${cfg.atualizado_por} ${ha(cfg.atualizado)}`)),
+      h('div', { class: 'card' }, h('h3', {}, 'Sugestões abertas'),
+        d.sugestoes.length ? h('div', { class: 'table-wrap' }, h('table', {}, h('tbody', {}, d.sugestoes.map(s => h('tr', {},
+          h('td', {}, h('b', {}, s.camera), h('div', { class: 'muted' }, `${s.origem || '—'} → ${s.destino}`), h('div', { class: 'muted' }, s.motivo)),
+          h('td', {}, eAdmin() && h('div', { class: 'vc-acoes' },
+            h('button', { class: 'primary vc-mini', onclick: async () => { try { await api(`/api/sugestoes/${s.id}/aplicar`, { method: 'POST' }); aviso('Transferência iniciada'); navegar(); } catch (e) { aviso(e.message, 'alta'); } } }, 'Aplicar'),
+            h('button', { class: 'vc-mini', onclick: async () => { try { await api(`/api/sugestoes/${s.id}/descartar`, { method: 'POST' }); navegar(); } catch (e) { aviso(e.message, 'alta'); } } }, 'Descartar'))))))))
+          : h('p', { class: 'empty' }, cfg.modo === 'assistido' ? 'Nenhuma sugestão agora.' : 'Sugestões aparecem no modo assistido.'))),
+    h('div', { class: 'card' }, h('h3', {}, 'Limites dos servidores'),
+      d.servidores.length ? h('div', { class: 'table-wrap' }, h('table', {},
+        h('thead', {}, h('tr', {}, h('th', {}, 'Servidor'), h('th', {}, 'Câmeras'), h('th', {}, 'IA (análises/s)'), h('th', {}, 'Situação da IA'), h('th', {}, ''))),
+        h('tbody', {}, d.servidores.map(s => h('tr', {},
+          h('td', {}, h('a', { href: `#/servidor/${s.uid}`, class: 'vc-estado ' + (s.online ? 'on' : 'off') }, s.nome || s.uid)),
+          h('td', {}, ocupacao(s.cameras, s.max_cameras, s.max_cameras ? `${s.cameras} de ${s.max_cameras}` : `${s.cameras} · sem limite definido`)),
+          h('td', {}, s.capacidade ? ocupacao(s.carga, s.capacidade, `${num(s.carga, 1)} de ${num(s.capacidade, 1)}`, cfg.reserva) : h('span', { class: 'muted' }, `${num(s.carga, 1)} · capacidade não medida`)),
+          h('td', {}, iaDoServidor(s), s.ia_problema_desde && h('div', { class: 'vc-nivel-media' }, `desde ${quando(s.ia_problema_desde)}`)),
+          h('td', {}, eAdmin() && h('button', { class: 'vc-mini', onclick: () => editarLimite(s) }, 'Alterar limite')))))))
+        : h('p', { class: 'empty' }, 'Nenhum servidor nesta instalação.')),
+    h('div', { class: 'card' }, h('h3', {}, 'Transferências'),
+      d.transferencias.length ? h('div', { class: 'table-wrap' }, h('table', {},
+        h('thead', {}, h('tr', {}, h('th', {}, 'Quando'), h('th', {}, 'Câmera'), h('th', {}, 'De → para'), h('th', {}, 'Motivo'), h('th', {}, 'Situação'), h('th', {}, 'Por'))),
+        h('tbody', {}, d.transferencias.map(t => h('tr', {},
+          h('td', { class: 'muted' }, quando(t.criada)), h('td', {}, t.camera_nome),
+          h('td', {}, `${t.origem_nome || '—'} → ${t.destino_nome || '—'}`), h('td', { class: 'muted' }, t.motivo),
+          h('td', {}, selo2(TRANSF, t.estado), t.detalhe && h('div', { class: 'muted' }, t.detalhe)), h('td', { class: 'muted' }, t.criada_por))))))
+        : h('p', { class: 'empty' }, 'Nenhuma transferência ainda.')),
+    h('p', { class: 'muted' }, 'A Central redistribui quando um servidor fica sem comunicação além da tolerância, quando a IA dele para (placa de vídeo com falha, IA remota fora) ',
+      'e quando a IA passa do teto (por exemplo, voltou só no processador). Nenhum destino recebe além do limite de câmeras nem além da capacidade medida menos a reserva; ',
+      'o que não couber fica em alerta. Câmeras fixas nunca saem por decisão automática.'));
+}
+
+// ---------------- analíticos (gerenciador de tarefas de IA)
+const filtroTarefas = { estado: '' };
+function ajustarTarefa(t) {
+  modal(`${ANALITICO[t.analitico] || t.analitico} — ${t.camera}`, formulario([
+    { nome: 'ritmo', rotulo: t.analitico === 'placas' ? 'Leituras por segundo, no máximo (0 = acompanha a detecção)' : 'Análises por segundo', tipo: 'number', dica: t.analitico === 'faces' ? '0,2 a 25' : t.analitico === 'placas' ? '0 a 30' : '0,2 a 30' },
+    { nome: 'prioridade', rotulo: 'Prioridade da câmera na divisão da IA (vale para todos os analíticos dela)', tipo: 'select', opcoes: [['alta', 'Alta'], ['normal', 'Normal'], ['baixa', 'Baixa']] },
+  ], { ritmo: t.ritmo, prioridade: t.prioridade || 'normal' }, async d => {
+    const r = await api(`/api/cameras/${t.camera_uid}/ritmo`, { method: 'POST', body: { analitico: t.analitico, ritmo: Number(d.ritmo), prioridade: d.prioridade } });
+    fecharModal();
+    aviso(r.online ? 'Enviado ao servidor: a tela mostra o novo valor no próximo inventário' : 'Servidor fora do ar: a alteração será aplicada quando ele voltar');
+  }));
+  $('#modal-content input[name=ritmo]').step = '0.1';
+}
+
+async function telaAnaliticos() {
+  const { insts, sel } = await seletorInstalacao(navegar);
+  if (!insts.length) return h('div', { class: 'card' }, h('p', { class: 'empty' }, 'Nenhuma instalação ainda.'));
+  const lista = await api('/api/tarefas?' + parametros({ instalacao: instSelecionada, estado: filtroTarefas.estado }));
+  const est = h('select', { onchange: e => { filtroTarefas.estado = e.target.value; navegar(); } },
+    [['', 'Todos os estados'], ...Object.entries(TAREFA_ESTADO).map(([k, [t]]) => [k, t])].map(([v, t]) => h('option', { value: v, selected: v === filtroTarefas.estado }, t)));
+  const problemas = lista.filter(t => ['erro', 'sem_ia', 'sem_imagem'].includes(t.estado)).length;
+  return h('div', { class: 'vc-pagina' },
+    h('div', { class: 'toolbar' }, h('h2', {}, plural(lista.length, 'tarefa de IA', 'tarefas de IA'), problemas ? h('span', { class: 'vc-nivel-alta' }, ` · ${problemas} com problema`) : null),
+      h('div', { class: 'vc-filtros' }, sel, est)),
+    h('div', { class: 'card' }, lista.length ? h('div', { class: 'table-wrap' }, h('table', {},
+      h('thead', {}, h('tr', {}, h('th', {}, 'Câmera'), h('th', {}, 'Servidor'), h('th', {}, 'Analítico'), h('th', {}, 'Modelo'), h('th', {}, 'Prioridade'),
+        h('th', { class: 'num' }, 'Pedido'), h('th', { class: 'num' }, 'Na divisão'), h('th', { class: 'num' }, 'Conseguido'), h('th', {}, 'Estado'), h('th', {}, 'Última análise'), h('th', {}, ''))),
+      h('tbody', {}, lista.map(t => h('tr', {},
+        h('td', {}, t.camera), h('td', {}, h('span', { class: 'vc-estado ' + (t.servidor_online ? 'on' : 'off') }, t.servidor || '—')),
+        h('td', {}, ANALITICO[t.analitico] || t.analitico), h('td', { class: 'muted' }, t.modelo || '—'), h('td', {}, PRIO_ROTULO[t.prioridade] || t.prioridade || '—'),
+        h('td', { class: 'num' }, t.ritmo ? `${num(t.ritmo, 1)}/s` : t.analitico === 'placas' ? 'com a detecção' : '—'),
+        h('td', { class: 'num' }, t.efetivo ? `${num(t.efetivo, 1)}/s` : 'sem limite'),
+        h('td', { class: 'num' }, `${num(t.conseguido || 0, 1)}/s`),
+        h('td', {}, selo2(TAREFA_ESTADO, t.estado), t.erro && h('div', { class: 'vc-nivel-alta', title: t.erro }, t.erro.slice(0, 80))),
+        h('td', { class: 'muted' }, t.ultima ? ha(t.ultima) : 'nenhuma', t.ms ? h('div', {}, `${num(t.ms)} ms`) : null),
+        h('td', {}, eAdmin() && t.servidor_uid && h('button', { class: 'vc-mini', onclick: () => ajustarTarefa(t) }, 'Ajustar')))))))
+      : h('p', { class: 'empty' }, filtroTarefas.estado ? 'Nenhuma tarefa neste estado.' : 'Nenhuma câmera com analíticos nesta instalação (ou servidores anteriores à 1.7).')),
+    h('p', { class: 'muted' }, '"Pedido" é o ritmo configurado; "Na divisão" é o que coube quando a IA do servidor não dá conta de todas (as de prioridade alta perdem menos); ',
+      '"Conseguido" é o que de fato rodou nos últimos 10 segundos. Os valores vêm do inventário de cada servidor (a cada poucos minutos ou logo após uma mudança).'));
 }
 
 // ---------------- usuários

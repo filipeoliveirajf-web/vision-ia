@@ -556,6 +556,9 @@ MIGRATIONS = [
     # 1.5: identificador global de eventos e auditoria (a Central descarta o que já recebeu)
     ("events", "uid", "TEXT"),
     ("audit", "uid", "TEXT"),
+    # 1.7 (D4): câmera transferida para outro servidor pela Central (fica desligada aqui, com as gravações)
+    ("cameras", "transferida_para", "TEXT"),
+    ("cameras", "transferida_em", "REAL"),
 ]
 
 # UUID versão 4 gerado pelo próprio SQLite (cada randomblob é sorteado por linha)

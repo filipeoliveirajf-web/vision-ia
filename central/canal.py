@@ -27,7 +27,7 @@ from .nucleo import Central
 log = logging.getLogger("central.canal")
 
 _FIM = object()
-RECURSOS = ["sincronizacao"]  # anunciados ao servidor na abertura do canal
+RECURSOS = ["sincronizacao", "distribuicao"]  # anunciados ao servidor na abertura do canal
 
 
 class Sessao:
@@ -50,6 +50,14 @@ class Sessao:
             self.motivo = motivo
             self.encerrada.set()
             self.saida.put(_FIM)
+
+
+def _json_seguro(s: str) -> dict:
+    try:
+        v = json.loads(s or "{}")
+    except ValueError:
+        return {}
+    return v if isinstance(v, dict) else {}
 
 
 def _metricas_dict(m: pb.Metricas) -> dict:
@@ -112,7 +120,8 @@ class Servico(rpc.AgenteServicer):
         try:
             for c in self.central.comandos_pendentes(sessao.uid):
                 sessao.enviar(pb.MensagemCentral(comando=pb.Comando(
-                    id=str(c["id"]), tipo=c["tipo"], json=json.dumps(c["dados"] or {}))))
+                    id=str(c["id"]), tipo=c["tipo"],
+                    json=json.dumps(self.central.distribuicao.para_envio(c["tipo"], c["dados"] or {})))))
                 self.central.comando_enviado(str(c["id"]))
         except Exception:  # noqa: BLE001
             log.exception("comandos pendentes de %s", sessao.uid)
@@ -147,7 +156,9 @@ class Servico(rpc.AgenteServicer):
                         self.central.metricas(uid, _metricas_dict(msg.metricas), ts)
                     elif corpo == "resultado":
                         r = msg.resultado
-                        self.central.comando_concluido(uid, r.comando_id, r.ok, r.detalhe)
+                        self.central.comando_concluido(uid, r.comando_id, r.ok, r.detalhe, _json_seguro(r.json))
+                    elif corpo == "configs":
+                        self.central.configs(uid, msg.configs)
                     elif corpo == "lote":
                         self.central.sincronizar(uid, msg.lote)
                 except Exception as e:  # noqa: BLE001 — sem confirmação: o servidor reenvia depois

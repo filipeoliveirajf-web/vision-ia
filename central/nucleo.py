@@ -70,6 +70,9 @@ class Central:
         self.ac = autoridade
         self._sessoes: dict[str, object] = {}  # servidor_uid -> sessão do canal aberta (canal.Sessao)
         self._lock = threading.Lock()
+        from .distribuicao import Distribuicao
+
+        self.distribuicao = Distribuicao(self)
 
     # ------------------------------------------------------------------ configuração
     def config(self, chave: str, padrao: str = "") -> str:
@@ -249,6 +252,10 @@ class Central:
     def inventario(self, uid: str, inv: dict) -> None:
         self.banco.executar("UPDATE servidores SET inventario = %s, inventario_em = now(), ultimo_contato = now() "
                             "WHERE uid = %s", (jsonb(inv), uid))
+        self.distribuicao.inventario(uid, inv)
+
+    def configs(self, uid: str, msg) -> None:
+        self.distribuicao.configs(uid, msg)
 
     def metricas(self, uid: str, m: dict, ts: dt.datetime | None = None) -> None:
         ts = ts or _agora()
@@ -391,7 +398,8 @@ class Central:
                                      f"conexão acima do limite): esses dados não chegaram à Central", uid))
 
     # ------------------------------------------------------------------ alertas
-    def _alerta(self, uid: str | None, tipo: str, mensagem: str, nivel: str = "alta") -> bool:
+    def _alerta(self, uid: str | None, tipo: str, mensagem: str, nivel: str = "alta",
+                instalacao: str | None = None) -> bool:
         """Abre um alerta (se ainda não houver um aberto do mesmo tipo para o servidor)."""
         with self.banco.conexao() as c:
             aberto = c.execute("SELECT id FROM alertas WHERE servidor_uid IS NOT DISTINCT FROM %s AND tipo = %s "
@@ -400,11 +408,12 @@ class Central:
                 return False
             inst = c.execute("SELECT instalacao_uid FROM servidores WHERE uid = %s", (uid,)).fetchone() if uid else None
             c.execute("INSERT INTO alertas (servidor_uid, instalacao_uid, tipo, nivel, mensagem) VALUES (%s,%s,%s,%s,%s)",
-                      (uid, inst["instalacao_uid"] if inst else None, tipo, nivel, mensagem))
+                      (uid, inst["instalacao_uid"] if inst else instalacao, tipo, nivel, mensagem))
         return True
 
     def _resolver_alerta(self, uid: str, tipo: str, motivo: str = "") -> int:
-        return self.banco.executar("UPDATE alertas SET resolvido_em = now() WHERE servidor_uid = %s AND tipo = %s "
+        return self.banco.executar("UPDATE alertas SET resolvido_em = now() WHERE servidor_uid IS NOT DISTINCT FROM %s "
+                                   "AND tipo = %s "
                                    "AND resolvido_em IS NULL", (uid, tipo))
 
     def _alertas_de_recurso(self, uid: str, m: dict) -> None:
@@ -465,9 +474,12 @@ class Central:
     def comando_enviado(self, cid: str) -> None:
         self.banco.executar("UPDATE comandos SET enviado_em = now() WHERE id = %s", (cid,))
 
-    def comando_concluido(self, uid: str, cid: str, ok: bool, detalhe: str) -> None:
-        self.banco.executar("UPDATE comandos SET concluido_em = now(), ok = %s, detalhe = %s "
-                            "WHERE id = %s AND servidor_uid = %s", (ok, detalhe[:500], cid, uid))
+    def comando_concluido(self, uid: str, cid: str, ok: bool, detalhe: str, resultado: dict | None = None) -> None:
+        n = self.banco.executar("UPDATE comandos SET concluido_em = now(), ok = %s, detalhe = %s, resultado = %s "
+                                "WHERE id = %s AND servidor_uid = %s AND concluido_em IS NULL",
+                                (ok, detalhe[:500], jsonb(resultado) if resultado else None, cid, uid))
+        if n:   # o servidor pode responder duas vezes (comando reenviado): só a primeira resposta conta
+            self.distribuicao.comando_concluido(uid, cid, ok, detalhe, resultado or {})
 
     # ------------------------------------------------------------------ manutenção
     def manutencao(self) -> None:
@@ -491,6 +503,10 @@ def iniciar_lacos(central: Central, parar: threading.Event) -> list[threading.Th
                 central.vigiar()
             except Exception:  # noqa: BLE001
                 log.exception("vigia dos servidores")
+            try:
+                central.distribuicao.vigiar()
+            except Exception:  # noqa: BLE001
+                log.exception("vigia da distribuição")
 
     def manut():
         proxima = 0.0

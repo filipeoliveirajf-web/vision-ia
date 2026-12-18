@@ -569,11 +569,12 @@ routes["analiticos"] = async (params) => {
       <label>Onde procurar as placas<select data-k="mode"><option value="veiculos" ${cfg.lpr.mode === "veiculos" ? "selected" : ""}>Nos veículos detectados (câmera de visão geral)</option>
         <option value="quadro_inteiro" ${cfg.lpr.mode === "quadro_inteiro" ? "selected" : ""}>Na área de leitura / imagem inteira (portaria, câmera dedicada)</option></select></label>
       <label>Confiança mínima (0,6 recomendado)<input type="number" step="0.05" min="0.3" max="1" data-k="min_confidence" value="${cfg.lpr.min_confidence}"></label>
+      <label>Leituras por segundo, no máximo (0 = acompanha a detecção)<input type="number" step="0.5" min="0" max="30" data-k="fps" value="${cfg.lpr.fps ?? 2}"></label>
       <label>Sentido desta câmera (entradas e saídas)<select data-k="direction"><option value="ambos" ${(cfg.lpr.direction || "ambos") === "ambos" ? "selected" : ""}>Ambos / não se aplica</option>
         <option value="entrada" ${cfg.lpr.direction === "entrada" ? "selected" : ""}>Entrada</option><option value="saida" ${cfg.lpr.direction === "saida" ? "selected" : ""}>Saída</option></select></label>
       <div class="row">${cfg.lpr.roi ? '<button class="auto" id="lpr-roi-del">Usar imagem inteira</button>' : ""}<button class="auto primary" id="lpr-test">Testar leitura agora</button></div>
       <p class="muted" style="font-size:12px;margin:0">As placas são lidas no <b>fluxo principal</b> (alta resolução). A placa precisa de ~100 px de largura. A área de leitura (ex.: faixa do portão) deixa a leitura mais precisa e leve: use o botão acima do vídeo.</p></div>`);
-    bind(lpr, cfg.lpr, "enabled", Boolean); bind(lpr, cfg.lpr, "mode"); bind(lpr, cfg.lpr, "min_confidence", (v) => num(v, 0.6)); bind(lpr, cfg.lpr, "direction");
+    bind(lpr, cfg.lpr, "enabled", Boolean); bind(lpr, cfg.lpr, "mode"); bind(lpr, cfg.lpr, "min_confidence", (v) => num(v, 0.6)); bind(lpr, cfg.lpr, "fps", (v) => Math.min(30, Math.max(0, num(v, 2)))); bind(lpr, cfg.lpr, "direction");
     enableParent(lpr);
     $("#lpr-roi-del", lpr)?.addEventListener("click", () => { cfg.lpr.roi = null; touch(); renderTools(); });
     $("#lpr-test", lpr).addEventListener("click", (e) => lprTest(e.target));

@@ -32,7 +32,8 @@ DEFAULT_CONFIG = {
     "zones": [],
     "lines": [],
     # roi: área de leitura [x1, y1, x2, y2] em frações da imagem (None = imagem inteira)
-    "lpr": {"enabled": False, "mode": "veiculos", "min_confidence": 0.6, "roi": None, "direction": "ambos"},
+    # fps: leituras de placa por segundo, no máximo (0 = acompanha a detecção, sem limite próprio)
+    "lpr": {"enabled": False, "mode": "veiculos", "min_confidence": 0.6, "roi": None, "direction": "ambos", "fps": 2.0},
     # Vision Face (app/face): fps, modo, limiar, tamanho mínimo e coleções têm padrão no servidor
     "face": {"enabled": False, "alert_unknown": False},
 }
@@ -54,6 +55,10 @@ def merged_config(cfg: dict | None) -> dict:
                 out["lpr"]["roi"] = None
         except (TypeError, ValueError):
             out["lpr"]["roi"] = None
+    try:
+        out["lpr"]["fps"] = min(30.0, max(0.0, float(out["lpr"].get("fps", 2.0))))
+    except (TypeError, ValueError):
+        out["lpr"]["fps"] = 2.0
     out["face"] = {**DEFAULT_CONFIG["face"], **(cfg or {}).get("face", {})}
     if out.get("prioridade") not in ("alta", "normal", "baixa"):
         out["prioridade"] = "normal"
@@ -222,7 +227,7 @@ class CameraAnalytics:
         self.plate_log_t: dict[str, float] = {}
         self.plate_votes: dict[int, dict[str, float]] = defaultdict(dict)
         self.zone_counts: dict[str, int] = {}
-        self.stats = {"last_ms": 0.0, "frames": 0, "detections": 0}
+        self.stats = {"last_ms": 0.0, "frames": 0, "detections": 0, "ultima": 0.0}
         self.recent: deque[tuple[float, bool]] = deque(maxlen=400)  # (momento, rodou o detector)
         self.motion_ref: np.ndarray | None = None
         self.act_ref: np.ndarray | None = None      # imagem anterior, só para registrar movimento na atividade
@@ -233,6 +238,8 @@ class CameraAnalytics:
         self.frame_votes: dict[str, list] = {}  # modo imagem inteira: texto -> [pontos, vezes, último]
         self.plate_overlay: list[tuple[float, dict]] = []
         self.lpr_scan_t = 0.0
+        self.lpr_varreduras: deque = deque(maxlen=400)   # horas das leituras de placa (ritmo conseguido)
+        self.lpr_ultima = 0.0
         self.lpr_prev: np.ndarray | None = None
         self.lpr_info = {"source": "", "resolution": [0, 0], "last_ms": 0.0, "last_plate": "", "last_ts": 0.0}
 
@@ -267,6 +274,7 @@ class CameraAnalytics:
             dets = AIService.detector().detect(frame, cfg["confidence"], set(cfg["classes"]) or None)
             self.last_dets, self.last_detect_t = dets, time.time()
             self.stats["detections"] += 1
+            self.stats["ultima"] = self.last_detect_t
         else:
             dets = self.last_dets
         self.recent.append((time.time(), detected, wanted))
@@ -507,9 +515,11 @@ class CameraAnalytics:
         return 5 <= len(p.text) <= 8
 
     def _lpr_should_scan(self, region) -> bool:
-        """Varre a imagem no máximo 2x por segundo, e só quando algo se move (ou a cada 5 s)."""
+        """Varre a imagem no ritmo das placas desta câmera (padrão 2x por segundo), e só quando algo se move
+        (ou a cada 5 s)."""
         now = time.time()
-        if now - self.lpr_scan_t < 0.5:
+        fps = float(self.cfg["lpr"].get("fps") or 0)
+        if fps > 0 and now - self.lpr_scan_t < 1.0 / fps:
             return False
         small = cv2.cvtColor(cv2.resize(region, (160, 90), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
         moved = self.lpr_prev is None or float(cv2.absdiff(small, self.lpr_prev).mean()) > 1.5
@@ -517,7 +527,14 @@ class CameraAnalytics:
         if not moved and now - self.lpr_scan_t < 5:
             return False
         self.lpr_scan_t = now
+        self.lpr_varreduras.append(now)
+        self.lpr_ultima = now
         return True
+
+    def lpr_taxa(self, janela: float = 10.0) -> float:
+        """Leituras de placa por segundo nos últimos segundos."""
+        agora = time.time()
+        return round(sum(1 for t in list(self.lpr_varreduras) if agora - t <= janela) / janela, 2)
 
     def _frame_vote(self, text: str, conf: float, valid: bool):
         """Junta leituras parecidas da mesma placa em poucos segundos e devolve a mais votada."""

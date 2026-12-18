@@ -208,6 +208,78 @@ MIGRACOES: list[str] = [
     ALTER TABLE servidores ADD COLUMN IF NOT EXISTS sync_descartados BIGINT NOT NULL DEFAULT 0;
     ALTER TABLE servidores ADD COLUMN IF NOT EXISTS sync_atraso_s REAL;
     """,
+    # 3 — D4: catálogo de câmeras, distribuição entre servidores, transferências e tarefas de IA
+    """
+    CREATE TABLE IF NOT EXISTS cameras (
+        uid UUID PRIMARY KEY,                       -- identificador global (o mesmo em qualquer servidor)
+        servidor_uid UUID REFERENCES servidores(uid) ON DELETE SET NULL,   -- onde roda agora
+        instalacao_uid UUID REFERENCES instalacoes(uid) ON DELETE CASCADE,
+        servidor_origem UUID,                       -- primeiro servidor em que foi vista (para devolver)
+        nome TEXT NOT NULL DEFAULT '',
+        setor TEXT NOT NULL DEFAULT '',
+        ativa BOOLEAN NOT NULL DEFAULT TRUE,
+        online BOOLEAN NOT NULL DEFAULT FALSE,
+        sem_imagem BOOLEAN NOT NULL DEFAULT FALSE,
+        grava BOOLEAN NOT NULL DEFAULT FALSE,
+        ia BOOLEAN NOT NULL DEFAULT FALSE,
+        carga DOUBLE PRECISION NOT NULL DEFAULT 0,  -- análises/s de detector que a câmera pede
+        prioridade TEXT NOT NULL DEFAULT 'normal',
+        tarefas JSONB NOT NULL DEFAULT '[]',
+        fixa BOOLEAN NOT NULL DEFAULT FALSE,        -- nunca mover automaticamente
+        config_cifrada BYTEA,                       -- configuração completa (com senha), cifrada com a chave da Central
+        config_hash TEXT NOT NULL DEFAULT '',
+        config_em TIMESTAMPTZ,
+        visto_em TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS cameras_servidor ON cameras (servidor_uid);
+    CREATE INDEX IF NOT EXISTS cameras_instalacao ON cameras (instalacao_uid);
+
+    CREATE TABLE IF NOT EXISTS distribuicao (
+        instalacao_uid UUID PRIMARY KEY REFERENCES instalacoes(uid) ON DELETE CASCADE,
+        modo TEXT NOT NULL DEFAULT 'manual',        -- manual / assistido / automatico
+        reserva DOUBLE PRECISION NOT NULL DEFAULT 0.2,
+        tolerancia_min INTEGER NOT NULL DEFAULT 5,
+        atualizado TIMESTAMPTZ NOT NULL DEFAULT now(),
+        atualizado_por TEXT NOT NULL DEFAULT ''
+    );
+
+    CREATE TABLE IF NOT EXISTS transferencias (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        camera_uid UUID NOT NULL,
+        camera_nome TEXT NOT NULL DEFAULT '',
+        instalacao_uid UUID,
+        origem_uid UUID,
+        destino_uid UUID NOT NULL,
+        motivo TEXT NOT NULL DEFAULT '',
+        estado TEXT NOT NULL DEFAULT 'importando',  -- importando / liberando / concluida / falhou
+        detalhe TEXT NOT NULL DEFAULT '',
+        cmd_importar UUID,
+        cmd_liberar UUID,
+        criada TIMESTAMPTZ NOT NULL DEFAULT now(),
+        atualizada TIMESTAMPTZ NOT NULL DEFAULT now(),
+        criada_por TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS transferencias_camera ON transferencias (camera_uid, criada DESC);
+    CREATE UNIQUE INDEX IF NOT EXISTS transferencias_aberta ON transferencias (camera_uid)
+        WHERE estado = 'importando';
+
+    CREATE TABLE IF NOT EXISTS sugestoes (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        instalacao_uid UUID,
+        camera_uid UUID NOT NULL,
+        origem_uid UUID,
+        destino_uid UUID NOT NULL,
+        motivo TEXT NOT NULL DEFAULT '',
+        estado TEXT NOT NULL DEFAULT 'aberta',      -- aberta / aplicada / descartada / vencida
+        criada TIMESTAMPTZ NOT NULL DEFAULT now(),
+        decidida TIMESTAMPTZ,
+        decidida_por TEXT NOT NULL DEFAULT ''
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS sugestoes_aberta ON sugestoes (camera_uid) WHERE estado = 'aberta';
+
+    ALTER TABLE comandos ADD COLUMN IF NOT EXISTS resultado JSONB;
+    ALTER TABLE servidores ADD COLUMN IF NOT EXISTS ia_problema_desde TIMESTAMPTZ;
+    """,
 ]
 
 # Tabelas particionadas por mês (retenção em config: RETENCAO_*_DIAS)

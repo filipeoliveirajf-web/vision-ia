@@ -55,7 +55,7 @@ class ErroAgente(Exception):
 
 
 _status = {"conectado": False, "erro": "", "desde": None, "ultimo_contato": None, "confirmado": 0, "tentativas": 0,
-           "sincroniza": False, "central_versao": ""}
+           "sincroniza": False, "distribui": False, "central_versao": ""}
 _lock = threading.Lock()
 _desligar = threading.Event()   # pedido para largar o canal atual (registro novo ou desligamento)
 _chamada = None                 # chamada gRPC aberta (para cancelar)
@@ -267,16 +267,29 @@ def inventario_pb():
                      enderecos=[a.address for a in enderecos.get(r["nome"], [])
                                 if a.family.name in ("AF_INET", "AF_INET6") and not a.address.startswith("fe80")])
              for r in hw.get("rede") or []]
-    online = {w.id: bool(w.online) for w in list(manager.workers.values())}
+    from . import distribuicao
+
+    workers = {w.id: w for w in list(manager.workers.values())}
     cams = []
-    for c in db.query("SELECT id, uid, name, enabled, record, analytics, sector FROM cameras ORDER BY name"):
+    for c in db.query("SELECT id, uid, name, enabled, record, analytics, sector, transferida_para FROM cameras "
+                      "ORDER BY name"):
         try:
             ia = bool(json.loads(c.get("analytics") or "{}").get("enabled"))
         except ValueError:
             ia = False
+        w = workers.get(c["id"])
+        tarefas, carga = [], 0.0
+        if w is not None:
+            try:
+                tarefas, carga = distribuicao.tarefas(w)
+            except Exception:  # noqa: BLE001 — uma câmera com problema não tira as outras do inventário
+                log.exception("tarefas de IA da câmera %s", c["id"])
         cams.append(pb.Camera(uid=c.get("uid") or "", nome=c["name"], ativa=bool(c["enabled"]),
-                              online=online.get(c["id"], False), grava=bool(c["record"]), ia=ia,
-                              setor=c.get("sector") or ""))
+                              online=bool(w and w.online), grava=bool(c["record"]), ia=ia,
+                              setor=c.get("sector") or "", carga=carga,
+                              tarefas=[pb.TarefaIA(**t) for t in tarefas],
+                              transferida_para=c.get("transferida_para") or "",
+                              sem_imagem=bool(w is not None and (w.frame is None or time.time() - w.frame_ts > 5))))
     ativos = [s.label for s in list(servicos._services.values()) if s.state == "ok"]  # noqa: SLF001
     try:
         from .ai.runtime import providers
@@ -329,7 +342,19 @@ def metricas_pb(rede: _Rede):
         cameras_total=int(s.get("cameras_total") or 0), cameras_online=int(s.get("cameras_online") or 0),
         fps=_num(s.get("fps"), 0), fila_ia=_num(s.get("ai_queue"), 0), rede_rx_mbps=rx, rede_tx_mbps=tx,
         temperatura=_num(s.get("temp")), api_ms=_num((s.get("api") or {}).get("avg_ms"), 0),
-        servicos_com_falha=falhas, ativo_ha_s=_num(s.get("uptime"), 0), **_fila_pb(sincronizacao))
+        servicos_com_falha=falhas, ativo_ha_s=_num(s.get("uptime"), 0), **_fila_pb(sincronizacao), **_ia_pb())
+
+
+def _ia_pb() -> dict:
+    from . import distribuicao
+
+    try:
+        ia = distribuicao.situacao_ia()
+    except Exception:  # noqa: BLE001
+        log.exception("situação da IA para a Central")
+        return {}
+    return {"capacidade_ia": ia["capacidade"], "capacidade_origem": ia["origem_capacidade"],
+            "demanda_ia": ia["demanda"], "ia_estado": ia["estado"], "ia_origem": ia["origem"]}
 
 
 def _fila_pb(sincronizacao) -> dict:
@@ -391,14 +416,25 @@ def _canal_uma_vez(stop: threading.Event) -> None:
 
     acordar = threading.Event()
 
+    configs_enviadas = [""]   # assinatura das configurações das câmeras já enviadas nesta conexão
+    distribui = threading.Event()
+
     def produtor():
-        from . import servicos
+        from . import distribuicao, servicos
 
         rede = _Rede()
         prox_inv = 0.0
         while not parar_envio.is_set():
             servicos.beat("central")
             try:
+                if distribui.is_set():
+                    assinatura = distribuicao.assinatura_configs()
+                    if assinatura != configs_enviadas[0]:
+                        mandar(configs=pb.ConfigCameras(
+                            completo=True, cameras=[pb.ConfigCamera(uid=u, json=j, hash=h)
+                                                    for u, j, h in distribuicao.configs()]))
+                        configs_enviadas[0] = assinatura
+                        inventario_agora.set()
                 if inventario_agora.is_set() or time.time() >= prox_inv:
                     inventario_agora.clear()
                     mandar(inventario=inventario_pb())
@@ -410,6 +446,10 @@ def _canal_uma_vez(stop: threading.Event) -> None:
             acordar.clear()
 
     def tratar_comando(c) -> None:
+        if c.tipo.startswith("camera."):
+            # Cadastro e câmera ligando podem levar segundos: fora da thread que lê o canal
+            threading.Thread(target=comando_camera, args=(c,), daemon=True, name="agente-comando").start()
+            return
         ok, detalhe = True, ""
         if c.tipo == "inventario":
             inventario_agora.set()
@@ -419,6 +459,25 @@ def _canal_uma_vez(stop: threading.Event) -> None:
         mandar(resultado=pb.ResultadoComando(comando_id=c.id, ok=ok, detalhe=detalhe))
         if c.tipo == "inventario":
             acordar.set()  # manda já, sem esperar a próxima volta
+
+    trava_comandos = threading.Lock()   # um comando de câmera por vez (a Central pode reenviar o mesmo)
+
+    def comando_camera(c) -> None:
+        from . import distribuicao
+
+        try:
+            dados = json.loads(c.json or "{}")
+        except ValueError:
+            dados = {}
+        with trava_comandos:
+            ok, detalhe, res = distribuicao.executar(c.tipo, dados if isinstance(dados, dict) else {})
+        try:
+            mandar(resultado=pb.ResultadoComando(comando_id=c.id, ok=ok, detalhe=detalhe[:500],
+                                                 json=json.dumps(res, default=str)))
+        except Exception:  # noqa: BLE001 — canal caiu: a Central reenvia o comando e ele não duplica
+            log.warning("resultado do comando %s não enviado", c.id)
+        inventario_agora.set()
+        acordar.set()
 
     # ---- fila de saída (D2): lotes em ordem, no máximo JANELA_LOTES sem confirmação
     from . import sincronizacao
@@ -476,7 +535,11 @@ def _canal_uma_vez(stop: threading.Event) -> None:
                 tratar_comando(resp.comando)
             elif corpo == "boas_vindas":
                 recursos = set(resp.boas_vindas.recursos)
-                _set(central_versao=resp.boas_vindas.versao, sincroniza="sincronizacao" in recursos)
+                _set(central_versao=resp.boas_vindas.versao, sincroniza="sincronizacao" in recursos,
+                     distribui="distribuicao" in recursos)
+                if "distribuicao" in recursos:
+                    distribui.set()
+                    acordar.set()
                 if "sincronizacao" in recursos and not ts_.is_alive():
                     ts_.start()
     finally:
