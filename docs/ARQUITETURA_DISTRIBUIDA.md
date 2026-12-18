@@ -306,8 +306,10 @@ o mouse, comando concluído, todas as telas e largura de celular sem rolagem lat
   primeira vez (`initdb`, usuário `visionia`, senha aleatória em `banco.senha` só para sistema e administradores,
   `scram-sha-256`), aceita conexões **só de 127.0.0.1** na porta 37502, sobe com `pg_ctl` junto com a Central e para
   com `pg_ctl stop -m fast` quando ela para. Banco que ficou rodando depois de uma parada brusca é reaproveitado;
-  `postmaster.pid` velho é removido. Os comandos de console (`--senha-admin`, `--migrar`) usam o banco da Central
-  em execução e não o desligam.
+  `postmaster.pid` velho é removido. Os comandos de console (`--senha-admin`, `--migrar`, `--restaurar-backup`)
+  usam o banco da Central em execução e não o desligam; com o serviço parado, sobem o banco eles mesmos e, como o
+  `pg_ctl` de um administrador roda sem o grupo Administradores, a conta de quem roda o comando ganha acesso à pasta
+  de dados e aos logs só enquanto o banco roda por ele (`tests/test_postgres_local_console.py`).
 - **Serviço do Windows** *Vision IA Central*: o mesmo programa do serviço do servidor com `--central` (parada
   controlada pelo arquivo de parada, recuperação pelo Windows, vigia de respostas em `https://127.0.0.1:37500/api/saude`).
 - Firewall do Windows nas portas 37500 e 37501 (todas as redes por padrão; `/FIREWALL=privadas` ou `nao`), portas

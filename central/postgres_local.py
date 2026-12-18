@@ -71,6 +71,36 @@ def _restringir(path: Path) -> None:
         os.chmod(path, 0o600)
 
 
+SISTEMA = "S-1-5-18"
+
+
+def _sid_atual() -> str:
+    """SID de quem roda este processo (Windows). Vazio fora do Windows ou se não der para saber."""
+    if os.name != "nt":
+        return ""
+    try:
+        r = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True, timeout=30,
+                           stdin=subprocess.DEVNULL, **_sem_janela())
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    sid = r.stdout.strip().rsplit(",", 1)[-1].strip().strip('"') if r.returncode == 0 else ""
+    return sid if sid.startswith("S-1-") else ""
+
+
+def _acesso_do_console(pastas: list[Path], sid: str, conceder: bool) -> None:
+    """No Windows o pg_ctl rodado por um administrador tira do banco o grupo Administradores (token restrito), e a
+    pasta de dados é só do sistema e dos administradores: o banco não abriria ("Access is denied"). Nos comandos de
+    console com o serviço parado (restaurar backup, nova senha do admin, migrar), a conta de quem roda o comando
+    ganha acesso à pasta de dados e aos logs enquanto o banco roda por ele, e perde ao parar."""
+    for pasta in pastas:
+        if not pasta.exists():
+            continue
+        args = ["icacls", str(pasta), "/grant", f"*{sid}:(OI)(CI)F"] if conceder else \
+            ["icacls", str(pasta), "/remove:g", f"*{sid}"]
+        subprocess.run([*args, "/T", "/C", "/Q"], capture_output=True, stdin=subprocess.DEVNULL, timeout=300,
+                       **_sem_janela())
+
+
 def procurar_binarios(raiz: Path, configurado: str = "") -> Path | None:
     """Pasta com initdb/pg_ctl: a configurada, a ``pgsql/bin`` da instalação, ou nenhuma."""
     for cand in [configurado, str(raiz / "pgsql" / "bin")]:
@@ -88,6 +118,7 @@ class PostgresLocal:
         self.arquivo_senha = self.pasta / "banco.senha"
         self.log_pg = self.pasta / "logs" / "postgresql.log"
         self.iniciado_aqui = False
+        self._sid_console = ""
 
     def _exe(self, nome: str) -> str:
         return str(self.bin / f"{nome}{EXE}")
@@ -147,12 +178,17 @@ class PostgresLocal:
             iniciar = [self._exe("pg_ctl"), "start", "-D", str(self.dados), "-l", str(self.log_pg), "-w", "-t", "180",
                        "-o", f"-p {self.porta}"]
             saida = self.pasta / "logs" / "pg_ctl.log"
+            sid = _sid_atual()
+            if sid and sid != SISTEMA:
+                _acesso_do_console([self.dados, self.log_pg.parent], sid, conceder=True)
+                self._sid_console = sid
             r = _rodar(iniciar, timeout=240, arquivo=saida)
             if r.returncode != 0 and pid.exists() and not self.rodando():
                 log.warning("removendo postmaster.pid de uma parada anterior e tentando de novo")
                 pid.unlink(missing_ok=True)
                 r = _rodar(iniciar, timeout=240, arquivo=saida)
             if r.returncode != 0:
+                self._devolver_acesso()
                 raise ErroPostgres("O banco da Central não subiu; veja " + str(self.log_pg))
             self.iniciado_aqui = True
         self._garantir_banco()
@@ -181,8 +217,15 @@ class PostgresLocal:
 
     def parar(self) -> None:
         if not self.rodando():
+            self._devolver_acesso()
             return
         r = _rodar([self._exe("pg_ctl"), "stop", "-D", str(self.dados), "-m", "fast", "-w", "-t", "60"], timeout=90)
         if r.returncode != 0:
             _rodar([self._exe("pg_ctl"), "stop", "-D", str(self.dados), "-m", "immediate", "-w"], timeout=60)
         log.info("banco da Central parado")
+        self._devolver_acesso()
+
+    def _devolver_acesso(self) -> None:
+        if self._sid_console:
+            _acesso_do_console([self.dados, self.log_pg.parent], self._sid_console, conceder=False)
+            self._sid_console = ""
