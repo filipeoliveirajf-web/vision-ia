@@ -1,0 +1,213 @@
+{
+ "data": "2026-12-18 23:36",
+ "nome": "eventos-intensos",
+ "maquina": {
+  "sistema": "Linux 6.18.44-fc-v2836",
+  "processador": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+  "nucleos_logicos": 4,
+  "nucleos_fisicos": 4,
+  "ram_gb": 15.7,
+  "python": "3.13.18",
+  "disco_temp_gb": 252
+ },
+ "postgres": "postgres (PostgreSQL) 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)",
+ "parametros": {
+  "etapas": [
+   256,
+   1024
+  ],
+  "cameras_por_servidor": 16,
+  "servidores_por_instalacao": 4,
+  "eventos_por_camera_min": 20.0,
+  "intervalo_metricas_s": 15.0,
+  "aquecimento_s": 20,
+  "medicao_s": 60,
+  "rajada_por_camera": 5,
+  "limite_atraso_s": 5.0,
+  "limite_api_ms": 1000,
+  "limite_cpu": 80
+ },
+ "resultados": [
+  {
+   "cameras": 256,
+   "servidores": 16,
+   "conectados": 16,
+   "conexao_s": 0.01,
+   "uso": {
+    "central": {
+     "cpu_pct": 2.0,
+     "cpu_pico_pct": 2.8,
+     "ram_mb": 123
+    },
+    "postgres": {
+     "cpu_pct": 0.8,
+     "cpu_pico_pct": 1.8,
+     "ram_mb": 338
+    },
+    "bancada": {
+     "cpu_pct": 1.1,
+     "cpu_pico_pct": 1.5,
+     "ram_mb": 80
+    },
+    "sistema": {
+     "cpu_pct": 4.2,
+     "cpu_pico_pct": 7.0
+    }
+   },
+   "banco_mb": 13.6,
+   "eventos": {
+    "enviados_medicao": 5182,
+    "por_s": 85.2,
+    "fila_esvaziou_s": 0.5,
+    "gravados": 5182,
+    "mediana_s": 0.13,
+    "p95_s": 0.24,
+    "max_s": 0.25
+   },
+   "telas": {
+    "/api/painel": {
+     "mediana_ms": 5,
+     "p95_ms": 8,
+     "max_ms": 9
+    },
+    "/api/servidores": {
+     "mediana_ms": 5,
+     "p95_ms": 6,
+     "max_ms": 8
+    },
+    "/api/cameras": {
+     "mediana_ms": 12,
+     "p95_ms": 16,
+     "max_ms": 19
+    },
+    "/api/mapa": {
+     "mediana_ms": 14,
+     "p95_ms": 18,
+     "max_ms": 23
+    },
+    "/api/eventos": {
+     "mediana_ms": 12,
+     "p95_ms": 14,
+     "max_ms": 16
+    },
+    "/api/sincronizacao": {
+     "mediana_ms": 14,
+     "p95_ms": 20,
+     "max_ms": 32
+    },
+    "/api/alertas": {
+     "mediana_ms": 3,
+     "p95_ms": 4,
+     "max_ms": 5
+    }
+   },
+   "telas_p95_ms": 16,
+   "telas_falhas": 0,
+   "rajada": {
+    "eventos": 1280,
+    "gravados_em_s": 0.51
+   },
+   "config_todos_s": 0.11,
+   "erros_servidores": [],
+   "dentro_do_limite": true,
+   "motivo": ""
+  },
+  {
+   "cameras": 1024,
+   "servidores": 64,
+   "conectados": 64,
+   "conexao_s": 0.01,
+   "uso": {
+    "central": {
+     "cpu_pct": 8.8,
+     "cpu_pico_pct": 12.5,
+     "ram_mb": 126
+    },
+    "postgres": {
+     "cpu_pct": 1.6,
+     "cpu_pico_pct": 3.8,
+     "ram_mb": 856
+    },
+    "bancada": {
+     "cpu_pct": 3.2,
+     "cpu_pico_pct": 5.0,
+     "ram_mb": 114
+    },
+    "sistema": {
+     "cpu_pct": 18.6,
+     "cpu_pico_pct": 32.4
+    }
+   },
+   "banco_mb": 31.5,
+   "eventos": {
+    "enviados_medicao": 20640,
+    "por_s": 342.9,
+    "fila_esvaziou_s": 0.0,
+    "gravados": 20640,
+    "mediana_s": 0.12,
+    "p95_s": 0.24,
+    "max_s": 0.28
+   },
+   "telas": {
+    "/api/painel": {
+     "mediana_ms": 8,
+     "p95_ms": 43,
+     "max_ms": 130
+    },
+    "/api/servidores": {
+     "mediana_ms": 11,
+     "p95_ms": 35,
+     "max_ms": 69
+    },
+    "/api/cameras": {
+     "mediana_ms": 45,
+     "p95_ms": 88,
+     "max_ms": 110
+    },
+    "/api/mapa": {
+     "mediana_ms": 61,
+     "p95_ms": 319,
+     "max_ms": 380
+    },
+    "/api/eventos": {
+     "mediana_ms": 14,
+     "p95_ms": 24,
+     "max_ms": 69
+    },
+    "/api/sincronizacao": {
+     "mediana_ms": 66,
+     "p95_ms": 155,
+     "max_ms": 290
+    },
+    "/api/alertas": {
+     "mediana_ms": 4,
+     "p95_ms": 13,
+     "max_ms": 94
+    }
+   },
+   "telas_p95_ms": 101,
+   "telas_falhas": 0,
+   "rajada": {
+    "eventos": 5120,
+    "gravados_em_s": 1.54
+   },
+   "config_todos_s": 1.41,
+   "erros_servidores": [],
+   "dentro_do_limite": true,
+   "motivo": ""
+  }
+ ],
+ "versao_central": "2.0.0",
+ "reconexao": {
+  "servidores": 64,
+  "todos_conectados_s": 0.74,
+  "filas_vazias_s": 2.0
+ },
+ "totais": {
+  "eventos_gerados": 43822,
+  "eventos_gravados": 43822,
+  "mensagens_lote_itens": 43822,
+  "comandos_recebidos": 128
+ },
+ "maior_dentro_do_limite": 1024
+}

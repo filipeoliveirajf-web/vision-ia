@@ -1,0 +1,187 @@
+{
+  "data": "2026-12-18 23:10",
+  "maquina": {
+    "sistema": "Linux 6.18.44-fc-v2836",
+    "processador": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "nucleos_logicos": 4,
+    "nucleos_fisicos": 4,
+    "ram_gb": 15.7,
+    "python": "3.13.18"
+  },
+  "aceleracao": "none",
+  "origem": "simulada (mediamtx, 1080p + 360p H.264 15 q/s)",
+  "parametros": {
+    "etapas": [
+      32,
+      64,
+      128,
+      256,
+      512,
+      1024
+    ],
+    "cenarios": [
+      "gravacao",
+      "ao_vivo_direto"
+    ],
+    "analiticos_fps": 5,
+    "mosaico_fps": 8,
+    "limite_cpu": 80,
+    "aquecimento": 20,
+    "medicao": 30,
+    "prioridades": null,
+    "distribuicao": true
+  },
+  "resultados": [
+    {
+      "cameras": 32,
+      "cenario": "gravacao",
+      "cpu_servidor_pct": 5.37,
+      "cpu_servidor_nucleos": 0.22,
+      "cpu_sistema_pct": 7.33,
+      "cpu_sistema_pico_pct": 8.8,
+      "ram_servidor_mb": 646,
+      "ram_sistema_usada_mb": 1393,
+      "processos": 33,
+      "processos_ffmpeg": 32,
+      "cameras_online": 32,
+      "cameras_gravando": 32,
+      "dentro_do_limite": true,
+      "motivo": ""
+    },
+    {
+      "cameras": 32,
+      "cenario": "ao_vivo_direto",
+      "cpu_servidor_pct": 11.43,
+      "cpu_servidor_nucleos": 0.46,
+      "cpu_sistema_pct": 15.57,
+      "cpu_sistema_pico_pct": 19.7,
+      "ram_servidor_mb": 1117,
+      "ram_sistema_usada_mb": 1913,
+      "processos": 65,
+      "processos_ffmpeg": 64,
+      "cameras_online": 32,
+      "cameras_gravando": 32,
+      "ao_vivo": {
+        "modo": "direto",
+        "kbps_medio": 558,
+        "kbps_minimo": 558,
+        "cameras_sem_video": 0,
+        "reconexoes": 0,
+        "mbps_total": 17.85
+      },
+      "dentro_do_limite": true,
+      "motivo": ""
+    },
+    {
+      "cameras": 64,
+      "cenario": "gravacao",
+      "cpu_servidor_pct": 10.43,
+      "cpu_servidor_nucleos": 0.42,
+      "cpu_sistema_pct": 13.8,
+      "cpu_sistema_pico_pct": 20.8,
+      "ram_servidor_mb": 1275,
+      "ram_sistema_usada_mb": 2090,
+      "processos": 65,
+      "processos_ffmpeg": 64,
+      "cameras_online": 64,
+      "cameras_gravando": 64,
+      "dentro_do_limite": true,
+      "motivo": ""
+    },
+    {
+      "cameras": 64,
+      "cenario": "ao_vivo_direto",
+      "cpu_servidor_pct": 24.33,
+      "cpu_servidor_nucleos": 0.97,
+      "cpu_sistema_pct": 32.27,
+      "cpu_sistema_pico_pct": 40.3,
+      "ram_servidor_mb": 2109,
+      "ram_sistema_usada_mb": 3007,
+      "processos": 129,
+      "processos_ffmpeg": 128,
+      "cameras_online": 64,
+      "cameras_gravando": 64,
+      "ao_vivo": {
+        "modo": "direto",
+        "kbps_medio": 558,
+        "kbps_minimo": 558,
+        "cameras_sem_video": 0,
+        "reconexoes": 0,
+        "mbps_total": 35.7
+      },
+      "dentro_do_limite": true,
+      "motivo": ""
+    },
+    {
+      "cameras": 128,
+      "cenario": "gravacao",
+      "cpu_servidor_pct": 22.43,
+      "cpu_servidor_nucleos": 0.9,
+      "cpu_sistema_pct": 28.67,
+      "cpu_sistema_pico_pct": 35.3,
+      "ram_servidor_mb": 2409,
+      "ram_sistema_usada_mb": 3418,
+      "processos": 129,
+      "processos_ffmpeg": 128,
+      "cameras_online": 128,
+      "cameras_gravando": 128,
+      "dentro_do_limite": true,
+      "motivo": ""
+    },
+    {
+      "cameras": 128,
+      "cenario": "ao_vivo_direto",
+      "cpu_servidor_pct": 48.9,
+      "cpu_servidor_nucleos": 1.96,
+      "cpu_sistema_pct": 60.4,
+      "cpu_sistema_pico_pct": 70.5,
+      "ram_servidor_mb": 4157,
+      "ram_sistema_usada_mb": 5422,
+      "processos": 257,
+      "processos_ffmpeg": 256,
+      "cameras_online": 128,
+      "cameras_gravando": 128,
+      "ao_vivo": {
+        "modo": "direto",
+        "kbps_medio": 854,
+        "kbps_minimo": 826,
+        "cameras_sem_video": 0,
+        "reconexoes": 0,
+        "mbps_total": 109.26
+      },
+      "dentro_do_limite": true,
+      "motivo": ""
+    },
+    {
+      "cameras": 256,
+      "cenario": "gravacao",
+      "cpu_servidor_pct": 54.5,
+      "cpu_servidor_nucleos": 2.18,
+      "cpu_sistema_pct": 69.8,
+      "cpu_sistema_pico_pct": 84.4,
+      "ram_servidor_mb": 4553,
+      "ram_sistema_usada_mb": 5793,
+      "processos": 257,
+      "processos_ffmpeg": 256,
+      "cameras_online": 256,
+      "cameras_gravando": 256,
+      "dentro_do_limite": true,
+      "motivo": ""
+    },
+    {
+      "cameras": 256,
+      "cenario": "ao_vivo_direto",
+      "cpu_sistema_pct": "—",
+      "cpu_sistema_pico_pct": "—",
+      "cpu_servidor_nucleos": "—",
+      "ram_servidor_mb": "—",
+      "processos_ffmpeg": "—",
+      "dentro_do_limite": false,
+      "motivo": "o servidor deixou de responder à API (ReadTimeout) durante a etapa"
+    }
+  ],
+  "capacidade": {
+    "gravacao": 256,
+    "ao_vivo_direto": 128
+  }
+}

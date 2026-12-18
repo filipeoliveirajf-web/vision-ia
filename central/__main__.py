@@ -151,7 +151,8 @@ def main(argv: list[str] | None = None) -> int:
     central.fechar_conexoes_abertas("Central reiniciada")  # períodos deixados abertos pela execução anterior
     parar = threading.Event()
     grpc_srv, porta = canal.iniciar(central, config.OUVIR, config.PORTA_GRPC)
-    log.info("canal dos servidores (gRPC com mTLS) na porta %d", porta)
+    log.info("canal dos servidores (gRPC com mTLS) na porta %d, até %d servidores conectados", porta,
+             config.MAX_SERVIDORES)
     iniciar_lacos(central, parar)
 
     app = criar_app(central)

@@ -69,6 +69,10 @@ PG_PORTA = _int("VISIONIA_CENTRAL_PG_PORTA", 37502)   # PostgreSQL próprio: só
 ARQUIVO_PARAR = os.environ.get("VISIONIA_ARQUIVO_PARAR", "")
 PORTA_WEB = _int("VISIONIA_CENTRAL_PORTA", 37500)        # interface e API (HTTPS)
 PORTA_GRPC = _int("VISIONIA_CENTRAL_PORTA_GRPC", 37501)  # canal dos servidores (gRPC com mTLS)
+# Servidores conectados ao mesmo tempo (cada um ocupa uma thread do canal enquanto está conectado). Até a 2.0.0 eram
+# 60 fixos; a bancada da D8 (scripts/bancada_central.py) mostrou o 61º servidor de fora. Medido até o valor padrão:
+# veja docs/desempenho/bancada_central_*.md antes de aumentar.
+MAX_SERVIDORES = max(8, _int("VISIONIA_CENTRAL_MAX_SERVIDORES", 256))
 OUVIR = valor("VISIONIA_CENTRAL_OUVIR", "0.0.0.0")
 # Endereço pelo qual os servidores chegam à Central (vai no código de registro); pode ser trocado na interface
 ENDERECO_PADRAO = valor("VISIONIA_CENTRAL_ENDERECO") or socket.gethostname()

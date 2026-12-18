@@ -12,6 +12,7 @@ import json
 import logging
 import queue
 import threading
+import time
 from concurrent import futures
 
 import grpc
@@ -88,6 +89,7 @@ class Servico(rpc.AgenteServicer):
         uid = str(srv["uid"])
         sessao = Sessao(uid, srv["nome"])
         self.central.abrir_sessao(uid, sessao)
+        self._perto_do_limite()
         origem = context.peer()
         context.add_callback(lambda: sessao.encerrar("conexão encerrada"))
         leitor = threading.Thread(target=self._ler, args=(request_iterator, sessao, origem), daemon=True,
@@ -120,6 +122,17 @@ class Servico(rpc.AgenteServicer):
         if sessao.indisponivel:
             context.set_code(grpc.StatusCode.UNAVAILABLE)
             context.set_details(sessao.motivo)
+
+    _aviso_limite = 0.0
+
+    def _perto_do_limite(self) -> None:
+        """Avisa no log (no máximo uma vez por hora) quando os servidores conectados passam de 90% do limite."""
+        limite = getattr(self.central, "max_servidores", 0)
+        n = len(self.central._sessoes)
+        if limite and n >= 0.9 * limite and time.time() - Servico._aviso_limite > 3600:
+            Servico._aviso_limite = time.time()
+            log.warning("%d servidores conectados, perto do limite de %d (VISIONIA_CENTRAL_MAX_SERVIDORES); "
+                        "acima dele as conexões novas são recusadas", n, limite)
 
     def _enviar_pendentes(self, sessao: Sessao) -> None:
         try:
@@ -185,11 +198,17 @@ class Servico(rpc.AgenteServicer):
             sessao.encerrar(sessao.motivo or "servidor fechou a conexão")
 
 
-def iniciar(central: Central, ouvir: str, porta: int, trabalhadores: int = 64) -> tuple[grpc.Server, int]:
-    """Sobe o servidor gRPC com mTLS. Cada servidor conectado ocupa uma thread enquanto o canal está aberto."""
+def iniciar(central: Central, ouvir: str, porta: int, max_servidores: int | None = None) -> tuple[grpc.Server, int]:
+    """Sobe o servidor gRPC com mTLS. Cada servidor conectado ocupa uma thread enquanto o canal está aberto: passando
+    de ``max_servidores`` conectados ao mesmo tempo, a conexão nova é recusada (RESOURCE_EXHAUSTED) e o servidor
+    mostra o motivo e tenta de novo."""
+    from . import config
+
+    limite = max_servidores or config.MAX_SERVIDORES
+    central.max_servidores = limite
     servidor = grpc.server(
-        futures.ThreadPoolExecutor(max_workers=trabalhadores, thread_name_prefix="grpc"),
-        maximum_concurrent_rpcs=trabalhadores - 4,
+        futures.ThreadPoolExecutor(max_workers=limite + 8, thread_name_prefix="grpc"),
+        maximum_concurrent_rpcs=limite,
         options=[("grpc.keepalive_time_ms", 30000), ("grpc.keepalive_timeout_ms", 10000),
                  ("grpc.http2.min_ping_interval_without_data_ms", 10000),
                  ("grpc.keepalive_permit_without_calls", 1), ("grpc.max_receive_message_length", 8 * 1024 * 1024)])

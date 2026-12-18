@@ -123,7 +123,7 @@ automáticos e operação local independente.
 | Interface central (15 telas) | Não existe (há painel do servidor local) | Novo módulo web, mesma identidade visual |
 | Operador com câmeras de vários servidores | Um servidor por janela | Catálogo único de câmeras via central |
 | Instalador com escolha de funções | Instalador único do servidor | Componentes selecionáveis + instalador da Central |
-| Testes de 32 a 1.024 câmeras | Teste de 128 câmeras simuladas | Bancada progressiva documentada |
+| Testes de 32 a 1.024 câmeras | Teste de 128 câmeras simuladas | Bancada progressiva documentada (feita na D8, ver 7.9) |
 
 ---
 
@@ -213,7 +213,8 @@ hardware deles; depois da D2 já recebe todos os alertas mesmo com internet inst
   simulados (corte do canal, atraso, perda).
 - Não há placa de vídeo na CI: falha de GPU é simulada no processo de IA (como já é hoje).
 - Carga acima de 128 câmeras depende de hardware de bancada; os testes progressivos ficam prontos para rodar no
-  seu servidor, e o relatório só é escrito com medidas reais.
+  seu servidor, e o relatório só é escrito com medidas reais. A D8 mediu até 1.024 câmeras neste ambiente
+  (4 núcleos, 15,7 GB, sem placa de vídeo); servidores de produção precisam da própria medição (ver 7.9).
 
 ## 6. Decisões que dependem de você
 
@@ -237,12 +238,12 @@ hardware deles; depois da D2 já recebe todos os alertas mesmo com internet inst
 | D5 — License Manager | **Pronta no código e testada** (ver 7.6) |
 | D6 — operador multi-servidor | **Pronta no código e testada** (ver 7.7) |
 | D7 — operação central | **Pronta no código e testada** (ver 7.8) |
-| D8 | Não iniciada |
+| D8 — bancada de carga | **Pronta e medida neste ambiente** (ver 7.9) |
 
 D1 e D2 saem juntas na versão **1.5.0** (a 1.4.0 não chegou a ser publicada); a D3 entra na **1.6.0**, que inclui
 tudo da 1.5.0; a D4 entra na **1.7.0**, que inclui tudo da 1.6.0; a D5 entra na **1.8.0**, que inclui tudo
 da 1.7.0; a D6 entra na **1.9.0**, que inclui tudo da 1.8.0; a D7 entra na **2.0.0**, que inclui tudo da
-1.9.0.
+1.9.0. A D8 entra também na **2.0.0** (ainda não publicada).
 
 ### 7.1 O que a D1a entrega
 
@@ -515,7 +516,7 @@ cheia, servidor sem vídeo); ritmo de placas limitando as leituras.
 
 **Limites desta etapa:** a Central não move gravações antigas (ficam na origem); não há balanceamento contínuo por
 equilíbrio de carga (só reação a queda, falha de IA e IA acima do teto, além das transferências manuais). Não
-foi medida com centenas de câmeras: a bancada de carga é a D8.
+foi medida com centenas de câmeras: a bancada de carga é a D8 (ver 7.9; a redistribuição em si não entra na bancada).
 
 ### 7.6 O que a D5 entrega
 
@@ -722,3 +723,50 @@ Python embutido, FFmpeg ou executáveis continuam exigindo o instalador completo
 testada no Linux com um servidor de verdade; no Windows, a aplicação do `.vupd` e o reinício pelo serviço são os
 mesmos da atualização offline já testada na CI. O painel aberto pela Central precisa que o navegador alcance o
 HTTPS do servidor (como o vídeo dos operadores na D6).
+
+### 7.9 O que a D8 entrega
+
+**Bancada de carga do servidor** (`scripts/teste_carga.py`): etapas padrão 32, 64, 128, 256, 512 e 1.024 câmeras.
+Uma etapa em que o servidor para de responder fica registrada como acima do limite (em vez de derrubar o teste), o
+teste espera o servidor voltar e, no fim, encerra o servidor e todos os FFmpeg que ele abriu, mesmo com erro.
+
+**Bancada da Central** (`scripts/bancada_central.py`): servidores simulados que falam o protocolo de verdade
+(registro com código de instalação, certificado, canal gRPC com TLS mútuo, inventário, métricas, lotes de eventos,
+respostas aos comandos), em quantidade crescente até 1.024 câmeras. Mede processador e memória da Central e do
+PostgreSQL, atraso dos eventos (do evento no servidor até gravado na Central), tempo das telas da Central, uma
+rajada de eventos de todas as câmeras, uma configuração enviada a todos os servidores e a queda e volta de todos
+os servidores juntos, conferindo que nenhum evento se perde nem duplica.
+
+**Relatório de capacidade por hardware** (`scripts/relatorio_capacidade.py` → `docs/desempenho/CAPACIDADE.md`):
+junta todos os relatórios por computador (modelo do processador, núcleos, memória, placa de vídeo) e mostra só a
+capacidade medida, com link para o relatório de origem; "≥ N" quando nenhuma etapa estourou (o limite real não foi
+medido).
+
+**Resultados medidos neste ambiente** (Intel Xeon 2,30 GHz, 4 núcleos, 15,7 GB, sem placa de vídeo; detalhes em
+`docs/desempenho/README.md`):
+
+| | Capacidade medida | Observação |
+|---|---|---|
+| Servidor, só gravação | 256 câmeras (69,8% do processador) | 512 e 1.024 não medidas: o teste parou na etapa seguinte |
+| Servidor, gravação + mosaico direto de todas | 128 câmeras (60,4%) | Com 256, o servidor parou de responder e foi encerrado por falta de memória (limite do contêiner de teste) |
+| Central, 64 servidores × 16 câmeras | ≥ 1.024 câmeras (Central + PostgreSQL 7,1%) | Eventos p95 0,24 s; telas p95 85 ms |
+| Central, 256 servidores × 4 câmeras | ≥ 1.024 câmeras (10,1%) | Todos reconectados em 5 s depois da queda de todos |
+| Central, 20 eventos por câmera/min (343/s) | ≥ 1.024 câmeras (10,4%) | 44 mil eventos, nenhum perdido ou duplicado |
+
+**Correção encontrada pela bancada.** O canal gRPC da Central tinha um limite fixo de **60 servidores conectados
+ao mesmo tempo**; o 61º era recusado (RESOURCE_EXHAUSTED) e ficava tentando de novo sem aparecer em lugar nenhum.
+Agora o limite vem de `VISIONIA_CENTRAL_MAX_SERVIDORES` (padrão **256**; a Central reserva uma linha de execução
+por servidor conectado mais uma folga), a Central registra no log quantos aceita e avisa quando chega a 90% do
+limite (no máximo uma vez por hora), e o servidor recusado mostra no painel que a Central está no limite e qual
+variável mudar.
+
+**Testes:** `tests/test_bancada.py` (relatório de capacidade com relatórios de exemplo: agrupamento por hardware,
+"≥ N", etapa que já começa acima do limite, medições antigas sem modelo do processador, pasta vazia; e a bancada
+da Central de verdade com **66 servidores**, acima do antigo limite de 60: todos conectados, eventos gravados sem
+perda, rajada, configuração aplicada em todos e reconexão).
+
+**Limites desta etapa:** nada aqui foi medido com câmeras reais, placa de vídeo ou analíticos em volume (o
+ambiente não tem placa de vídeo); o servidor e a Central de produção precisam da própria medição antes de
+qualquer número de capacidade ser prometido a um cliente. A bancada da Central roda os servidores simulados no
+mesmo computador e não mede vídeo passando pela Central (o vídeo dos operadores vai direto do servidor, D6).
+Acima de 256 servidores conectados, aumente `VISIONIA_CENTRAL_MAX_SERVIDORES` e meça.

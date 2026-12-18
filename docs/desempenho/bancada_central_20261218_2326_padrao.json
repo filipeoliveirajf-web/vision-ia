@@ -1,0 +1,553 @@
+{
+ "data": "2026-12-18 23:18",
+ "nome": "padrao",
+ "maquina": {
+  "sistema": "Linux 6.18.44-fc-v2836",
+  "processador": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+  "nucleos_logicos": 4,
+  "nucleos_fisicos": 4,
+  "ram_gb": 15.7,
+  "python": "3.13.18",
+  "disco_temp_gb": 252
+ },
+ "postgres": "postgres (PostgreSQL) 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)",
+ "parametros": {
+  "etapas": [
+   32,
+   64,
+   128,
+   256,
+   512,
+   1024
+  ],
+  "cameras_por_servidor": 16,
+  "servidores_por_instalacao": 4,
+  "eventos_por_camera_min": 2.0,
+  "intervalo_metricas_s": 15.0,
+  "aquecimento_s": 20,
+  "medicao_s": 60,
+  "rajada_por_camera": 5,
+  "limite_atraso_s": 5.0,
+  "limite_api_ms": 1000,
+  "limite_cpu": 80
+ },
+ "resultados": [
+  {
+   "cameras": 32,
+   "servidores": 2,
+   "conectados": 2,
+   "conexao_s": 1.01,
+   "uso": {
+    "central": {
+     "cpu_pct": 0.7,
+     "cpu_pico_pct": 1.2,
+     "ram_mb": 119
+    },
+    "postgres": {
+     "cpu_pct": 0.2,
+     "cpu_pico_pct": 0.5,
+     "ram_mb": 165
+    },
+    "bancada": {
+     "cpu_pct": 0.5,
+     "cpu_pico_pct": 0.8,
+     "ram_mb": 74
+    },
+    "sistema": {
+     "cpu_pct": 1.6,
+     "cpu_pico_pct": 3.5
+    }
+   },
+   "banco_mb": 9.2,
+   "eventos": {
+    "enviados_medicao": 60,
+    "por_s": 1.0,
+    "fila_esvaziou_s": 0.0,
+    "gravados": 60,
+    "mediana_s": 0.15,
+    "p95_s": 0.23,
+    "max_s": 0.25
+   },
+   "telas": {
+    "/api/painel": {
+     "mediana_ms": 6,
+     "p95_ms": 8,
+     "max_ms": 12
+    },
+    "/api/servidores": {
+     "mediana_ms": 4,
+     "p95_ms": 5,
+     "max_ms": 8
+    },
+    "/api/cameras": {
+     "mediana_ms": 4,
+     "p95_ms": 7,
+     "max_ms": 8
+    },
+    "/api/mapa": {
+     "mediana_ms": 5,
+     "p95_ms": 9,
+     "max_ms": 10
+    },
+    "/api/eventos": {
+     "mediana_ms": 6,
+     "p95_ms": 8,
+     "max_ms": 11
+    },
+    "/api/sincronizacao": {
+     "mediana_ms": 4,
+     "p95_ms": 9,
+     "max_ms": 12
+    },
+    "/api/alertas": {
+     "mediana_ms": 3,
+     "p95_ms": 4,
+     "max_ms": 5
+    }
+   },
+   "telas_p95_ms": 8,
+   "telas_falhas": 0,
+   "rajada": {
+    "eventos": 160,
+    "gravados_em_s": 0.51
+   },
+   "config_todos_s": 0.03,
+   "erros_servidores": [],
+   "dentro_do_limite": true,
+   "motivo": ""
+  },
+  {
+   "cameras": 64,
+   "servidores": 4,
+   "conectados": 4,
+   "conexao_s": 0.01,
+   "uso": {
+    "central": {
+     "cpu_pct": 0.9,
+     "cpu_pico_pct": 1.2,
+     "ram_mb": 120
+    },
+    "postgres": {
+     "cpu_pct": 0.2,
+     "cpu_pico_pct": 0.8,
+     "ram_mb": 200
+    },
+    "bancada": {
+     "cpu_pct": 0.6,
+     "cpu_pico_pct": 1.0,
+     "ram_mb": 85
+    },
+    "sistema": {
+     "cpu_pct": 1.9,
+     "cpu_pico_pct": 2.7
+    }
+   },
+   "banco_mb": 9.5,
+   "eventos": {
+    "enviados_medicao": 139,
+    "por_s": 2.3,
+    "fila_esvaziou_s": 0.0,
+    "gravados": 139,
+    "mediana_s": 0.15,
+    "p95_s": 0.24,
+    "max_s": 0.25
+   },
+   "telas": {
+    "/api/painel": {
+     "mediana_ms": 6,
+     "p95_ms": 8,
+     "max_ms": 9
+    },
+    "/api/servidores": {
+     "mediana_ms": 4,
+     "p95_ms": 5,
+     "max_ms": 6
+    },
+    "/api/cameras": {
+     "mediana_ms": 6,
+     "p95_ms": 7,
+     "max_ms": 8
+    },
+    "/api/mapa": {
+     "mediana_ms": 6,
+     "p95_ms": 7,
+     "max_ms": 10
+    },
+    "/api/eventos": {
+     "mediana_ms": 12,
+     "p95_ms": 15,
+     "max_ms": 17
+    },
+    "/api/sincronizacao": {
+     "mediana_ms": 6,
+     "p95_ms": 8,
+     "max_ms": 12
+    },
+    "/api/alertas": {
+     "mediana_ms": 3,
+     "p95_ms": 3,
+     "max_ms": 4
+    }
+   },
+   "telas_p95_ms": 12,
+   "telas_falhas": 0,
+   "rajada": {
+    "eventos": 320,
+    "gravados_em_s": 0.51
+   },
+   "config_todos_s": 0.03,
+   "erros_servidores": [],
+   "dentro_do_limite": true,
+   "motivo": ""
+  },
+  {
+   "cameras": 128,
+   "servidores": 8,
+   "conectados": 8,
+   "conexao_s": 0.01,
+   "uso": {
+    "central": {
+     "cpu_pct": 1.2,
+     "cpu_pico_pct": 1.8,
+     "ram_mb": 121
+    },
+    "postgres": {
+     "cpu_pct": 0.4,
+     "cpu_pico_pct": 1.0,
+     "ram_mb": 236
+    },
+    "bancada": {
+     "cpu_pct": 0.8,
+     "cpu_pico_pct": 1.2,
+     "ram_mb": 88
+    },
+    "sistema": {
+     "cpu_pct": 2.6,
+     "cpu_pico_pct": 4.5
+    }
+   },
+   "banco_mb": 10.0,
+   "eventos": {
+    "enviados_medicao": 273,
+    "por_s": 4.5,
+    "fila_esvaziou_s": 0.0,
+    "gravados": 273,
+    "mediana_s": 0.13,
+    "p95_s": 0.23,
+    "max_s": 0.25
+   },
+   "telas": {
+    "/api/painel": {
+     "mediana_ms": 6,
+     "p95_ms": 9,
+     "max_ms": 11
+    },
+    "/api/servidores": {
+     "mediana_ms": 4,
+     "p95_ms": 6,
+     "max_ms": 7
+    },
+    "/api/cameras": {
+     "mediana_ms": 8,
+     "p95_ms": 11,
+     "max_ms": 11
+    },
+    "/api/mapa": {
+     "mediana_ms": 9,
+     "p95_ms": 13,
+     "max_ms": 15
+    },
+    "/api/eventos": {
+     "mediana_ms": 12,
+     "p95_ms": 17,
+     "max_ms": 23
+    },
+    "/api/sincronizacao": {
+     "mediana_ms": 9,
+     "p95_ms": 13,
+     "max_ms": 16
+    },
+    "/api/alertas": {
+     "mediana_ms": 3,
+     "p95_ms": 5,
+     "max_ms": 6
+    }
+   },
+   "telas_p95_ms": 13,
+   "telas_falhas": 0,
+   "rajada": {
+    "eventos": 640,
+    "gravados_em_s": 0.52
+   },
+   "config_todos_s": 1.13,
+   "erros_servidores": [],
+   "dentro_do_limite": true,
+   "motivo": ""
+  },
+  {
+   "cameras": 256,
+   "servidores": 16,
+   "conectados": 16,
+   "conexao_s": 0.02,
+   "uso": {
+    "central": {
+     "cpu_pct": 1.8,
+     "cpu_pico_pct": 2.5,
+     "ram_mb": 124
+    },
+    "postgres": {
+     "cpu_pct": 0.6,
+     "cpu_pico_pct": 1.0,
+     "ram_mb": 284
+    },
+    "bancada": {
+     "cpu_pct": 1.2,
+     "cpu_pico_pct": 1.8,
+     "ram_mb": 92
+    },
+    "sistema": {
+     "cpu_pct": 3.8,
+     "cpu_pico_pct": 6.0
+    }
+   },
+   "banco_mb": 11.2,
+   "eventos": {
+    "enviados_medicao": 533,
+    "por_s": 8.8,
+    "fila_esvaziou_s": 0.5,
+    "gravados": 533,
+    "mediana_s": 0.13,
+    "p95_s": 0.24,
+    "max_s": 0.25
+   },
+   "telas": {
+    "/api/painel": {
+     "mediana_ms": 6,
+     "p95_ms": 8,
+     "max_ms": 11
+    },
+    "/api/servidores": {
+     "mediana_ms": 6,
+     "p95_ms": 7,
+     "max_ms": 8
+    },
+    "/api/cameras": {
+     "mediana_ms": 14,
+     "p95_ms": 17,
+     "max_ms": 19
+    },
+    "/api/mapa": {
+     "mediana_ms": 16,
+     "p95_ms": 22,
+     "max_ms": 26
+    },
+    "/api/eventos": {
+     "mediana_ms": 13,
+     "p95_ms": 17,
+     "max_ms": 19
+    },
+    "/api/sincronizacao": {
+     "mediana_ms": 15,
+     "p95_ms": 20,
+     "max_ms": 24
+    },
+    "/api/alertas": {
+     "mediana_ms": 3,
+     "p95_ms": 5,
+     "max_ms": 6
+    }
+   },
+   "telas_p95_ms": 19,
+   "telas_falhas": 0,
+   "rajada": {
+    "eventos": 1280,
+    "gravados_em_s": 1.02
+   },
+   "config_todos_s": 0.12,
+   "erros_servidores": [],
+   "dentro_do_limite": true,
+   "motivo": ""
+  },
+  {
+   "cameras": 512,
+   "servidores": 32,
+   "conectados": 32,
+   "conexao_s": 1.02,
+   "uso": {
+    "central": {
+     "cpu_pct": 2.7,
+     "cpu_pico_pct": 5.0,
+     "ram_mb": 128
+    },
+    "postgres": {
+     "cpu_pct": 1.1,
+     "cpu_pico_pct": 2.0,
+     "ram_mb": 379
+    },
+    "bancada": {
+     "cpu_pct": 1.7,
+     "cpu_pico_pct": 2.5,
+     "ram_mb": 99
+    },
+    "sistema": {
+     "cpu_pct": 5.9,
+     "cpu_pico_pct": 10.1
+    }
+   },
+   "banco_mb": 13.2,
+   "eventos": {
+    "enviados_medicao": 1051,
+    "por_s": 17.4,
+    "fila_esvaziou_s": 0.0,
+    "gravados": 1051,
+    "mediana_s": 0.12,
+    "p95_s": 0.24,
+    "max_s": 0.25
+   },
+   "telas": {
+    "/api/painel": {
+     "mediana_ms": 6,
+     "p95_ms": 10,
+     "max_ms": 11
+    },
+    "/api/servidores": {
+     "mediana_ms": 7,
+     "p95_ms": 12,
+     "max_ms": 13
+    },
+    "/api/cameras": {
+     "mediana_ms": 24,
+     "p95_ms": 36,
+     "max_ms": 120
+    },
+    "/api/mapa": {
+     "mediana_ms": 26,
+     "p95_ms": 46,
+     "max_ms": 49
+    },
+    "/api/eventos": {
+     "mediana_ms": 13,
+     "p95_ms": 19,
+     "max_ms": 23
+    },
+    "/api/sincronizacao": {
+     "mediana_ms": 26,
+     "p95_ms": 42,
+     "max_ms": 56
+    },
+    "/api/alertas": {
+     "mediana_ms": 4,
+     "p95_ms": 7,
+     "max_ms": 10
+    }
+   },
+   "telas_p95_ms": 39,
+   "telas_falhas": 0,
+   "rajada": {
+    "eventos": 2560,
+    "gravados_em_s": 1.02
+   },
+   "config_todos_s": 0.21,
+   "erros_servidores": [],
+   "dentro_do_limite": true,
+   "motivo": ""
+  },
+  {
+   "cameras": 1024,
+   "servidores": 64,
+   "conectados": 64,
+   "conexao_s": 1.03,
+   "uso": {
+    "central": {
+     "cpu_pct": 5.2,
+     "cpu_pico_pct": 8.7,
+     "ram_mb": 124
+    },
+    "postgres": {
+     "cpu_pct": 1.9,
+     "cpu_pico_pct": 4.2,
+     "ram_mb": 388
+    },
+    "bancada": {
+     "cpu_pct": 3.0,
+     "cpu_pico_pct": 4.5,
+     "ram_mb": 113
+    },
+    "sistema": {
+     "cpu_pct": 10.9,
+     "cpu_pico_pct": 18.3
+    }
+   },
+   "banco_mb": 17.5,
+   "eventos": {
+    "enviados_medicao": 2057,
+    "por_s": 33.8,
+    "fila_esvaziou_s": 0.0,
+    "gravados": 2057,
+    "mediana_s": 0.12,
+    "p95_s": 0.24,
+    "max_s": 0.28
+   },
+   "telas": {
+    "/api/painel": {
+     "mediana_ms": 8,
+     "p95_ms": 14,
+     "max_ms": 31
+    },
+    "/api/servidores": {
+     "mediana_ms": 13,
+     "p95_ms": 20,
+     "max_ms": 25
+    },
+    "/api/cameras": {
+     "mediana_ms": 56,
+     "p95_ms": 78,
+     "max_ms": 117
+    },
+    "/api/mapa": {
+     "mediana_ms": 65,
+     "p95_ms": 103,
+     "max_ms": 166
+    },
+    "/api/eventos": {
+     "mediana_ms": 18,
+     "p95_ms": 22,
+     "max_ms": 27
+    },
+    "/api/sincronizacao": {
+     "mediana_ms": 63,
+     "p95_ms": 114,
+     "max_ms": 269
+    },
+    "/api/alertas": {
+     "mediana_ms": 5,
+     "p95_ms": 8,
+     "max_ms": 11
+    }
+   },
+   "telas_p95_ms": 85,
+   "telas_falhas": 0,
+   "rajada": {
+    "eventos": 5120,
+    "gravados_em_s": 3.58
+   },
+   "config_todos_s": 0.89,
+   "erros_servidores": [],
+   "dentro_do_limite": true,
+   "motivo": ""
+  }
+ ],
+ "versao_central": "2.0.0",
+ "reconexao": {
+  "servidores": 64,
+  "todos_conectados_s": 0.91,
+  "filas_vazias_s": 2.8
+ },
+ "totais": {
+  "eventos_gerados": 16963,
+  "eventos_gravados": 16963,
+  "mensagens_lote_itens": 16963,
+  "comandos_recebidos": 188
+ },
+ "maior_dentro_do_limite": 1024
+}

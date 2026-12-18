@@ -1,0 +1,1630 @@
+2026-12-18 22:59:32,362 WARNING vms.auth: Usuário administrador criado: admin (senha definida na instalação)
+2026-12-18 22:59:32,376 INFO vms.server: respondendo à busca dos clientes na porta UDP 0
+2026-12-18 22:59:32,568 INFO vision-ia: codificador H.264 no processador: libx264
+2026-12-18 22:59:32,599 WARNING vms.licenca: licença instalada: LIC-CARGA-4D2ED9
+2026-12-18 23:08:35,951 WARNING vms.stream: câmera 102: fluxo principal caiu: [h264 @ 0x55a49fe65580] co located POCs unavailable
+ERROR:    Exception in ASGI application
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 92, in send
+    await self._send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 39, in sender
+    await send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 448, in send
+    raise ClientDisconnected()
+uvicorn.protocols.utils.ClientDisconnected
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 421, in run_asgi
+    result = await self.app(self.scope, self.receive, self.send)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/middleware/proxy_headers.py", line 63, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/applications.py", line 1222, in __call__
+    await super().__call__(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/applications.py", line 96, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/errors.py", line 151, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/telemetry/_asgi.py", line 164, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/_body_limit.py", line 80, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/app/tls.py", line 204, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/base.py", line 103, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/exceptions.py", line 63, in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/middleware/asyncexitstack.py", line 18, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 683, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 2965, in app
+    await route.handle(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 363, in handle
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 205, in app
+    await wrap_app_handling_exceptions(app, session)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 202, in app
+    await func(session)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 873, in app
+    await dependant.call(**solved_result.values)
+  File "/home/user/vision-ia/app/main.py", line 701, in live_ts
+    await ws.close()
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 187, in close
+    await self.send({"type": "websocket.close", "code": code, "reason": reason or ""})
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 95, in send
+    raise WebSocketDisconnect(code=1006)
+starlette.websockets.WebSocketDisconnect
+ERROR:    Exception in ASGI application
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 92, in send
+    await self._send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 39, in sender
+    await send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 448, in send
+    raise ClientDisconnected()
+uvicorn.protocols.utils.ClientDisconnected
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 421, in run_asgi
+    result = await self.app(self.scope, self.receive, self.send)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/middleware/proxy_headers.py", line 63, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/applications.py", line 1222, in __call__
+    await super().__call__(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/applications.py", line 96, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/errors.py", line 151, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/telemetry/_asgi.py", line 164, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/_body_limit.py", line 80, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/app/tls.py", line 204, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/base.py", line 103, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/exceptions.py", line 63, in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/middleware/asyncexitstack.py", line 18, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 683, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 2965, in app
+    await route.handle(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 363, in handle
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 205, in app
+    await wrap_app_handling_exceptions(app, session)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 202, in app
+    await func(session)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 873, in app
+    await dependant.call(**solved_result.values)
+  File "/home/user/vision-ia/app/main.py", line 701, in live_ts
+    await ws.close()
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 187, in close
+    await self.send({"type": "websocket.close", "code": code, "reason": reason or ""})
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 95, in send
+    raise WebSocketDisconnect(code=1006)
+starlette.websockets.WebSocketDisconnect
+ERROR:    Exception in ASGI application
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 92, in send
+    await self._send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 39, in sender
+    await send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 448, in send
+    raise ClientDisconnected()
+uvicorn.protocols.utils.ClientDisconnected
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 421, in run_asgi
+    result = await self.app(self.scope, self.receive, self.send)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/middleware/proxy_headers.py", line 63, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/applications.py", line 1222, in __call__
+    await super().__call__(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/applications.py", line 96, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/errors.py", line 151, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/telemetry/_asgi.py", line 164, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/_body_limit.py", line 80, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/app/tls.py", line 204, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/base.py", line 103, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/exceptions.py", line 63, in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/middleware/asyncexitstack.py", line 18, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 683, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 2965, in app
+    await route.handle(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 363, in handle
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 205, in app
+    await wrap_app_handling_exceptions(app, session)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 202, in app
+    await func(session)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 873, in app
+    await dependant.call(**solved_result.values)
+  File "/home/user/vision-ia/app/main.py", line 701, in live_ts
+    await ws.close()
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 187, in close
+    await self.send({"type": "websocket.close", "code": code, "reason": reason or ""})
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 95, in send
+    raise WebSocketDisconnect(code=1006)
+starlette.websockets.WebSocketDisconnect
+ERROR:    Exception in ASGI application
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 92, in send
+    await self._send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 39, in sender
+    await send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 448, in send
+    raise ClientDisconnected()
+uvicorn.protocols.utils.ClientDisconnected
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 421, in run_asgi
+    result = await self.app(self.scope, self.receive, self.send)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/middleware/proxy_headers.py", line 63, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/applications.py", line 1222, in __call__
+    await super().__call__(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/applications.py", line 96, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/errors.py", line 151, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/telemetry/_asgi.py", line 164, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/_body_limit.py", line 80, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/app/tls.py", line 204, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/base.py", line 103, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/exceptions.py", line 63, in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/middleware/asyncexitstack.py", line 18, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 683, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 2965, in app
+    await route.handle(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 363, in handle
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 205, in app
+    await wrap_app_handling_exceptions(app, session)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 202, in app
+    await func(session)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 873, in app
+    await dependant.call(**solved_result.values)
+  File "/home/user/vision-ia/app/main.py", line 701, in live_ts
+    await ws.close()
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 187, in close
+    await self.send({"type": "websocket.close", "code": code, "reason": reason or ""})
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 95, in send
+    raise WebSocketDisconnect(code=1006)
+starlette.websockets.WebSocketDisconnect
+ERROR:    Exception in ASGI application
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 92, in send
+    await self._send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 39, in sender
+    await send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 448, in send
+    raise ClientDisconnected()
+uvicorn.protocols.utils.ClientDisconnected
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 421, in run_asgi
+    result = await self.app(self.scope, self.receive, self.send)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/middleware/proxy_headers.py", line 63, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/applications.py", line 1222, in __call__
+    await super().__call__(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/applications.py", line 96, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/errors.py", line 151, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/telemetry/_asgi.py", line 164, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/_body_limit.py", line 80, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/app/tls.py", line 204, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/base.py", line 103, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/exceptions.py", line 63, in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/middleware/asyncexitstack.py", line 18, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 683, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 2965, in app
+    await route.handle(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 363, in handle
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 205, in app
+    await wrap_app_handling_exceptions(app, session)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 202, in app
+    await func(session)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 873, in app
+    await dependant.call(**solved_result.values)
+  File "/home/user/vision-ia/app/main.py", line 701, in live_ts
+    await ws.close()
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 187, in close
+    await self.send({"type": "websocket.close", "code": code, "reason": reason or ""})
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 95, in send
+    raise WebSocketDisconnect(code=1006)
+starlette.websockets.WebSocketDisconnect
+ERROR:    Exception in ASGI application
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 92, in send
+    await self._send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 39, in sender
+    await send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 448, in send
+    raise ClientDisconnected()
+uvicorn.protocols.utils.ClientDisconnected
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 421, in run_asgi
+    result = await self.app(self.scope, self.receive, self.send)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/middleware/proxy_headers.py", line 63, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/applications.py", line 1222, in __call__
+    await super().__call__(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/applications.py", line 96, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/errors.py", line 151, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/telemetry/_asgi.py", line 164, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/_body_limit.py", line 80, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/app/tls.py", line 204, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/base.py", line 103, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/exceptions.py", line 63, in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/middleware/asyncexitstack.py", line 18, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 683, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 2965, in app
+    await route.handle(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 363, in handle
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 205, in app
+    await wrap_app_handling_exceptions(app, session)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 202, in app
+    await func(session)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 873, in app
+    await dependant.call(**solved_result.values)
+  File "/home/user/vision-ia/app/main.py", line 701, in live_ts
+    await ws.close()
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 187, in close
+    await self.send({"type": "websocket.close", "code": code, "reason": reason or ""})
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 95, in send
+    raise WebSocketDisconnect(code=1006)
+starlette.websockets.WebSocketDisconnect
+ERROR:    Exception in ASGI application
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 92, in send
+    await self._send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 39, in sender
+    await send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 448, in send
+    raise ClientDisconnected()
+uvicorn.protocols.utils.ClientDisconnected
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 421, in run_asgi
+    result = await self.app(self.scope, self.receive, self.send)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/middleware/proxy_headers.py", line 63, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/applications.py", line 1222, in __call__
+    await super().__call__(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/applications.py", line 96, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/errors.py", line 151, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/telemetry/_asgi.py", line 164, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/_body_limit.py", line 80, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/app/tls.py", line 204, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/base.py", line 103, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/exceptions.py", line 63, in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/middleware/asyncexitstack.py", line 18, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 683, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 2965, in app
+    await route.handle(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 363, in handle
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 205, in app
+    await wrap_app_handling_exceptions(app, session)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 202, in app
+    await func(session)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 873, in app
+    await dependant.call(**solved_result.values)
+  File "/home/user/vision-ia/app/main.py", line 701, in live_ts
+    await ws.close()
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 187, in close
+    await self.send({"type": "websocket.close", "code": code, "reason": reason or ""})
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 95, in send
+    raise WebSocketDisconnect(code=1006)
+starlette.websockets.WebSocketDisconnect
+ERROR:    Exception in ASGI application
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 92, in send
+    await self._send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 39, in sender
+    await send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 448, in send
+    raise ClientDisconnected()
+uvicorn.protocols.utils.ClientDisconnected
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 421, in run_asgi
+    result = await self.app(self.scope, self.receive, self.send)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/middleware/proxy_headers.py", line 63, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/applications.py", line 1222, in __call__
+    await super().__call__(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/applications.py", line 96, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/errors.py", line 151, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/telemetry/_asgi.py", line 164, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/_body_limit.py", line 80, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/app/tls.py", line 204, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/base.py", line 103, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/exceptions.py", line 63, in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/middleware/asyncexitstack.py", line 18, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 683, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 2965, in app
+    await route.handle(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 363, in handle
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 205, in app
+    await wrap_app_handling_exceptions(app, session)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 202, in app
+    await func(session)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 873, in app
+    await dependant.call(**solved_result.values)
+  File "/home/user/vision-ia/app/main.py", line 701, in live_ts
+    await ws.close()
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 187, in close
+    await self.send({"type": "websocket.close", "code": code, "reason": reason or ""})
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 95, in send
+    raise WebSocketDisconnect(code=1006)
+starlette.websockets.WebSocketDisconnect
+ERROR:    Exception in ASGI application
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 92, in send
+    await self._send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 39, in sender
+    await send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 448, in send
+    raise ClientDisconnected()
+uvicorn.protocols.utils.ClientDisconnected
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 421, in run_asgi
+    result = await self.app(self.scope, self.receive, self.send)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/middleware/proxy_headers.py", line 63, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/applications.py", line 1222, in __call__
+    await super().__call__(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/applications.py", line 96, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/errors.py", line 151, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/telemetry/_asgi.py", line 164, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/_body_limit.py", line 80, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/app/tls.py", line 204, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/base.py", line 103, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/exceptions.py", line 63, in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/middleware/asyncexitstack.py", line 18, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 683, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 2965, in app
+    await route.handle(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 363, in handle
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 205, in app
+    await wrap_app_handling_exceptions(app, session)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 202, in app
+    await func(session)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 873, in app
+    await dependant.call(**solved_result.values)
+  File "/home/user/vision-ia/app/main.py", line 701, in live_ts
+    await ws.close()
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 187, in close
+    await self.send({"type": "websocket.close", "code": code, "reason": reason or ""})
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 95, in send
+    raise WebSocketDisconnect(code=1006)
+starlette.websockets.WebSocketDisconnect
+ERROR:    Exception in ASGI application
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 92, in send
+    await self._send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 39, in sender
+    await send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 448, in send
+    raise ClientDisconnected()
+uvicorn.protocols.utils.ClientDisconnected
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 421, in run_asgi
+    result = await self.app(self.scope, self.receive, self.send)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/middleware/proxy_headers.py", line 63, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/applications.py", line 1222, in __call__
+    await super().__call__(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/applications.py", line 96, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/errors.py", line 151, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/telemetry/_asgi.py", line 164, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/_body_limit.py", line 80, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/app/tls.py", line 204, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/base.py", line 103, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/exceptions.py", line 63, in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/middleware/asyncexitstack.py", line 18, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 683, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 2965, in app
+    await route.handle(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 363, in handle
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 205, in app
+    await wrap_app_handling_exceptions(app, session)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 202, in app
+    await func(session)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 873, in app
+    await dependant.call(**solved_result.values)
+  File "/home/user/vision-ia/app/main.py", line 701, in live_ts
+    await ws.close()
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 187, in close
+    await self.send({"type": "websocket.close", "code": code, "reason": reason or ""})
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 95, in send
+    raise WebSocketDisconnect(code=1006)
+starlette.websockets.WebSocketDisconnect
+ERROR:    Exception in ASGI application
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 92, in send
+    await self._send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 39, in sender
+    await send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 448, in send
+    raise ClientDisconnected()
+uvicorn.protocols.utils.ClientDisconnected
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 421, in run_asgi
+    result = await self.app(self.scope, self.receive, self.send)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/middleware/proxy_headers.py", line 63, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/applications.py", line 1222, in __call__
+    await super().__call__(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/applications.py", line 96, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/errors.py", line 151, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/telemetry/_asgi.py", line 164, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/_body_limit.py", line 80, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/app/tls.py", line 204, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/base.py", line 103, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/exceptions.py", line 63, in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/middleware/asyncexitstack.py", line 18, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 683, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 2965, in app
+    await route.handle(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 363, in handle
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 205, in app
+    await wrap_app_handling_exceptions(app, session)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 202, in app
+    await func(session)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 873, in app
+    await dependant.call(**solved_result.values)
+  File "/home/user/vision-ia/app/main.py", line 701, in live_ts
+    await ws.close()
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 187, in close
+    await self.send({"type": "websocket.close", "code": code, "reason": reason or ""})
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 95, in send
+    raise WebSocketDisconnect(code=1006)
+starlette.websockets.WebSocketDisconnect
+ERROR:    Exception in ASGI application
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 92, in send
+    await self._send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 39, in sender
+    await send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 448, in send
+    raise ClientDisconnected()
+uvicorn.protocols.utils.ClientDisconnected
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 421, in run_asgi
+    result = await self.app(self.scope, self.receive, self.send)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/middleware/proxy_headers.py", line 63, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/applications.py", line 1222, in __call__
+    await super().__call__(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/applications.py", line 96, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/errors.py", line 151, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/telemetry/_asgi.py", line 164, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/_body_limit.py", line 80, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/app/tls.py", line 204, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/base.py", line 103, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/exceptions.py", line 63, in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/middleware/asyncexitstack.py", line 18, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 683, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 2965, in app
+    await route.handle(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 363, in handle
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 205, in app
+    await wrap_app_handling_exceptions(app, session)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 202, in app
+    await func(session)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 873, in app
+    await dependant.call(**solved_result.values)
+  File "/home/user/vision-ia/app/main.py", line 701, in live_ts
+    await ws.close()
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 187, in close
+    await self.send({"type": "websocket.close", "code": code, "reason": reason or ""})
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 95, in send
+    raise WebSocketDisconnect(code=1006)
+starlette.websockets.WebSocketDisconnect
+ERROR:    Exception in ASGI application
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 92, in send
+    await self._send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 39, in sender
+    await send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 448, in send
+    raise ClientDisconnected()
+uvicorn.protocols.utils.ClientDisconnected
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 421, in run_asgi
+    result = await self.app(self.scope, self.receive, self.send)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/middleware/proxy_headers.py", line 63, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/applications.py", line 1222, in __call__
+    await super().__call__(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/applications.py", line 96, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/errors.py", line 151, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/telemetry/_asgi.py", line 164, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/_body_limit.py", line 80, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/app/tls.py", line 204, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/base.py", line 103, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/exceptions.py", line 63, in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/middleware/asyncexitstack.py", line 18, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 683, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 2965, in app
+    await route.handle(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 363, in handle
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 205, in app
+    await wrap_app_handling_exceptions(app, session)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 202, in app
+    await func(session)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 873, in app
+    await dependant.call(**solved_result.values)
+  File "/home/user/vision-ia/app/main.py", line 701, in live_ts
+    await ws.close()
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 187, in close
+    await self.send({"type": "websocket.close", "code": code, "reason": reason or ""})
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 95, in send
+    raise WebSocketDisconnect(code=1006)
+starlette.websockets.WebSocketDisconnect
+ERROR:    Exception in ASGI application
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 92, in send
+    await self._send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 39, in sender
+    await send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 448, in send
+    raise ClientDisconnected()
+uvicorn.protocols.utils.ClientDisconnected
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 421, in run_asgi
+    result = await self.app(self.scope, self.receive, self.send)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/middleware/proxy_headers.py", line 63, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/applications.py", line 1222, in __call__
+    await super().__call__(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/applications.py", line 96, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/errors.py", line 151, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/telemetry/_asgi.py", line 164, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/_body_limit.py", line 80, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/app/tls.py", line 204, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/base.py", line 103, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/exceptions.py", line 63, in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/middleware/asyncexitstack.py", line 18, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 683, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 2965, in app
+    await route.handle(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 363, in handle
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 205, in app
+    await wrap_app_handling_exceptions(app, session)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 202, in app
+    await func(session)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 873, in app
+    await dependant.call(**solved_result.values)
+  File "/home/user/vision-ia/app/main.py", line 701, in live_ts
+    await ws.close()
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 187, in close
+    await self.send({"type": "websocket.close", "code": code, "reason": reason or ""})
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 95, in send
+    raise WebSocketDisconnect(code=1006)
+starlette.websockets.WebSocketDisconnect
+ERROR:    Exception in ASGI application
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 92, in send
+    await self._send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 39, in sender
+    await send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 448, in send
+    raise ClientDisconnected()
+uvicorn.protocols.utils.ClientDisconnected
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 421, in run_asgi
+    result = await self.app(self.scope, self.receive, self.send)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/middleware/proxy_headers.py", line 63, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/applications.py", line 1222, in __call__
+    await super().__call__(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/applications.py", line 96, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/errors.py", line 151, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/telemetry/_asgi.py", line 164, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/_body_limit.py", line 80, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/app/tls.py", line 204, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/base.py", line 103, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/exceptions.py", line 63, in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/middleware/asyncexitstack.py", line 18, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 683, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 2965, in app
+    await route.handle(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 363, in handle
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 205, in app
+    await wrap_app_handling_exceptions(app, session)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 202, in app
+    await func(session)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 873, in app
+    await dependant.call(**solved_result.values)
+  File "/home/user/vision-ia/app/main.py", line 701, in live_ts
+    await ws.close()
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 187, in close
+    await self.send({"type": "websocket.close", "code": code, "reason": reason or ""})
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 95, in send
+    raise WebSocketDisconnect(code=1006)
+starlette.websockets.WebSocketDisconnect
+ERROR:    Exception in ASGI application
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 92, in send
+    await self._send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 39, in sender
+    await send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 448, in send
+    raise ClientDisconnected()
+uvicorn.protocols.utils.ClientDisconnected
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 421, in run_asgi
+    result = await self.app(self.scope, self.receive, self.send)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/middleware/proxy_headers.py", line 63, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/applications.py", line 1222, in __call__
+    await super().__call__(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/applications.py", line 96, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/errors.py", line 151, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/telemetry/_asgi.py", line 164, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/_body_limit.py", line 80, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/app/tls.py", line 204, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/base.py", line 103, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/exceptions.py", line 63, in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/middleware/asyncexitstack.py", line 18, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 683, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 2965, in app
+    await route.handle(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 363, in handle
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 205, in app
+    await wrap_app_handling_exceptions(app, session)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 202, in app
+    await func(session)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 873, in app
+    await dependant.call(**solved_result.values)
+  File "/home/user/vision-ia/app/main.py", line 701, in live_ts
+    await ws.close()
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 187, in close
+    await self.send({"type": "websocket.close", "code": code, "reason": reason or ""})
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 95, in send
+    raise WebSocketDisconnect(code=1006)
+starlette.websockets.WebSocketDisconnect
+ERROR:    Exception in ASGI application
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 92, in send
+    await self._send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 39, in sender
+    await send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 448, in send
+    raise ClientDisconnected()
+uvicorn.protocols.utils.ClientDisconnected
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 421, in run_asgi
+    result = await self.app(self.scope, self.receive, self.send)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/middleware/proxy_headers.py", line 63, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/applications.py", line 1222, in __call__
+    await super().__call__(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/applications.py", line 96, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/errors.py", line 151, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/telemetry/_asgi.py", line 164, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/_body_limit.py", line 80, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/app/tls.py", line 204, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/base.py", line 103, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/exceptions.py", line 63, in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/middleware/asyncexitstack.py", line 18, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 683, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 2965, in app
+    await route.handle(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 363, in handle
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 205, in app
+    await wrap_app_handling_exceptions(app, session)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 202, in app
+    await func(session)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 873, in app
+    await dependant.call(**solved_result.values)
+  File "/home/user/vision-ia/app/main.py", line 701, in live_ts
+    await ws.close()
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 187, in close
+    await self.send({"type": "websocket.close", "code": code, "reason": reason or ""})
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 95, in send
+    raise WebSocketDisconnect(code=1006)
+starlette.websockets.WebSocketDisconnect
+ERROR:    Exception in ASGI application
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 92, in send
+    await self._send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 39, in sender
+    await send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 448, in send
+    raise ClientDisconnected()
+uvicorn.protocols.utils.ClientDisconnected
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 421, in run_asgi
+    result = await self.app(self.scope, self.receive, self.send)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/middleware/proxy_headers.py", line 63, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/applications.py", line 1222, in __call__
+    await super().__call__(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/applications.py", line 96, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/errors.py", line 151, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/telemetry/_asgi.py", line 164, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/_body_limit.py", line 80, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/app/tls.py", line 204, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/base.py", line 103, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/exceptions.py", line 63, in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/middleware/asyncexitstack.py", line 18, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 683, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 2965, in app
+    await route.handle(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 363, in handle
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 205, in app
+    await wrap_app_handling_exceptions(app, session)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 202, in app
+    await func(session)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 873, in app
+    await dependant.call(**solved_result.values)
+  File "/home/user/vision-ia/app/main.py", line 701, in live_ts
+    await ws.close()
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 187, in close
+    await self.send({"type": "websocket.close", "code": code, "reason": reason or ""})
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 95, in send
+    raise WebSocketDisconnect(code=1006)
+starlette.websockets.WebSocketDisconnect
+ERROR:    Exception in ASGI application
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 92, in send
+    await self._send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 39, in sender
+    await send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 448, in send
+    raise ClientDisconnected()
+uvicorn.protocols.utils.ClientDisconnected
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 421, in run_asgi
+    result = await self.app(self.scope, self.receive, self.send)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/middleware/proxy_headers.py", line 63, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/applications.py", line 1222, in __call__
+    await super().__call__(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/applications.py", line 96, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/errors.py", line 151, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/telemetry/_asgi.py", line 164, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/_body_limit.py", line 80, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/app/tls.py", line 204, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/base.py", line 103, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/exceptions.py", line 63, in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/middleware/asyncexitstack.py", line 18, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 683, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 2965, in app
+    await route.handle(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 363, in handle
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 205, in app
+    await wrap_app_handling_exceptions(app, session)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 202, in app
+    await func(session)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 873, in app
+    await dependant.call(**solved_result.values)
+  File "/home/user/vision-ia/app/main.py", line 701, in live_ts
+    await ws.close()
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 187, in close
+    await self.send({"type": "websocket.close", "code": code, "reason": reason or ""})
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 95, in send
+    raise WebSocketDisconnect(code=1006)
+starlette.websockets.WebSocketDisconnect
+ERROR:    Exception in ASGI application
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 92, in send
+    await self._send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 39, in sender
+    await send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 448, in send
+    raise ClientDisconnected()
+uvicorn.protocols.utils.ClientDisconnected
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 421, in run_asgi
+    result = await self.app(self.scope, self.receive, self.send)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/middleware/proxy_headers.py", line 63, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/applications.py", line 1222, in __call__
+    await super().__call__(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/applications.py", line 96, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/errors.py", line 151, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/telemetry/_asgi.py", line 164, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/_body_limit.py", line 80, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/app/tls.py", line 204, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/base.py", line 103, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/exceptions.py", line 63, in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/middleware/asyncexitstack.py", line 18, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 683, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 2965, in app
+    await route.handle(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 363, in handle
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 205, in app
+    await wrap_app_handling_exceptions(app, session)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 202, in app
+    await func(session)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 873, in app
+    await dependant.call(**solved_result.values)
+  File "/home/user/vision-ia/app/main.py", line 701, in live_ts
+    await ws.close()
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 187, in close
+    await self.send({"type": "websocket.close", "code": code, "reason": reason or ""})
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 95, in send
+    raise WebSocketDisconnect(code=1006)
+starlette.websockets.WebSocketDisconnect
+ERROR:    Exception in ASGI application
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 92, in send
+    await self._send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 39, in sender
+    await send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 448, in send
+    raise ClientDisconnected()
+uvicorn.protocols.utils.ClientDisconnected
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 421, in run_asgi
+    result = await self.app(self.scope, self.receive, self.send)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/middleware/proxy_headers.py", line 63, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/applications.py", line 1222, in __call__
+    await super().__call__(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/applications.py", line 96, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/errors.py", line 151, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/telemetry/_asgi.py", line 164, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/_body_limit.py", line 80, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/app/tls.py", line 204, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/base.py", line 103, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/exceptions.py", line 63, in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/middleware/asyncexitstack.py", line 18, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 683, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 2965, in app
+    await route.handle(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 363, in handle
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 205, in app
+    await wrap_app_handling_exceptions(app, session)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 202, in app
+    await func(session)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 873, in app
+    await dependant.call(**solved_result.values)
+  File "/home/user/vision-ia/app/main.py", line 701, in live_ts
+    await ws.close()
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 187, in close
+    await self.send({"type": "websocket.close", "code": code, "reason": reason or ""})
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 95, in send
+    raise WebSocketDisconnect(code=1006)
+starlette.websockets.WebSocketDisconnect
+ERROR:    Exception in ASGI application
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 92, in send
+    await self._send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 39, in sender
+    await send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 448, in send
+    raise ClientDisconnected()
+uvicorn.protocols.utils.ClientDisconnected
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 421, in run_asgi
+    result = await self.app(self.scope, self.receive, self.send)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/middleware/proxy_headers.py", line 63, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/applications.py", line 1222, in __call__
+    await super().__call__(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/applications.py", line 96, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/errors.py", line 151, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/telemetry/_asgi.py", line 164, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/_body_limit.py", line 80, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/app/tls.py", line 204, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/base.py", line 103, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/exceptions.py", line 63, in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/middleware/asyncexitstack.py", line 18, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 683, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 2965, in app
+    await route.handle(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 363, in handle
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 205, in app
+    await wrap_app_handling_exceptions(app, session)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 202, in app
+    await func(session)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 873, in app
+    await dependant.call(**solved_result.values)
+  File "/home/user/vision-ia/app/main.py", line 701, in live_ts
+    await ws.close()
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 187, in close
+    await self.send({"type": "websocket.close", "code": code, "reason": reason or ""})
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 95, in send
+    raise WebSocketDisconnect(code=1006)
+starlette.websockets.WebSocketDisconnect
+ERROR:    Exception in ASGI application
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 92, in send
+    await self._send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 39, in sender
+    await send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 448, in send
+    raise ClientDisconnected()
+uvicorn.protocols.utils.ClientDisconnected
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 421, in run_asgi
+    result = await self.app(self.scope, self.receive, self.send)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/middleware/proxy_headers.py", line 63, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/applications.py", line 1222, in __call__
+    await super().__call__(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/applications.py", line 96, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/errors.py", line 151, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/telemetry/_asgi.py", line 164, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/_body_limit.py", line 80, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/app/tls.py", line 204, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/base.py", line 103, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/exceptions.py", line 63, in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/middleware/asyncexitstack.py", line 18, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 683, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 2965, in app
+    await route.handle(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 363, in handle
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 205, in app
+    await wrap_app_handling_exceptions(app, session)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 202, in app
+    await func(session)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 873, in app
+    await dependant.call(**solved_result.values)
+  File "/home/user/vision-ia/app/main.py", line 701, in live_ts
+    await ws.close()
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 187, in close
+    await self.send({"type": "websocket.close", "code": code, "reason": reason or ""})
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 95, in send
+    raise WebSocketDisconnect(code=1006)
+starlette.websockets.WebSocketDisconnect
+ERROR:    Exception in ASGI application
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 92, in send
+    await self._send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 39, in sender
+    await send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 448, in send
+    raise ClientDisconnected()
+uvicorn.protocols.utils.ClientDisconnected
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 421, in run_asgi
+    result = await self.app(self.scope, self.receive, self.send)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/middleware/proxy_headers.py", line 63, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/applications.py", line 1222, in __call__
+    await super().__call__(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/applications.py", line 96, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/errors.py", line 151, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/telemetry/_asgi.py", line 164, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/_body_limit.py", line 80, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/app/tls.py", line 204, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/base.py", line 103, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/exceptions.py", line 63, in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/middleware/asyncexitstack.py", line 18, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 683, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 2965, in app
+    await route.handle(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 363, in handle
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 205, in app
+    await wrap_app_handling_exceptions(app, session)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 202, in app
+    await func(session)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 873, in app
+    await dependant.call(**solved_result.values)
+  File "/home/user/vision-ia/app/main.py", line 701, in live_ts
+    await ws.close()
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 187, in close
+    await self.send({"type": "websocket.close", "code": code, "reason": reason or ""})
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 95, in send
+    raise WebSocketDisconnect(code=1006)
+starlette.websockets.WebSocketDisconnect
+ERROR:    Exception in ASGI application
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 92, in send
+    await self._send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 39, in sender
+    await send(message)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 448, in send
+    raise ClientDisconnected()
+uvicorn.protocols.utils.ClientDisconnected
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/protocols/websockets/websockets_sansio_impl.py", line 421, in run_asgi
+    result = await self.app(self.scope, self.receive, self.send)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/uvicorn/middleware/proxy_headers.py", line 63, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/applications.py", line 1222, in __call__
+    await super().__call__(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/applications.py", line 96, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/errors.py", line 151, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/telemetry/_asgi.py", line 164, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/_body_limit.py", line 80, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/app/tls.py", line 204, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/base.py", line 103, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/middleware/exceptions.py", line 63, in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/middleware/asyncexitstack.py", line 18, in __call__
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 683, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 2965, in app
+    await route.handle(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/routing.py", line 363, in handle
+    await self.app(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 205, in app
+    await wrap_app_handling_exceptions(app, session)(scope, receive, send)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 202, in app
+    await func(session)
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 873, in app
+    await dependant.call(**solved_result.values)
+  File "/home/user/vision-ia/app/main.py", line 701, in live_ts
+    await ws.close()
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 187, in close
+    await self.send({"type": "websocket.close", "code": code, "reason": reason or ""})
+  File "/home/user/vision-ia/.venv/lib/python3.13/site-packages/starlette/websockets.py", line 95, in send
+    raise WebSocketDisconnect(code=1006)
+starlette.websockets.WebSocketDisconnect

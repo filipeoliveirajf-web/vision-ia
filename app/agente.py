@@ -701,6 +701,9 @@ def _explicar(e: Exception) -> str:
                 if "banco da Central" in (e.details() or ""):
                     return "banco de dados da Central indisponível: os dados ficam guardados aqui e sobem quando voltar"
                 return "Central fora do ar ou inacessível pela rede"
+            if code == grpc.StatusCode.RESOURCE_EXHAUSTED:
+                return ("a Central está no limite de servidores conectados ao mesmo tempo "
+                        "(VISIONIA_CENTRAL_MAX_SERVIDORES na Central); tentando de novo")
             if code == grpc.StatusCode.CANCELLED:
                 return "conexão cancelada"
             return f"{code.name}: {e.details()}"

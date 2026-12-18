@@ -69,6 +69,7 @@ class Central:
         self.banco = banco
         self.ac = autoridade
         self._sessoes: dict[str, object] = {}  # servidor_uid -> sessão do canal aberta (canal.Sessao)
+        self.max_servidores = 0   # servidores conectados ao mesmo tempo (definido ao subir o canal)
         self._lock = threading.Lock()
         from .distribuicao import Distribuicao
 

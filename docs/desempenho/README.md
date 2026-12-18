@@ -9,6 +9,11 @@ licença MIT):
 | Carga | Até quantas câmeras este servidor aguenta em cada cenário? | `scripts/teste_carga.py` |
 | Integração | O sistema inteiro funciona de ponta a ponta e se recupera sozinho das falhas? | `scripts/teste_integracao.py` |
 | Estabilidade | Com muitas câmeras por horas, algo cresce, vaza, atrasa ou para? | `scripts/teste_estabilidade.py` |
+| Bancada da Central | Até quantas câmeras e servidores a Central acompanha neste computador? | `scripts/bancada_central.py` |
+
+A capacidade medida de cada computador fica reunida em **[CAPACIDADE.md](CAPACIDADE.md)** (gerado por
+`scripts/relatorio_capacidade.py` a partir dos relatórios desta pasta). **Nenhum número de capacidade do Vision IA
+vale sem um relatório de bancada** no hardware em questão.
 
 ## Teste de carga e dimensionamento
 
@@ -34,6 +39,8 @@ Câmeras reais (só leitura; um arquivo com `rtsp_principal;rtsp_extra` por linh
 python scripts/teste_carga.py --cameras-arquivo cameras.txt --etapas 16,32,64,128
 ```
 
+Etapas padrão: 32, 64, 128, 256, 512 e 1.024 câmeras (para na primeira acima do limite). Se o servidor deixar
+de responder durante uma etapa, ela fica registrada como acima do limite e o teste espera até 3 min ele voltar.
 Opções úteis: `--etapas 8,16,32,64,128`, `--cenarios gravacao,ao_vivo_direto,analiticos`,
 `--analiticos-fps 5`, `--mosaico-fps 8`, `--limite-cpu 80`, `--hwaccel cuda`, `--testar-tudo`
 (não para no primeiro resultado acima do limite). O relatório sai em `docs/desempenho/`
@@ -134,6 +141,66 @@ comportamento anterior com `VMS_IA_DISTRIBUIR=0`; [com distribuição](teste_car
   trocado antes da entrega por causa dessa medição.
 - Em cada servidor com placa de vídeo, repita com `--prioridades 25,50,25` e compare com `--sem-distribuicao`, e use
   o botão **Medir capacidade** (Desempenho da IA) para ver imagens/s por lote e a memória de vídeo por sessão.
+
+### Bancada de carga do servidor (D8)
+
+Mesmo tipo de computador (Intel Xeon 2,30 GHz, 4 núcleos, 15,7 GB, **sem placa de vídeo**), câmeras simuladas
+1080p + 360p, etapas de 32 a 1.024 ([relatório](teste_carga_20261218_2310_d8-servidor.md)):
+
+| Câmeras | Só gravação | Gravação + mosaico em vídeo direto |
+|---:|---|---|
+| 32 | 7,3% do processador · 646 MB | 15,6% · 1,1 GB |
+| 64 | 13,8% · 1,3 GB | 32,3% · 2,1 GB |
+| 128 | 28,7% · 2,4 GB | 60,4% · 4,2 GB |
+| 256 | 69,8% (pico 84,4%) · 4,6 GB — dentro do limite | **não aguentou**: o servidor parou de responder |
+
+- Com 256 câmeras no mosaico direto, o servidor deixou de responder à API e o sistema operacional encerrou o
+  processo por falta de memória (o ambiente de teste tem limite de memória por contêiner; o processo passou de
+  6 GB). O teste esperou 3 min, o servidor não voltou e as medições pararam: **512 e 1.024 câmeras não foram
+  medidas neste computador**, nem só gravando.
+- Capacidade medida aqui: **256 câmeras só gravando** e **128 com o mosaico de todas ao vivo**. Não vale para
+  outro computador: um servidor de produção com mais núcleos e memória precisa da própria medição.
+
+## Bancada da Central (D8)
+
+`scripts/bancada_central.py` mede a Central de Infraestrutura com servidores simulados que falam o protocolo de
+verdade: cada um se registra com código de instalação, recebe certificado, abre o canal gRPC com TLS mútuo, envia
+inventário de câmeras, métricas a cada 15 s e lotes de eventos, e responde aos comandos da Central. A Central e o
+PostgreSQL são os mesmos da instalação (um PostgreSQL temporário só da bancada, ou `--banco`).
+
+```
+python scripts/bancada_central.py
+python scripts/bancada_central.py --cameras-por-servidor 4 --nome servidores-pequenos
+python scripts/bancada_central.py --etapas 256,1024 --eventos-por-camera-min 20 --nome eventos-intensos
+```
+
+Cada etapa (32 a 1.024 câmeras): conecta os servidores, aquece 20 s, mede 60 s enquanto consulta as telas da
+Central (painel, servidores, câmeras, mapa, eventos, sincronização, alertas), espera as filas esvaziarem, manda
+uma **rajada** de eventos de todas as câmeras juntas e uma **mudança de configuração** para todos os servidores.
+No fim, **todos os servidores caem e voltam juntos**. Uma etapa fica dentro do limite com: atraso dos eventos
+p95 ≤ 5 s, telas p95 ≤ 1 s, Central + PostgreSQL ≤ 80% do processador, todos os servidores conectados, nenhum
+evento perdido ou duplicado, rajada e configuração confirmadas no prazo. Os servidores simulados rodam no mesmo
+computador e disputam o processador com a Central: numa instalação real os números são melhores.
+
+Resultados neste computador (Intel Xeon 2,30 GHz, 4 núcleos, 15,7 GB), todas as etapas dentro do limite:
+
+| Bancada | 1.024 câmeras em | Central + PostgreSQL | Atraso dos eventos p95 | Telas p95 | Rajada (5 eventos × 1.024 câmeras) | Configuração a todos | Todos reconectados |
+|---|---|---:|---:|---:|---:|---:|---:|
+| [Padrão](bancada_central_20261218_2326_padrao.md) (16 câmeras/servidor, 2 eventos/câmera/min) | 64 servidores | 7,1% | 0,24 s | 85 ms | 3,6 s | 0,9 s | 0,9 s |
+| [Servidores pequenos](bancada_central_20261218_2336_servidores-pequenos.md) (4 câmeras/servidor) | 256 servidores | 10,1% | 0,23 s | 187 ms | 5,6 s | 2,4 s | 5,0 s |
+| [Eventos intensos](bancada_central_20261218_2339_eventos-intensos.md) (20 eventos/câmera/min, 343 eventos/s) | 64 servidores | 10,4% | 0,24 s | 101 ms | 1,5 s | 1,4 s | 0,7 s |
+
+- Em todas as rodadas, **todos os eventos gerados foram gravados uma vez** (17 mil, 17 mil e 44 mil), inclusive
+  os reenviados depois da queda de todos os servidores.
+- **Correção encontrada pela bancada:** a Central aceitava no máximo **60 servidores conectados ao mesmo tempo**
+  (o 61º era recusado em silêncio e ficava tentando de novo). O limite agora é configurável,
+  `VISIONIA_CENTRAL_MAX_SERVIDORES` (padrão 256), a Central avisa no log ao chegar a 90% dele e o servidor recusado
+  mostra o motivo no painel. Na rodada de 256 servidores a Central ficou no limite padrão: **acima de 256
+  servidores, aumente o limite e meça**.
+- A tela de sincronização e o mapa são as mais lentas com muitos servidores (p95 de 114 e 103 ms com 64
+  servidores; 252 e 165 ms com 256 servidores), sempre longe do limite de 1 s.
+- A capacidade da Central passou de 1.024 câmeras em todas as rodadas (nenhuma etapa estourou): **o limite real
+  não foi medido**. Para mais câmeras, rode com `--etapas 2048,4096` no computador da Central.
 
 ## Teste de integração (Etapa 8)
 

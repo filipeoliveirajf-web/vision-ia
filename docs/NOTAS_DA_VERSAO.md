@@ -25,6 +25,11 @@ implantações, perfil nos servidores). O banco do servidor não muda. Sem Centr
   servidor* entra direto, sem senha do servidor, com esse perfil. Mudar o perfil ou bloquear o usuário corta o
   acesso em todos os servidores.
 - Comandos de console da Central (nova senha do admin, restaurar backup) funcionam também com o serviço parado.
+- **Bancada de carga (D8)** de 32 a 1.024 câmeras para o servidor e para a Central, com relatório de capacidade por
+  computador em `docs/desempenho/CAPACIDADE.md` (seção 7.9). Só números medidos.
+- **Correção:** a Central aceitava no máximo 60 servidores conectados ao mesmo tempo (o 61º ficava tentando de novo
+  sem aviso). Agora são 256 por padrão, configurável em `VISIONIA_CENTRAL_MAX_SERVIDORES`, com aviso no log perto do
+  limite e o motivo mostrado no painel do servidor recusado.
 
 ## 1.9.0 — em preparação (ainda não publicada)
 

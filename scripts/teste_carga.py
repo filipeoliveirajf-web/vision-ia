@@ -1,4 +1,4 @@
-"""Teste de carga do Vision IA: mede o servidor com 8, 16, 32, 64 e 128 câmeras (ou o que for pedido).
+"""Teste de carga do Vision IA: mede o servidor com 32, 64, 128, 256, 512 e 1.024 câmeras (ou o que for pedido).
 
 Serve para dimensionar o hardware com números medidos, não estimados. Roda uma instância própria e
 isolada do servidor (pasta de dados temporária, outra porta, licença de teste só dentro dela), no
@@ -32,7 +32,6 @@ import asyncio
 import base64
 import json
 import os
-import platform
 import shutil
 import socket
 import subprocess
@@ -192,12 +191,24 @@ class Server:
         return self.http.cookies.get("vms_session") or next(iter(self.http.cookies.values()))
 
     def stop(self):
-        self.proc.terminate()
-        try:
-            self.proc.wait(20)
-        except subprocess.TimeoutExpired:
-            self.proc.kill()
-        self.log_file.close()
+        """Para o servidor de teste e o que ele abriu (FFmpeg, IA). Pode ser chamado de novo sem efeito."""
+        if self.proc.poll() is None:
+            try:
+                filhos = psutil.Process(self.proc.pid).children(recursive=True)
+            except psutil.Error:
+                filhos = []
+            self.proc.terminate()
+            try:
+                self.proc.wait(20)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+            for f in filhos:   # D8: um teste interrompido não pode deixar FFmpeg rodando e estragar a medição seguinte
+                try:
+                    f.kill()
+                except psutil.Error:
+                    pass
+        if not self.log_file.closed:
+            self.log_file.close()
 
 
 # ---------------------------------------------------------------------- quem assiste (clientes simulados)
@@ -408,6 +419,18 @@ def statuses(server: Server, ids: list[int]) -> list[dict]:
     return [by.get(i, {}) for i in ids]
 
 
+def esperar_servidor(server: Server, prazo: float = 180) -> bool:
+    """Depois de uma etapa em que o servidor parou de responder: desliga as câmeras e espera ele voltar."""
+    fim = time.time() + prazo
+    while time.time() < fim:
+        try:
+            server.http.get("/api/cameras", timeout=30).raise_for_status()
+            return True
+        except httpx.HTTPError:
+            time.sleep(5)
+    return False
+
+
 def run_step(server: Server, cam_ids: list[int], n: int, cenario: str, args) -> dict:
     ids = cam_ids[:n]
     configure(server, cam_ids, n, cenario, args.analiticos_fps, args.mix)
@@ -541,9 +564,10 @@ def judge(r: dict, args) -> tuple[bool, str]:
 
 
 def machine() -> dict:
-    info = {"sistema": f"{platform.system()} {platform.release()}", "processador": platform.processor() or platform.machine(),
-            "nucleos_logicos": psutil.cpu_count(), "nucleos_fisicos": psutil.cpu_count(logical=False),
-            "ram_gb": round(psutil.virtual_memory().total / 2**30, 1), "python": platform.python_version()}
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from maquina import maquina   # modelo do processador (D8: relatório de capacidade por hardware)
+
+    info = maquina()
     g = gpu_sample()
     if g:
         info["gpu"] = [x["nome"] for x in g["gpus"]]
@@ -585,7 +609,8 @@ def report_md(data: dict) -> str:
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--etapas", default="8,16,32,64,128", help="quantidades de câmeras (ex.: 8,16,32,64,128)")
+    ap.add_argument("--etapas", default="32,64,128,256,512,1024",
+                    help="quantidades de câmeras (para na primeira acima do limite, a não ser com --testar-tudo)")
     ap.add_argument("--cenarios", default=",".join(CENARIOS), help="cenários (" + ", ".join(CENARIOS) + ")")
     ap.add_argument("--video", default=str(ROOT / "testdata" / "face-demographics-walking.mp4"),
                     help="vídeo de teste usado nas câmeras simuladas")
@@ -627,6 +652,7 @@ def main():
         raise SystemExit("--prioridades precisa de 3 porcentagens (alta, normal, baixa) somando 100")
     if args.sem_distribuicao:
         env_extra["VMS_IA_DISTRIBUIR"] = "0"
+    server = None
     try:
         if args.cameras_arquivo:
             pares = []
@@ -663,19 +689,38 @@ def main():
         hw = server.http.get("/api/hardware").json()
         resultados, capacidade = [], {c: 0 for c in cenarios}
         parado: set[str] = set()
+        encerrar = False
         for n in etapas:
+            if encerrar:
+                break
             for c in cenarios:
                 if c in parado:
                     continue
                 if sim and not sim.alive():
                     raise SystemExit("o simulador de câmeras parou durante o teste; resultados descartados")
-                r = run_step(server, cam_ids, n, c, args)
+                try:
+                    r = run_step(server, cam_ids, n, c, args)
+                except httpx.HTTPError as e:
+                    # D8: servidor sobrecarregado a ponto de não responder é resultado (acima do limite), não erro
+                    log(f"   o servidor não respondeu à API ({e.__class__.__name__}): acima do limite")
+                    r = {"cameras": n, "cenario": c, "cpu_sistema_pct": "—", "cpu_sistema_pico_pct": "—",
+                         "cpu_servidor_nucleos": "—", "ram_servidor_mb": "—", "processos_ffmpeg": "—",
+                         "dentro_do_limite": False,
+                         "motivo": f"o servidor deixou de responder à API ({e.__class__.__name__}) durante a etapa"}
+                    if not esperar_servidor(server):
+                        resultados.append(r)
+                        log("   o servidor não voltou a responder em 3 min: fim das medições")
+                        encerrar = True
+                        break
                 resultados.append(r)
                 if r["dentro_do_limite"]:
                     capacidade[c] = n
                 elif args.parar_no_limite:
                     parado.add(c)
-        configure(server, cam_ids, 0, "gravacao", args.analiticos_fps)
+        try:
+            configure(server, cam_ids, 0, "gravacao", args.analiticos_fps)
+        except httpx.HTTPError:
+            log("o servidor não respondeu ao desligar as câmeras no fim (o relatório sai assim mesmo)")
         data = {"data": datetime.now().strftime("%Y-%m-%d %H:%M"), "maquina": machine(),
                 "aceleracao": hw.get("hwaccel_em_uso"),
                 "origem": "câmeras reais" if args.cameras_arquivo else "simulada (mediamtx, 1080p + 360p H.264 15 q/s)",
@@ -694,6 +739,8 @@ def main():
         (out / f"teste_carga_{stamp}_servidor.log").write_text("\n".join(lines[-3000:]) + "\n", encoding="utf-8")
         log(f"relatório: {out / f'teste_carga_{stamp}.md'}")
     finally:
+        if server:
+            server.stop()
         if sim:
             sim.stop()
         shutil.rmtree(work, ignore_errors=True)

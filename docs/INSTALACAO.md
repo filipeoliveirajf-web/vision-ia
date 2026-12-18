@@ -110,7 +110,7 @@ ligado e que os servidores dos outros locais alcancem pela rede (VPN, rede da em
 |---|---|
 | Programa | `C:\Program Files\Vision IA Central` (Python, PostgreSQL 17 oficial para Windows, serviço) |
 | Banco, certificados, configuração e logs | `C:\ProgramData\Vision IA Central` (só sistema e administradores) |
-| Configuração | `central.env`: `VISIONIA_CENTRAL_PORTA` (37500), `VISIONIA_CENTRAL_PORTA_GRPC` (37501), `VISIONIA_CENTRAL_PG_PORTA` (37502, só 127.0.0.1), `VISIONIA_CENTRAL_ENDERECO` |
+| Configuração | `central.env`: `VISIONIA_CENTRAL_PORTA` (37500), `VISIONIA_CENTRAL_PORTA_GRPC` (37501), `VISIONIA_CENTRAL_PG_PORTA` (37502, só 127.0.0.1), `VISIONIA_CENTRAL_ENDERECO`, `VISIONIA_CENTRAL_MAX_SERVIDORES` (256 servidores conectados ao mesmo tempo; a Central avisa no log ao chegar a 90%) |
 | Logs | `logs\central.log`, `logs\servico.log`, `logs\postgresql.log`, `logs\instalacao.log` |
 
 Atalhos no menu Iniciar (*Vision IA Central*): abrir a Central, reiniciar o serviço, **nova senha do admin** (gera
