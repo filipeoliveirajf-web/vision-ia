@@ -1173,7 +1173,7 @@ jobs:
           $txt = Get-Content "$saida.txt" -Raw
           if ($txt -notmatch "conexao: central https 37500 certificado $($info.tls_sha256.Substring(0, 16))") { throw 'Cliente não fixou o certificado da Central' }
           if ($txt -notmatch 'entrou: true') { throw 'O operador não entrou na Central pelo Cliente' }
-          if ($txt -notmatch 'menu: Ao vivo, Busca' -or $txt -match 'Painel global') { throw 'O operador devia ver só a operação' }
+          if ($txt -notmatch 'menu: "?Ao vivo, Busca' -or $txt -match 'Painel global') { throw 'O operador devia ver só a operação' }
           if ($txt -notmatch 'video: true') { throw 'O vídeo do servidor do local não chegou à janela do Cliente' }
           # Lista salva com a Central: o Cliente reconhece e só aceita o certificado fixado
           $dir = Join-Path $env:APPDATA 'Vision IA Cliente'
