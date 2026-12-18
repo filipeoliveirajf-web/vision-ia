@@ -1,7 +1,7 @@
 /* Central de Infraestrutura: complementa /static/style.css (mesma identidade do Vision IA) */
 .brand { text-decoration: none; }
 .top-btn#logout { padding: 6px 12px; border-color: var(--border); }
-.vc-pagina { display: grid; gap: 16px; max-width: 1600px; }
+.vc-pagina { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; max-width: 1600px; }
 .vc-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; }
 .vc-kpi { background: linear-gradient(145deg, var(--panel) 0%, #0f182a 100%); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; display: grid; gap: 2px; }
 .vc-kpi b { font-size: 28px; font-weight: 700; color: #fff; font-variant-numeric: tabular-nums; line-height: 1.15; }
@@ -45,12 +45,19 @@ tr.vc-link { cursor: pointer; }
 .vc-nivel-media { color: var(--warn); }
 details.vc-tabela summary { cursor: pointer; color: var(--muted); font-size: 12.5px; margin-top: 6px; }
 @media (max-width: 900px) {
-  .shell { grid-template-columns: 64px minmax(0, 1fr); }
-  .brand-logo, .nav-item > span:not(.ico), .nav-sec, #side-version { display: none; }
+  /* Celular e tela estreita: o menu vira uma faixa rolável acima do conteúdo (os itens da Central não têm ícone,
+     então não dá para reduzir a um trilho). O estilo do servidor tiraria a barra do fluxo (menu deslizante). */
+  .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .sidebar { position: static; transform: none; width: auto; box-shadow: none; flex-direction: row; align-items: center;
+             border-right: 0; border-bottom: 1px solid var(--border); min-width: 0; }
+  .brand { height: 48px; padding: 8px 10px; border-bottom: 0; }
+  .brand-logo, .nav-sec, .side-foot { display: none; }
   .brand-mark { display: block; }
-  .nav-item { justify-content: center; padding: 10px 0; }
+  .sidenav { flex-direction: row; overflow-x: auto; overflow-y: hidden; padding: 6px 8px; gap: 4px; min-width: 0; }
+  .nav-item { width: auto; padding: 7px 11px; flex: 0 0 auto; }
   .top-server, .top-user-text { display: none; }
   .tab-panel { padding: 14px 12px; }
+  .grid-2 { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* D4: mapa de infraestrutura e distribuição */
@@ -65,3 +72,9 @@ details.vc-tabela summary { cursor: pointer; color: var(--muted); font-size: 12.
 .vc-chip { font-size: 11.5px; padding: 1px 7px; border-radius: 99px; background: var(--panel-2); border: 1px solid var(--border-2); }
 .vc-chip.off { color: var(--danger); border-color: rgba(248, 81, 73, .5); }
 button.vc-mini { padding: 3px 9px; font-size: 12px; }
+
+/* D5 — Licenciamento */
+.vc-saldo { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px 24px; }
+.vc-mod { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin: 0 0 8px; display: grid; gap: 6px; }
+.vc-check { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+.vc-check input { width: auto; }

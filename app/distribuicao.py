@@ -119,12 +119,13 @@ def importar(dados: dict) -> dict:
     }
     existente = db.one("SELECT * FROM cameras WHERE uid = ?", (uid,))
     novo = existente is None
-    if novo:
-        empresa = empresas.default_company_id()
+    if novo or existente["transferida_para"]:   # câmera que tinha ido embora volta a ocupar vaga na licença
         try:
-            licenca.check_cameras(1, empresa)
+            licenca.check_cameras(1, empresas.default_company_id() if novo else existente["company_id"])
         except licenca.LicenseError as e:
             raise ErroDistribuicao(f"licença deste servidor: {e}") from None
+    if novo:
+        empresa = empresas.default_company_id()
         cid = db.insert_camera(
             ("uid", "enabled", "analytics", "created_at", "company_id", *valores),
             (uid, 0, "{}", time.time(), empresa, *valores.values()))

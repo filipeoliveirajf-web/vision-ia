@@ -232,6 +232,7 @@ const TELAS = {
   auditoria: { titulo: 'Auditoria', sub: 'Quem fez o quê nos servidores e na Central', render: telaAuditoria, atualizar: false },
   sincronizacao: { titulo: 'Sincronização', sub: 'Fila de cada servidor, atraso, disponibilidade e reenvios', render: telaSincronizacao },
   operacoes: { titulo: 'Auditoria', sub: 'Quem fez o quê nos servidores e na Central', render: () => { auditoriaOrigem = 'central'; return telaAuditoria(); }, oculta: true, atualizar: false },
+  licenciamento: { titulo: 'Licenciamento', sub: 'Licença de central e a cota de cada servidor', render: telaLicenciamento },
   usuarios: { titulo: 'Usuários', sub: 'Quem pode entrar na Central', render: telaUsuarios, admin: true },
   config: { titulo: 'Configurações', sub: 'Nome, endereço e certificados da Central', render: telaConfig },
 };
@@ -245,6 +246,8 @@ function menu(ativa) {
     nav.append(h('a', { class: 'nav-item' + (on ? ' on' : ''), href: `#/${id}`, style: 'text-decoration:none' },
       h('span', {}, t.titulo), id === 'alertas' && h('span', { class: 'nav-badge hidden', id: 'badge-alertas' })));
   }
+  const on = nav.querySelector('.nav-item.on');   // no celular o menu é uma faixa rolável: mostra a tela atual
+  if (on && nav.scrollWidth > nav.clientWidth) on.scrollIntoView({ block: 'nearest', inline: 'center' });
 }
 
 async function navegar() {
@@ -939,6 +942,189 @@ async function telaUsuarios() {
         h('td', {}, u.ativo ? h('span', { class: 'badge ok' }, 'ativo') : h('span', { class: 'badge danger' }, 'bloqueado')),
         h('td', { class: 'muted' }, quando(u.ultimo_login)), h('td', {}, h('button', { onclick: () => alterar(u) }, 'Alterar')))))))));
 }
+
+// ---------------- licenciamento (D5)
+const MODULO_NOME = { CORE: 'Gravação e ao vivo', FACE: 'Reconhecimento facial', LPR: 'Leitura de placas', FLOW: 'Contagem de fluxo', HEATMAP: 'Mapa de calor' };
+const LIC_SRV = { ativa: ['ativa', 'ok'], carencia: ['em carência', 'warn'], avaliacao: ['em avaliação', 'warn'], vencida: ['vencida', 'danger'],
+  invalida: ['inválida', 'danger'], avaliacao_encerrada: ['avaliação encerrada', 'danger'], cota_vencida: ['sem renovação da Central', 'danger'],
+  cota_invalida: ['cota inválida', 'danger'] };
+const SEM_LIMITE = 'sem limite';
+
+function lerArquivo(arquivo) {
+  return new Promise((ok, falha) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => falha(new Error('Não foi possível ler o arquivo')); r.readAsText(arquivo); });
+}
+
+function instalarLicencaCentral() {
+  const erro = h('p', { class: 'error' });
+  const arq = h('input', { type: 'file', accept: '.vlic,.json', required: true });
+  const f = h('form', { class: 'vc-form' },
+    h('p', { class: 'muted' }, 'Arquivo de licença de central enviado pelo fornecedor (emitido para o código desta Central). ',
+      'Uma licença nova da mesma Central (renovação ou ampliação) substitui a atual e as cotas de todos os servidores são reemitidas.'),
+    h('label', {}, 'Arquivo', arq),
+    h('div', { class: 'vc-acoes' }, h('button', { class: 'primary', type: 'submit' }, 'Instalar'), h('button', { type: 'button', onclick: fecharModal }, 'Cancelar')), erro);
+  f.addEventListener('submit', async e => {
+    e.preventDefault(); erro.textContent = '';
+    try {
+      const r = await api('/api/licenca', { method: 'POST', body: { texto: await lerArquivo(arq.files[0]) } });
+      fecharModal();
+      aviso(r.repetida ? 'Esta licença já estava instalada' : `Licença ${r.id} instalada${r.reemitidas ? ` · ${plural(r.reemitidas, 'cota reemitida', 'cotas reemitidas')}` : ''}`);
+      navegar();
+    } catch (err) { erro.textContent = err.message; }
+  });
+  modal('Instalar licença de central', f);
+}
+
+function editarCota(s, lic, sit) {
+  const lim = s.limites || {};
+  const disp = k => (sit.totais[k] || 0) - (sit.comprometido[k] || 0) + ((s.comprometido || {})[k] || 0);
+  const campoNum = (nome, valor, total) => h('input', { type: 'number', name: nome, min: total ? 1 : 0, max: total || null, value: valor ?? '',
+    placeholder: total ? `1 a ${total}` : '0 = sem limite' });
+  const dica = k => sit.totais[k] ? h('small', { class: 'muted' }, ` (licença: ${sit.totais[k]} · livre para este servidor: ${Math.max(0, disp(k))})`) : h('small', { class: 'muted' }, ' (a licença não limita)');
+  const linhasMod = Object.keys(lic.modulos).sort((x, y) => (x === 'CORE' ? -1 : y === 'CORE' ? 1 : x.localeCompare(y))).map(m => {
+    // cota nova: módulo com limite próprio vem marcado só se ainda há saldo dele
+    const marcado = s.limites ? m in (lim.modulos || {}) : ['max_cameras', 'max_cadastros'].every(k => !sit.totais[`${m}.${k}`] || disp(`${m}.${k}`) > 0);
+    const caixa = h('input', { type: 'checkbox', name: `mod_${m}`, checked: marcado, disabled: m === 'CORE' });
+    const limites = ['max_cameras', 'max_cadastros'].filter(k => sit.totais[`${m}.${k}`]).map(k => h('label', {}, `${k === 'max_cameras' ? 'Câmeras' : 'Cadastros'} com ${MODULO_NOME[m] || m}`, dica(`${m}.${k}`),
+      campoNum(`${m}.${k}`, ((lim.modulos || {})[m] || {})[k] ?? (s.limites ? '' : Math.min(sit.totais[`${m}.${k}`], Math.max(1, disp(`${m}.${k}`)))), sit.totais[`${m}.${k}`])));
+    return h('fieldset', { class: 'vc-mod' }, h('label', { class: 'vc-check' }, caixa, ` ${MODULO_NOME[m] || m} (${m})`), limites);
+  });
+  const erro = h('p', { class: 'error' });
+  const f = h('form', { class: 'vc-form' },
+    h('label', {}, 'Câmeras', dica('max_cameras'), campoNum('max_cameras', lim.max_cameras ?? (s.limites ? '' : Math.max(1, disp('max_cameras'))), sit.totais.max_cameras)),
+    h('label', {}, 'Câmeras com IA', dica('max_cameras_ia'), campoNum('max_cameras_ia', lim.max_cameras_ia ?? (s.limites ? '' : Math.max(1, disp('max_cameras_ia'))), sit.totais.max_cameras_ia)),
+    h('p', { class: 'muted' }, 'Módulos desta cota:'), linhasMod,
+    h('p', { class: 'muted' }, `Usuários (${lic.max_usuarios || SEM_LIMITE}) e empresas (${lic.max_empresas || SEM_LIMITE}) valem para cada servidor, como na licença.`),
+    h('div', { class: 'vc-acoes' }, h('button', { class: 'primary', type: 'submit' }, 'Salvar e enviar'), h('button', { type: 'button', onclick: fecharModal }, 'Cancelar')), erro);
+  f.addEventListener('submit', async e => {
+    e.preventDefault(); erro.textContent = '';
+    const d = Object.fromEntries(new FormData(f).entries());
+    const modulos = {};
+    for (const m of Object.keys(lic.modulos)) {
+      if (m !== 'CORE' && !d[`mod_${m}`]) continue;
+      modulos[m] = {};
+      for (const k of ['max_cameras', 'max_cadastros']) if (d[`${m}.${k}`]) modulos[m][k] = Number(d[`${m}.${k}`]);
+    }
+    try {
+      const r = await api(`/api/licenca/cotas/${s.uid}`, { method: 'PUT', body: { max_cameras: Number(d.max_cameras || 0), max_cameras_ia: Number(d.max_cameras_ia || 0), modulos } });
+      fecharModal(); aviso(r.online ? `Cota nº ${r.seq} enviada ao servidor` : `Cota nº ${r.seq} guardada: vai ao servidor quando ele conectar`); navegar();
+    } catch (err) { erro.textContent = err.message; }
+  });
+  modal(`Cota de ${s.nome}`, f);
+}
+
+function transferirCota(sit) {
+  const com = sit.servidores.filter(s => s.limites && !s.removido);
+  const chaves = Object.keys(sit.totais).filter(k => sit.totais[k]);
+  if (com.length < 2 || !chaves.length) { aviso(com.length < 2 ? 'É preciso ter dois servidores com cota' : 'A licença não tem limites para transferir', 'media'); return; }
+  const ops = com.map(s => [s.uid, s.nome]);
+  modal('Transferir cota entre servidores', h('div', {},
+    h('p', { class: 'muted' }, 'A origem recebe a cota reduzida na hora. O aumento no destino vale assim que a origem confirmar a cota nova; ',
+      'se a origem estiver fora do ar, quando a cota antiga dela vencer (ela pode estar usando a cota antiga até lá).'),
+    formulario([
+      { nome: 'origem', rotulo: 'De', tipo: 'select', opcoes: ops },
+      { nome: 'destino', rotulo: 'Para', tipo: 'select', opcoes: ops.slice(1).concat(ops.slice(0, 1)) },
+      { nome: 'limite', rotulo: 'O quê', tipo: 'select', opcoes: chaves.map(k => [k, sit.rotulos[k] || k]) },
+      { nome: 'quantidade', rotulo: 'Quantidade', tipo: 'number', obrigatorio: true },
+    ], { quantidade: 1 }, async d => {
+      const r = await api('/api/licenca/transferir', { method: 'POST', body: { ...d, quantidade: Number(d.quantidade) } });
+      fecharModal(); aviso(r.mensagem, r.estado === 'concluida' ? '' : 'media'); navegar();
+    }, 'Transferir')));
+}
+
+function limitesTexto(lim) {
+  if (!lim) return h('span', { class: 'muted' }, 'sem cota');
+  const mods = Object.entries(lim.modulos || {}).map(([m, i]) => m + (i.max_cameras ? ` (${i.max_cameras} câm.)` : '') + (i.max_cadastros ? ` (${i.max_cadastros} cad.)` : ''));
+  return h('div', {}, h('b', {}, `${lim.max_cameras || SEM_LIMITE} câmeras`), ` · ${lim.max_cameras_ia || SEM_LIMITE} com IA`, h('div', { class: 'muted' }, mods.join(', ')));
+}
+
+function situacaoCota(s) {
+  const out = [];
+  if (s.removido) out.push(h('span', { class: 'badge' }, 'fora da Central'));
+  else if (!s.limites) out.push(h('span', { class: 'badge' }, 'sem cota'));
+  else if (s.erro) out.push(h('span', { class: 'badge danger', title: s.erro }, 'recusada'), h('div', { class: 'vc-nivel-alta' }, s.erro));
+  else if (s.seq && s.confirmada_seq >= s.seq) out.push(h('span', { class: 'badge ok' }, `cota nº ${s.seq} confirmada`));
+  else if (s.seq) out.push(h('span', { class: 'badge warn' }, `cota nº ${s.seq} ${s.online ? 'enviada' : 'na fila (servidor fora do ar)'}`));
+  if (s.pendente && s.pendente.n) out.push(h('div', { class: 'vc-nivel-media' }, `aguardando +${s.pendente.n} de ${s.pendente.origem_nome || 'outro servidor'}`));
+  const reserva = Object.values(s.comprometido || {}).some(v => v) && (!s.limites || s.removido);
+  if (reserva) out.push(h('div', { class: 'muted' }, 'saldo reservado até o servidor confirmar ou a última cota vencer'));
+  return h('div', {}, out);
+}
+
+function licencaNoServidor(l) {
+  if (!l) return h('span', { class: 'muted' }, 'não informada');
+  const origem = l.origem === 'central' ? `cota da Central${l.cota_seq ? ' nº ' + l.cota_seq : ''}` : l.origem === 'avaliacao' ? 'avaliação' : 'licença própria';
+  return h('div', {}, selo2(LIC_SRV, l.status), h('div', { class: 'muted' }, origem, l.max_cameras ? ` · ${l.max_cameras} câmeras` : ''),
+    l.aviso_central && h('div', { class: 'vc-nivel-media' }, l.aviso_central));
+}
+
+async function telaLicenciamento() {
+  const sit = await api('/api/licenca');
+  const lic = sit.licenca;
+  const copiar = h('button', { class: 'vc-mini', onclick: async () => {
+    try { await navigator.clipboard.writeText(sit.codigo); aviso('Código copiado'); } catch { aviso('Selecione o código e copie', 'media'); }
+  } }, 'Copiar');
+  const cardCodigo = h('div', { class: 'card' }, h('h3', {}, 'Esta Central'),
+    h('dl', { class: 'vc-def' }, h('dt', {}, 'Identificação'), h('dd', {}, sit.id)),
+    h('p', { class: 'muted' }, 'Código para o fornecedor emitir a licença de central (só esta Central consegue usar a licença emitida para ele):'),
+    h('code', { class: 'vc-codigo' }, sit.codigo), h('div', { class: 'vc-acoes', style: 'margin-top:8px' }, copiar),
+    h('p', { class: 'muted' }, 'A chave que gera este código fica na pasta de certificados da Central (licenca_central.pem). Inclua essa pasta no backup: sem ela, uma Central reinstalada precisa de licença nova.'));
+  let cardLic;
+  if (!lic) {
+    cardLic = h('div', { class: 'card' }, h('h3', {}, 'Licença de central'),
+      sit.erro ? h('p', { class: 'error' }, sit.erro) : h('p', { class: 'empty' }, 'Nenhuma licença de central instalada. Sem ela cada servidor usa a licença própria (ou a avaliação).'),
+      eAdmin() && h('div', { class: 'vc-acoes' }, h('button', { class: 'primary', onclick: instalarLicencaCentral }, 'Instalar licença')));
+  } else {
+    const dias = lic.dias_restantes;
+    cardLic = h('div', { class: 'card' }, h('h3', {}, 'Licença de central'),
+      h('dl', { class: 'vc-def' },
+        h('dt', {}, 'Licença'), h('dd', {}, lic.id),
+        h('dt', {}, 'Cliente'), h('dd', {}, (lic.cliente && lic.cliente.nome) || '—'),
+        h('dt', {}, 'Plano'), h('dd', {}, lic.plano || '—'),
+        h('dt', {}, 'Vencimento'), h('dd', { class: dias !== null && dias <= 30 ? 'vc-nivel-' + (dias <= 7 ? 'alta' : 'media') : '' },
+          new Date(lic.vencimento + 'T12:00:00').toLocaleDateString('pt-BR'), dias !== null && (dias < 0 ? ' · vencida' : ` · faltam ${plural(dias, 'dia', 'dias')}`)),
+        h('dt', {}, 'Servidores'), h('dd', {}, lic.max_servidores || SEM_LIMITE),
+        h('dt', {}, 'Sem a Central por até'), h('dd', {}, plural(lic.tolerancia_dias || 30, 'dia', 'dias')),
+        h('dt', {}, 'Módulos'), h('dd', {}, Object.keys(lic.modulos).map(m => MODULO_NOME[m] || m).join(', ')),
+        h('dt', {}, 'Instalada'), h('dd', {}, `${quando(sit.instalada)} por ${sit.instalada_por || '—'}`)),
+      eAdmin() && h('div', { class: 'vc-acoes' }, h('button', { onclick: instalarLicencaCentral }, 'Instalar licença nova (renovação ou ampliação)')));
+  }
+  const partes = [h('div', { class: 'grid-2' }, cardCodigo, cardLic)];
+  if (lic) {
+    const chaves = Object.keys(sit.totais).filter(k => sit.totais[k]);
+    partes.push(h('div', { class: 'card' }, h('h3', {}, 'Saldo da licença'),
+      chaves.length ? h('div', { class: 'vc-saldo' }, chaves.map(k => {
+        const tot = sit.totais[k], comp = sit.comprometido[k] || 0, atr = sit.atribuido[k] || 0;
+        const r = sit.rotulos[k] || k;
+        return h('div', {}, ocupacao(comp, tot, `${r[0].toUpperCase() + r.slice(1)}: ${atr} de ${tot} atribuídas`),
+          comp > atr && h('div', { class: 'muted' }, `${comp - atr} reservada(s) por cotas antigas ainda não confirmadas`));
+      })) : h('p', { class: 'muted' }, 'A licença não limita câmeras: as cotas só levam os módulos e o prazo.'),
+      ['max_cameras', 'max_cameras_ia'].some(k => !sit.totais[k]) ? h('p', { class: 'muted' }, 'Sem limite na licença: ', ['max_cameras', 'max_cameras_ia'].filter(k => !sit.totais[k]).map(k => sit.rotulos[k] || k).join(' e '), '.') : null));
+    partes.push(h('div', { class: 'card' },
+      h('div', { class: 'toolbar' }, h('h3', {}, 'Cotas dos servidores'), eAdmin() && h('button', { onclick: () => transferirCota(sit) }, 'Transferir entre servidores')),
+      sit.servidores.length ? h('div', { class: 'table-wrap' }, h('table', {},
+        h('thead', {}, h('tr', {}, h('th', {}, 'Servidor'), h('th', {}, 'Cota'), h('th', {}, 'Situação'), h('th', {}, 'Sem a Central até'), h('th', {}, 'Licença no servidor'), h('th', {}, ''))),
+        h('tbody', {}, sit.servidores.map(s => h('tr', {},
+          h('td', {}, s.removido ? s.nome : h('a', { href: `#/servidor/${s.uid}`, class: 'vc-estado ' + (s.online ? 'on' : 'off') }, s.nome), s.instalacao && h('div', { class: 'muted' }, s.instalacao)),
+          h('td', {}, limitesTexto(s.limites)),
+          h('td', {}, situacaoCota(s)),
+          h('td', { class: 'muted' }, s.valida_ate ? quando(s.valida_ate) : '—', s.emitida && h('div', {}, `emitida ${ha(s.emitida)}`)),
+          h('td', {}, s.removido ? '—' : licencaNoServidor(s.licenca_servidor)),
+          h('td', {}, eAdmin() && !s.removido && h('div', { class: 'vc-acoes' },
+            h('button', { class: 'vc-mini' + (s.limites ? '' : ' primary'), onclick: () => editarCota(s, lic, sit) }, s.limites ? 'Alterar' : 'Definir cota'),
+            s.limites && h('button', { class: 'vc-mini', title: 'Emite de novo (prazo renovado) e põe na fila do servidor', onclick: async () => {
+              try { const r = await api(`/api/licenca/cotas/${s.uid}/reenviar`, { method: 'POST' }); aviso(`Cota nº ${r.seq} enviada`); navegar(); } catch (e) { aviso(e.message, 'alta'); }
+            } }, 'Reenviar'),
+            s.limites && h('button', { class: 'vc-mini', onclick: async () => {
+              if (!confirm(`Tirar a cota de ${s.nome}? Ele volta a usar a licença própria (ou a avaliação).`)) return;
+              try { await api(`/api/licenca/cotas/${s.uid}`, { method: 'DELETE' }); aviso('Cota removida'); navegar(); } catch (e) { aviso(e.message, 'alta'); }
+            } }, 'Remover'))))))))
+        : h('p', { class: 'empty' }, 'Nenhum servidor registrado na Central.')));
+  }
+  partes.push(h('p', { class: 'muted' }, 'Cada servidor confere sozinho a cadeia de assinaturas (fornecedor → Central → cota), sem internet. A Central renova as cotas dos servidores todo dia; ',
+    'um servidor sem falar com a Central além do prazo bloqueia cadastros e módulos pagos (gravação e ao vivo continuam), a não ser que tenha licença própria válida.'));
+  return h('div', { class: 'vc-pagina' }, partes);
+}
+TELAS.licenciamento.atualizar = false;
 
 // ---------------- configurações
 async function telaConfig() {

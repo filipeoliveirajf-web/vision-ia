@@ -73,6 +73,9 @@ class Central:
         from .distribuicao import Distribuicao
 
         self.distribuicao = Distribuicao(self)
+        from .licencas import Licenciamento
+
+        self.licencas = Licenciamento(self)
 
     # ------------------------------------------------------------------ configuração
     def config(self, chave: str, padrao: str = "") -> str:
@@ -171,6 +174,7 @@ class Central:
         if sess is not None:
             sess.encerrar("certificado revogado")
         self.operacao(usuario, "servidor revogado", r["nome"], {"servidor": uid}, ip)
+        self.licencas.servidor_saiu(uid, usuario, "servidor revogado")
         return True
 
     # ------------------------------------------------------------------ sessões do canal
@@ -253,6 +257,10 @@ class Central:
         self.banco.executar("UPDATE servidores SET inventario = %s, inventario_em = now(), ultimo_contato = now() "
                             "WHERE uid = %s", (jsonb(inv), uid))
         self.distribuicao.inventario(uid, inv)
+        try:
+            self.licencas.inventario(uid, inv)
+        except Exception:  # noqa: BLE001 — o inventário nunca falha por causa da licença
+            log.exception("cota no inventário de %s", uid)
 
     def configs(self, uid: str, msg) -> None:
         self.distribuicao.configs(uid, msg)
@@ -480,6 +488,10 @@ class Central:
                                 (ok, detalhe[:500], jsonb(resultado) if resultado else None, cid, uid))
         if n:   # o servidor pode responder duas vezes (comando reenviado): só a primeira resposta conta
             self.distribuicao.comando_concluido(uid, cid, ok, detalhe, resultado or {})
+            try:
+                self.licencas.comando_concluido(uid, cid, ok, detalhe, resultado or {})
+            except Exception:  # noqa: BLE001
+                log.exception("resposta do comando de licença %s", cid)
 
     # ------------------------------------------------------------------ manutenção
     def manutencao(self) -> None:
@@ -507,6 +519,10 @@ def iniciar_lacos(central: Central, parar: threading.Event) -> list[threading.Th
                 central.distribuicao.vigiar()
             except Exception:  # noqa: BLE001
                 log.exception("vigia da distribuição")
+            try:
+                central.licencas.vigiar()
+            except Exception:  # noqa: BLE001
+                log.exception("vigia das licenças")
 
     def manut():
         proxima = 0.0

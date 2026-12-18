@@ -280,6 +280,48 @@ MIGRACOES: list[str] = [
     ALTER TABLE comandos ADD COLUMN IF NOT EXISTS resultado JSONB;
     ALTER TABLE servidores ADD COLUMN IF NOT EXISTS ia_problema_desde TIMESTAMPTZ;
     """,
+    # 4 — D5: License Manager (licença de central e cotas assinadas por servidor)
+    """
+    CREATE TABLE IF NOT EXISTS licencas_central (
+        id TEXT PRIMARY KEY,                        -- LCC-... (emitida pelo fornecedor)
+        doc JSONB NOT NULL,                         -- arquivo inteiro, com a assinatura do fornecedor
+        ativa BOOLEAN NOT NULL DEFAULT FALSE,
+        instalada TIMESTAMPTZ NOT NULL DEFAULT now(),
+        instalada_por TEXT NOT NULL DEFAULT ''
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS licencas_central_ativa ON licencas_central (ativa) WHERE ativa;
+
+    -- Sem chave estrangeira de propósito: um servidor removido da Central pode continuar com a última cota até o
+    -- prazo dela, e esse saldo continua reservado até vencer
+    CREATE TABLE IF NOT EXISTS cotas (
+        servidor_uid UUID PRIMARY KEY,
+        servidor_nome TEXT NOT NULL DEFAULT '',
+        limites JSONB,                              -- o que a Central atribuiu (NULL = sem cota)
+        seq INTEGER NOT NULL DEFAULT 0,             -- última cota emitida
+        emitida TIMESTAMPTZ,
+        valida_ate TIMESTAMPTZ,
+        licenca_id TEXT,
+        cmd UUID,                                   -- comando que leva a última cota (ou a remoção)
+        confirmada_seq INTEGER NOT NULL DEFAULT 0,  -- última que o servidor confirmou ter
+        confirmada_em TIMESTAMPTZ,
+        pendente JSONB NOT NULL DEFAULT '{}',       -- aumento esperando o saldo voltar (transferência)
+        erro TEXT NOT NULL DEFAULT '',
+        atualizado TIMESTAMPTZ NOT NULL DEFAULT now(),
+        atualizado_por TEXT NOT NULL DEFAULT ''
+    );
+
+    -- Cotas emitidas que o servidor ainda pode ter (até confirmar uma mais nova ou vencerem): o saldo da licença
+    -- conta a maior delas, para um servidor fora do ar com uma cota antiga maior nunca passar do total
+    CREATE TABLE IF NOT EXISTS cotas_emitidas (
+        servidor_uid UUID NOT NULL,
+        seq INTEGER NOT NULL,
+        licenca_id TEXT NOT NULL,
+        limites JSONB NOT NULL,
+        valida_ate TIMESTAMPTZ NOT NULL,
+        emitida TIMESTAMPTZ NOT NULL DEFAULT now(),
+        PRIMARY KEY (servidor_uid, seq)
+    );
+    """,
 ]
 
 # Tabelas particionadas por mês (retenção em config: RETENCAO_*_DIAS)

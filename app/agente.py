@@ -229,7 +229,30 @@ def desligar() -> None:
     from . import sincronizacao
 
     sincronizacao.desativar()
+    from . import licenca
+
+    licenca.remover_cota(motivo="removida: servidor desligado da Central")
     _set(conectado=False, erro="", desde=None)
+
+
+def _comando_licenca(tipo: str, dados: dict) -> tuple[bool, str, dict]:
+    """D5: cota de licença enviada pela Central (a cadeia de assinaturas é conferida aqui, sem confiar no canal)."""
+    from . import licenca
+
+    try:
+        if tipo == "licenca.cota":
+            r = licenca.aplicar_cota(dados, {"username": "Central de Infraestrutura"})
+            return True, ("cota já aplicada" if r.get("repetida") else "cota aplicada"), r
+        if tipo == "licenca.remover":
+            ate = dados.get("seq") if isinstance(dados.get("seq"), int) else None
+            apagou = licenca.remover_cota({"username": "Central de Infraestrutura"}, ate_seq=ate)
+            return True, ("cota removida" if apagou else "sem cota para remover"), {"removida": True, "seq": ate}
+        return False, f"comando desconhecido nesta versão ({config.VERSION})", {}
+    except licenca.LicenseError as e:
+        return False, str(e), {}
+    except Exception as e:  # noqa: BLE001
+        log.exception("comando %s", tipo)
+        return False, f"falha inesperada: {e.__class__.__name__}", {}
 
 
 def _parar_canal() -> None:
@@ -302,7 +325,18 @@ def inventario_pb():
         threads=int(cpu.get("threads") or 0), ram_total_gb=_num((hw.get("ram") or {}).get("total_gb"), 0),
         gpus=gpus, discos=discos, redes=redes, servicos_ativos=ativos, cameras=cams, aceleracao_ia=acel,
         json_extra=json.dumps({"ffmpeg": (hw.get("ffmpeg") or {}).get("version", ""),
-                               "aceleracao_video": (hw.get("ffmpeg") or {}).get("hwaccels", [])}))
+                               "aceleracao_video": (hw.get("ffmpeg") or {}).get("hwaccels", []),
+                               "licenca": _licenca_resumo()}, default=str))
+
+
+def _licenca_resumo() -> dict:
+    from . import licenca
+
+    try:
+        return licenca.resumo()
+    except Exception:  # noqa: BLE001
+        log.exception("licença para o inventário")
+        return {}
 
 
 class _Rede:
@@ -446,7 +480,7 @@ def _canal_uma_vez(stop: threading.Event) -> None:
             acordar.clear()
 
     def tratar_comando(c) -> None:
-        if c.tipo.startswith("camera."):
+        if c.tipo.startswith("camera.") or c.tipo.startswith("licenca."):
             # Cadastro e câmera ligando podem levar segundos: fora da thread que lê o canal
             threading.Thread(target=comando_camera, args=(c,), daemon=True, name="agente-comando").start()
             return
@@ -470,7 +504,10 @@ def _canal_uma_vez(stop: threading.Event) -> None:
         except ValueError:
             dados = {}
         with trava_comandos:
-            ok, detalhe, res = distribuicao.executar(c.tipo, dados if isinstance(dados, dict) else {})
+            if c.tipo.startswith("licenca."):
+                ok, detalhe, res = _comando_licenca(c.tipo, dados if isinstance(dados, dict) else {})
+            else:
+                ok, detalhe, res = distribuicao.executar(c.tipo, dados if isinstance(dados, dict) else {})
         try:
             mandar(resultado=pb.ResultadoComando(comando_id=c.id, ok=ok, detalhe=detalhe[:500],
                                                  json=json.dumps(res, default=str)))

@@ -45,7 +45,7 @@ function licenseBanner() {
   if (lic.status === "invalida") msgs.unshift("Licença inválida para esta instalação.");
   if (lic.status === "carencia") msgs.unshift(`Licença vencida — período de carência (${Math.abs(lic.dias || 0)} dia(s)). Renove para não bloquear.`);
   if (!msgs.length || !can("license.view")) { el.classList.add("hidden"); return; }
-  el.className = `license-banner ${["vencida", "invalida", "avaliacao_encerrada"].includes(lic.status) ? "bad" : ""}`;
+  el.className = `license-banner ${["vencida", "invalida", "avaliacao_encerrada", "cota_vencida", "cota_invalida"].includes(lic.status) ? "bad" : ""}`;
   el.innerHTML = `<span>${msgs.map(esc).join(" · ")}</span><button>Licenciamento</button>`;
   $("button", el).addEventListener("click", () => openModule("licenciamento"));
 }
@@ -419,7 +419,15 @@ routes["empresas"] = async () => {
 // ------------------------------------------------------------------ Licenciamento
 routes["licenciamento"] = async () => {
   const [lic, hist] = await Promise.all([api("/api/license"), api("/api/license/history")]);
-  const STN = { ativa: "Ativa", carencia: "Em carência", vencida: "Vencida", invalida: "Inválida", avaliacao: "Avaliação", avaliacao_encerrada: "Avaliação encerrada" };
+  const STN = { ativa: "Ativa", carencia: "Em carência", vencida: "Vencida", invalida: "Inválida", avaliacao: "Avaliação", avaliacao_encerrada: "Avaliação encerrada",
+    cota_vencida: "Sem renovação da Central", cota_invalida: "Licença da Central inválida" };
+  const dataHora = (t) => new Date(t * 1000).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+  const central = lic.origem === "central" ? `<div class="lic-central"><div class="muted">Licença pela Central de Infraestrutura</div>
+      <p style="margin:4px 0">Central <code>${esc(lic.central)}</code> · licença <code>${esc(lic.licenca || lic.id)}</code> · cota nº ${esc(lic.cota_seq)}</p>
+      <p class="muted" style="font-size:12px;margin:0">Os limites deste servidor são uma parte da licença da Central, renovada todo dia pela conexão com ela.
+        ${lic.valida_ate ? `Sem falar com a Central, vale até <b>${dataHora(lic.valida_ate)}</b>${lic.status !== "cota_vencida" ? ` (${lic.dias_sem_central} dia(s))` : ""}.` : ""}
+        ${lic.licenca_propria ? ` A licença própria desta instalação (${esc(lic.licenca_propria.id || "")}) fica guardada e volta a valer se a Central deixar de mandar a cota.` : ""}</p></div>`
+    : lic.aviso_central ? `<p class="warn-text">⚠ ${esc(lic.aviso_central)} — valendo a licença própria desta instalação.</p>` : "";
   const good = ["ativa", "avaliacao"].includes(lic.status);
   const el = h(`<div class="stack" style="max-width:1200px"></div>`);
   const head = panel("Licença desta instalação", "key", `<div class="lic-grid">
@@ -428,6 +436,7 @@ routes["licenciamento"] = async () => {
       <div><div class="muted">Situação</div><div class="stat"><span class="badge ${good ? "ok" : "warn"}" style="font-size:15px">${esc(STN[lic.status] || lic.status)}</span></div>
         <p>${esc(lic.plano || "")}${lic.cliente ? ` · ${esc(lic.cliente.nome)}` : ""}${lic.vencimento ? ` · vence em ${new Date(lic.vencimento + "T12:00").toLocaleDateString("pt-BR")}` : ""}${lic.dias != null ? ` (${lic.dias} dia(s))` : ""}</p>
         ${lic.erro ? `<p class="error">${esc(lic.erro)}</p>` : ""}</div></div>
+    ${central}
     ${(lic.avisos || []).map((a) => `<p class="warn-text">⚠ ${esc(a)}</p>`).join("")}
     ${can("license.manage") && state.user.superadmin ? `<div class="toolbar" style="margin-top:10px"><label class="button primary">Instalar arquivo de licença<input type="file" id="lic-file" accept=".vlic,.json,.txt" class="hidden"></label></div>` : ""}`);
   const uso = lic.uso || {};

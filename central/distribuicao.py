@@ -33,6 +33,11 @@ IA_OK = ("ok", "so_processador")
 IA_PARADA = ("falhou", "remota_indisponivel", "parado")
 IA_ROTULO = {"ok": "funcionando", "so_processador": "só no processador", "falhou": "falhou",
              "remota_indisponivel": "IA remota fora do ar", "parado": "parada", "desligada": "sem IA"}
+# D5: situações da licença do servidor que aceitam câmera nova (as outras bloqueiam cadastros lá)
+LICENCA_OK = ("ativa", "carencia", "avaliacao")
+LICENCA_ROTULO = {"vencida": "licença vencida", "invalida": "licença inválida", "avaliacao_encerrada":
+                  "avaliação encerrada", "cota_vencida": "sem renovação da Central", "cota_invalida":
+                  "cota da Central inválida"}
 ESPERA_IMPORTAR = dt.timedelta(minutes=10)   # destino sem responder: a transferência falha (e é refeita depois)
 NAO_REPETIR = dt.timedelta(minutes=30)       # destino que recusou a câmera não é tentado de novo por um tempo
 
@@ -85,6 +90,10 @@ class Servidor:
     capacidade: float = 0.0          # análises/s medidas (0 = não medida)
     cameras: int = 0
     carga: float = 0.0
+    # D5: licença efetiva do servidor (a dele ou a cota da Central), do inventário. 0 = sem limite ou não informada
+    licenca_cameras: int = 0
+    licenca_status: str = ""
+    ocupadas_licenca: int = 0        # câmeras que contam na licença dele (ligadas ou não, menos as transferidas)
 
     def ia_aceita(self) -> bool:
         return self.ia_estado in IA_OK and self.capacidade > 0
@@ -116,6 +125,10 @@ def motivo_recusa(srv: Servidor, cam: Camera, reserva: float) -> str | None:
         return "limite de câmeras do servidor não definido na Central"
     if srv.cameras + 1 > srv.max_cameras:
         return f"servidor cheio ({srv.cameras} de {srv.max_cameras} câmeras)"
+    if srv.licenca_status and srv.licenca_status not in LICENCA_OK:
+        return f"licença do servidor não permite novas câmeras ({LICENCA_ROTULO.get(srv.licenca_status, srv.licenca_status)})"
+    if srv.licenca_cameras and srv.ocupadas_licenca + 1 > srv.licenca_cameras:
+        return f"licença do servidor cheia ({srv.ocupadas_licenca} de {srv.licenca_cameras} câmeras)"
     if cam.carga > 0:
         if srv.ia_estado not in IA_OK:
             return f"IA do servidor indisponível ({IA_ROTULO.get(srv.ia_estado, srv.ia_estado)})"
@@ -156,6 +169,7 @@ def planejar(cameras: list[Camera], servidores: list[Servidor], reserva: float,
             continue
         alvo = min(opcoes, key=lambda s: (_ocupacao(s, cam), s.nome))
         alvo.cameras += 1
+        alvo.ocupadas_licenca += 1
         alvo.carga += cam.carga
         plano.movimentos.append((cam, alvo))
     return plano
@@ -290,6 +304,8 @@ class Distribuicao:
             "SELECT s.uid, s.nome, s.conectado, s.ultimo_contato, s.funcoes, s.limites, s.metricas, s.revogado, "
             "s.ia_problema_desde, "
             "(SELECT count(*) FROM cameras k WHERE k.servidor_uid = s.uid AND k.ativa) AS cameras, "
+            "(SELECT count(*) FROM cameras k WHERE k.servidor_uid = s.uid) AS na_licenca, "
+            "s.inventario->'extra'->'licenca' AS licenca, "
             "(SELECT COALESCE(sum(k.carga), 0) FROM cameras k WHERE k.servidor_uid = s.uid AND k.ativa) AS carga, "
             "(SELECT count(*) FROM transferencias t WHERE t.destino_uid = s.uid AND t.estado = 'importando') "
             "AS chegando, "
@@ -313,6 +329,9 @@ class Distribuicao:
                 "cameras": int(r["cameras"]) + int(r["chegando"]),
                 "carga": round(float(r["carga"]) + float(r["carga_chegando"]), 2),
                 "ia_problema_desde": r["ia_problema_desde"].timestamp() if r["ia_problema_desde"] else None,
+                "licenca_cameras": int((r["licenca"] or {}).get("max_cameras") or 0),
+                "licenca_status": str((r["licenca"] or {}).get("status") or ""),
+                "ocupadas_licenca": int(r["na_licenca"]) + int(r["chegando"]),
             })
         return out
 
@@ -320,7 +339,8 @@ class Distribuicao:
     def _srv(d: dict) -> Servidor:
         return Servidor(uid=d["uid"], nome=d["nome"], online=d["online"], video=d["video"],
                         ia_estado=d["ia_estado"] or "ok", max_cameras=d["max_cameras"], capacidade=d["capacidade"],
-                        cameras=d["cameras"], carga=d["carga"])
+                        cameras=d["cameras"], carga=d["carga"], licenca_cameras=d["licenca_cameras"],
+                        licenca_status=d["licenca_status"], ocupadas_licenca=d["ocupadas_licenca"])
 
     def _camera(self, cuid: str) -> dict:
         r = self.banco.um("SELECT k.*, s.nome AS servidor_nome FROM cameras k LEFT JOIN servidores s "

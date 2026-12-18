@@ -41,6 +41,7 @@ MODULES = {
 }
 PUBLIC_KEY_FILE = Path(__file__).with_name("licenca_publica.pem")
 LICENSE_FILE = config.DATA_DIR / "licenca.vlic"
+CENTRAL_FILE = config.DATA_DIR / "licenca_central.json"   # D5: licença de central + cota deste servidor
 TRIAL_DAYS = 30
 TRIAL_CAMERAS = 16
 TRIAL_USERS = 10
@@ -135,27 +136,158 @@ def state(force: bool = False) -> dict:
 
 
 def _compute() -> dict:
-    today = date.today()
+    """Ordem: cota da Central (D5) válida → licença própria da instalação → avaliação. Cota que passou do prazo
+    sem a Central (ou adulterada) bloqueia como licença vencida, a não ser que haja licença própria válida."""
     base = {"instalacao": installation_id(), "modulos_disponiveis": MODULES}
+    if not CENTRAL_FILE.exists():
+        return {**_compute_propria(base), "origem": "instalacao" if LICENSE_FILE.exists() else "avaliacao"}
+    cota = _compute_cota(base)
+    if cota["status"] not in ("cota_vencida", "cota_invalida"):
+        if LICENSE_FILE.exists():
+            cota["licenca_propria"] = {k: v for k, v in _compute_propria(base).items()
+                                       if k in ("id", "status", "plano", "max_cameras", "vencimento")}
+        return cota
+    if LICENSE_FILE.exists():
+        propria = _compute_propria(base)
+        if propria["status"] in ("ativa", "carencia"):
+            return {**propria, "origem": "instalacao", "aviso_central": cota["erro"], "central": cota.get("central")}
+    return cota
+
+
+def _modulos(itens: dict, vencimento_geral: str | None, today: date) -> dict:
+    mods = {}
+    for m, info in (itens or {}).items():
+        if m not in MODULES:
+            continue
+        exp = _parse_date((info or {}).get("vencimento") or vencimento_geral)
+        days = (exp - today).days if exp else None
+        st = "ativo" if days is None or days >= 0 else ("carencia" if days >= -GRACE_DAYS else "vencido")
+        mods[m] = {"vencimento": exp.isoformat() if exp else None, "dias": days, "status": st,
+                   "ativo": st in ("ativo", "carencia")}
+        for k in ("recursos", "max_cameras", "max_cadastros"):
+            if (info or {}).get(k) is not None:
+                mods[m][k] = info[k]
+    return mods
+
+
+def _chave_fornecedor() -> bytes:
+    return PUBLIC_KEY_FILE.read_bytes()
+
+
+def _ler_pacote() -> dict:
+    return json.loads(CENTRAL_FILE.read_text(encoding="utf-8"))
+
+
+def _compute_cota(base: dict) -> dict:
+    from . import server
+    from .protocolo import cadeia_licenca as cadeia
+
+    vazio = {"modulos": {}, "max_cameras": 0, "max_usuarios": 1, "max_empresas": 1, "max_cameras_ia": 0,
+             "cliente": None, "plano": None, "vencimento": None, "origem": "central"}
+    try:
+        lic, cota = cadeia.verificar_pacote(_ler_pacote(), _chave_fornecedor(), server.identity()["uid"],
+                                            installation_id())
+    except (cadeia.ErroCadeia, ValueError, OSError, KeyError) as e:
+        return {**base, **vazio, "status": "cota_invalida", "erro": f"Licença da Central inválida: {e}"}
+    today = date.today()
+    agora = time.time()
+    info = {"central": lic["central"], "licenca": lic["id"], "cota_seq": cota["seq"], "cota_id": cota.get("id"),
+            "renovada": cota.get("emitida"), "valida_ate": cota["valida_ate"],
+            "dias_sem_central": max(0, int((cota["valida_ate"] - agora) // 86400))}
+    exp = _parse_date(cota.get("vencimento"))
+    days = (exp - today).days if exp else None
+    comum = {**base, **info, "origem": "central", "id": lic["id"], "cliente": lic.get("cliente"),
+             "plano": lic.get("plano"), "emitida": cota.get("emitida"), "vencimento": exp.isoformat() if exp else None,
+             "dias": days, "max_cameras": int(cota.get("max_cameras") or 0),
+             "max_usuarios": int(cota.get("max_usuarios") or 0), "max_empresas": int(cota.get("max_empresas") or 0),
+             "max_cameras_ia": int(cota.get("max_cameras_ia") or 0), "observacoes": ""}
+    mods = _modulos(cota.get("modulos"), cota.get("vencimento"), today)
+    if agora > cota["valida_ate"]:
+        quando = datetime.fromtimestamp(cota["valida_ate"]).strftime("%d/%m/%Y %H:%M")
+        for m in mods.values():
+            m.update(status="vencido", ativo=False)
+        return {**comum, "modulos": mods, "status": "cota_vencida",
+                "erro": f"Sem renovação da Central de Infraestrutura desde {quando} (fim do prazo sem conexão): "
+                        "cadastros e módulos pagos bloqueados até a Central voltar (gravação e ao vivo continuam)"}
+    status = "ativa" if days is None or days >= 0 else ("carencia" if days >= -GRACE_DAYS else "vencida")
+    return {**comum, "modulos": mods, "status": status}
+
+
+def aplicar_cota(pacote: dict, user: dict | None = None) -> dict:
+    """Cota nova enviada pela Central (comando licenca.cota). Idempotente; recusa cota mais antiga que a atual."""
+    from . import server
+    from .protocolo import cadeia_licenca as cadeia
+
+    try:
+        lic, cota = cadeia.verificar_pacote(pacote, _chave_fornecedor(), server.identity()["uid"], installation_id())
+    except cadeia.ErroCadeia as e:
+        raise LicenseError(str(e)) from None
+    atual = None
+    if CENTRAL_FILE.exists():
+        try:
+            atual = (_ler_pacote().get("cota") or {}).get("dados") or {}
+        except (ValueError, OSError):
+            atual = None
+    # A sequência é da Central (não recomeça quando a licença de central é trocada): uma cota atrasada de uma
+    # licença anterior nunca substitui a mais nova
+    if atual and atual.get("central") == lic["central"] and isinstance(atual.get("seq"), int):
+        if cota["seq"] < atual["seq"]:
+            raise LicenseError(f"Cota mais antiga ({cota['seq']}) que a instalada ({atual['seq']}): ignorada")
+        if cota["seq"] == atual["seq"]:
+            return {"seq": cota["seq"], "valida_ate": atual.get("valida_ate"), "repetida": True}
+    tmp = CENTRAL_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(pacote, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(CENTRAL_FILE)
+    st = state(force=True)
+    novo = not atual or atual.get("licenca") != lic["id"] or (
+        {k: atual.get(k) for k in ("max_cameras", "max_cameras_ia", "modulos", "vencimento")} !=
+        {k: cota.get(k) for k in ("max_cameras", "max_cameras_ia", "modulos", "vencimento")})
+    if novo:  # renovação diária do prazo não enche o histórico; mudança de limites, sim
+        history("central", f"Cota da Central {lic['central']} (licença {lic['id']}): {cota.get('max_cameras') or 'sem limite de'} "
+                           f"câmeras, módulos {', '.join(sorted(cota.get('modulos') or {}))}, vence {cota.get('vencimento')}",
+                user, {"seq": cota["seq"], "max_cameras": cota.get("max_cameras"),
+                       "max_cameras_ia": cota.get("max_cameras_ia"), "modulos": cota.get("modulos")})
+        log.warning("cota da Central aplicada: %s seq %s", lic["id"], cota["seq"])
+    return {"seq": cota["seq"], "valida_ate": cota["valida_ate"], "status": st["status"],
+            "max_cameras": st["max_cameras"]}
+
+
+def remover_cota(user: dict | None = None, motivo: str = "removida pela Central", ate_seq: int | None = None) -> bool:
+    """Apaga a cota. Com ``ate_seq``, só se a cota guardada for essa ou mais antiga (um pedido de remoção atrasado
+    nunca apaga uma cota mais nova que a Central mandou depois)."""
+    if not CENTRAL_FILE.exists():
+        return False
+    if ate_seq is not None:
+        try:
+            seq = json.loads(CENTRAL_FILE.read_text(encoding="utf-8"))["cota"]["dados"]["seq"]
+        except (ValueError, OSError, KeyError, TypeError):
+            seq = None
+        if isinstance(seq, int) and seq > ate_seq:
+            return False
+    CENTRAL_FILE.unlink()
+    state(force=True)
+    history("central", f"Cota da Central {motivo}: volta a valer a licença própria desta instalação (ou a avaliação)",
+            user)
+    return True
+
+
+def resumo() -> dict:
+    """O que a Central precisa saber da licença deste servidor (vai no inventário)."""
+    st = state()
+    return {k: st.get(k) for k in ("origem", "status", "id", "plano", "vencimento", "max_cameras", "max_cameras_ia",
+                                   "max_usuarios", "central", "licenca", "cota_seq", "valida_ate", "aviso_central")}
+
+
+def _compute_propria(base: dict) -> dict:
+    today = date.today()
     if LICENSE_FILE.exists():
         try:
             data = verify(json.loads(LICENSE_FILE.read_text(encoding="utf-8")))
         except (LicenseError, ValueError, OSError) as e:
             return {**base, "status": "invalida", "erro": str(e), "modulos": {}, "max_cameras": 0, "max_usuarios": 1,
                     "cliente": None, "plano": None, "vencimento": None}
-        mods = {}
-        for m, info in (data.get("modulos") or {}).items():
-            if m not in MODULES:
-                continue
-            exp = _parse_date((info or {}).get("vencimento") or data.get("vencimento"))
-            days = (exp - today).days if exp else None
-            st = "ativo" if days is None or days >= 0 else ("carencia" if days >= -GRACE_DAYS else "vencido")
-            mods[m] = {"vencimento": exp.isoformat() if exp else None, "dias": days, "status": st,
-                       "ativo": st in ("ativo", "carencia")}
-            # Recursos e limites próprios do módulo (ex.: FACE: recursos, max_cameras, max_cadastros)
-            for k in ("recursos", "max_cameras", "max_cadastros"):
-                if (info or {}).get(k) is not None:
-                    mods[m][k] = info[k]
+        # Recursos e limites próprios do módulo (ex.: FACE: recursos, max_cameras, max_cadastros)
+        mods = _modulos(data.get("modulos"), data.get("vencimento"), today)
         exp = _parse_date(data.get("vencimento"))
         days = (exp - today).days if exp else None
         status = "ativa" if days is None or days >= 0 else ("carencia" if days >= -GRACE_DAYS else "vencida")
@@ -206,7 +338,7 @@ def check_cameras(adding: int = 1, company_id: int | None = None):
     if not core_writable():
         raise LicenseError("Licença vencida ou inválida: cadastros bloqueados até a renovação "
                            "(gravação e ao vivo continuam funcionando)")
-    total = (db.one("SELECT COUNT(*) AS n FROM cameras") or {"n": 0})["n"]
+    total = cameras_na_licenca()
     if st["max_cameras"] and total + adding > st["max_cameras"]:
         raise LicenseError(f"Limite da licença: {st['max_cameras']} câmeras (hoje: {total}). "
                            "Fale com o fornecedor para ampliar.")
@@ -216,9 +348,18 @@ def check_cameras(adding: int = 1, company_id: int | None = None):
         if not contratos.ok(company_id):
             raise LicenseError(contratos.block_reason(company_id))
         lim = empresas.max_cameras(company_id)
-        used = (db.one("SELECT COUNT(*) AS n FROM cameras WHERE company_id = ?", (company_id,)) or {"n": 0})["n"]
+        used = cameras_na_licenca(company_id)
         if lim and used + adding > lim:
             raise LicenseError(f"Limite contratado pela empresa: {lim} câmeras (hoje: {used})")
+
+
+def cameras_na_licenca(company_id: int | None = None) -> int:
+    """Câmeras que ocupam vaga na licença: todas, menos as transferidas para outro servidor pela Central (ficam
+    aqui desligadas só para manter as gravações antigas)."""
+    sql = "SELECT COUNT(*) AS n FROM cameras WHERE COALESCE(transferida_para, '') = ''"
+    if company_id:
+        return (db.one(sql + " AND company_id = ?", (company_id,)) or {"n": 0})["n"]
+    return (db.one(sql) or {"n": 0})["n"]
 
 
 def check_users(adding: int = 1):
@@ -232,7 +373,7 @@ def check_users(adding: int = 1):
 
 def usage() -> dict:
     q = lambda sql: (db.one(sql) or {"n": 0})["n"]  # noqa: E731
-    cams = db.query("SELECT analytics FROM cameras")
+    cams = db.query("SELECT analytics FROM cameras WHERE COALESCE(transferida_para, '') = ''")
     per = {"FACE": 0, "LPR": 0, "FLOW": 0, "HEATMAP": 0, "IA": 0}
     for c in cams:
         a = json.loads(c["analytics"] or "{}")
@@ -293,12 +434,17 @@ def expiring_alerts() -> list[str]:
         out.append(f"Período de avaliação: faltam {st['dias']} dia(s).")
     elif st["status"] == "avaliacao_encerrada":
         out.append("Período de avaliação encerrado: instale a licença para liberar os cadastros e os módulos.")
-    elif st["status"] == "invalida":
-        out.append(f"Licença inválida: {st.get('erro')}")
+    elif st["status"] in ("invalida", "cota_invalida", "cota_vencida"):
+        out.append(st.get("erro") or "Licença inválida")
+    elif st.get("origem") == "central" and st.get("dias_sem_central") is not None and st["dias_sem_central"] <= 3:
+        out.append(f"Sem renovação da Central de Infraestrutura: o servidor funciona sem ela por mais "
+                   f"{st['dias_sem_central']} dia(s).")
+    if st.get("aviso_central"):
+        out.append(st["aviso_central"] + " — valendo a licença própria desta instalação.")
     for m, info in st["modulos"].items():
         if info["status"] == "carencia":
             out.append(f"Módulo {m} vencido em {info['vencimento']}: em carência por mais {GRACE_DAYS + info['dias']} dia(s).")
-        elif info["status"] == "vencido" and st["status"] not in ("avaliacao_encerrada",):
+        elif info["status"] == "vencido" and st["status"] not in ("avaliacao_encerrada", "cota_vencida"):
             out.append(f"Módulo {m} vencido em {info['vencimento']}.")
         elif info["dias"] is not None and 0 <= info["dias"] <= 15 and st["status"] != "avaliacao":
             out.append(f"Módulo {m} vence em {info['dias']} dia(s).")

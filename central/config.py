@@ -80,6 +80,10 @@ RETENCAO_AUDITORIA_DIAS = _int("VISIONIA_CENTRAL_RETENCAO_AUDITORIA", 730)
 LIMITE_ATRASO_SYNC_S = _int("VISIONIA_CENTRAL_ATRASO_SYNC", 600)
 # Sem notícia do servidor por este tempo: considerado fora do ar (alerta)
 LIMITE_SILENCIO_S = _int("VISIONIA_CENTRAL_SILENCIO", 90)
+# D5: chave pública do fornecedor (confere a licença de central) — a mesma que os servidores usam
+CHAVE_FORNECEDOR = Path(valor("VISIONIA_CENTRAL_CHAVE_FORNECEDOR") or ROOT / "app" / "licenca_publica.pem")
+# Cotas dos servidores renovadas a cada tantas horas (o prazo offline é o da licença de central, em dias)
+RENOVAR_COTAS_H = _int("VISIONIA_CENTRAL_RENOVAR_COTAS_H", 20)
 
 
 def garantir_pastas() -> None:

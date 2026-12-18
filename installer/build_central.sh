@@ -74,6 +74,7 @@ cp --update=none "$BUILD"/msvc/*.data/data/*.dll "$STAGE"/python/vcruntime140*.d
 cp -r central "$STAGE/central"
 mkdir -p "$STAGE/app" "$STAGE/web"
 cp -r app/protocolo "$STAGE/app/protocolo"   # "app" sem __init__.py: só o protocolo, não o servidor
+cp app/licenca_publica.pem "$STAGE/app/"      # D5: a Central confere a assinatura do fornecedor na licença de central
 cp -r web/style.css web/favicon.png web/img "$STAGE/web/"
 find "$STAGE/central" "$STAGE/app" -name "__pycache__" -type d -prune -exec rm -rf {} +
 mkdir -p "$STAGE/scripts"

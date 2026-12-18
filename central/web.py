@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 
 from . import config
 from .distribuicao import ErroDistribuicao
+from .licencas import ErroLicenca
 from .nucleo import Central, ErroRegistro
 
 log = logging.getLogger("central.web")
@@ -124,6 +125,23 @@ class DistribuicaoIn(BaseModel):
 class TransferirIn(BaseModel):
     destino: str = Field(max_length=40)
     motivo: str = Field("", max_length=300)
+
+
+class LicencaIn(BaseModel):
+    texto: str = Field(max_length=200_000)
+
+
+class CotaIn(BaseModel):
+    max_cameras: int = Field(0, ge=0, le=100_000)
+    max_cameras_ia: int = Field(0, ge=0, le=100_000)
+    modulos: dict[str, dict[str, int]] | None = None
+
+
+class TransferirCotaIn(BaseModel):
+    origem: str = Field(max_length=40)
+    destino: str = Field(max_length=40)
+    limite: str = Field(max_length=40)
+    quantidade: int = Field(ge=1, le=100_000)
 
 
 class FixarIn(BaseModel):
@@ -586,6 +604,58 @@ def criar_app(central: Central) -> FastAPI:
         except ErroDistribuicao as e:
             _erro_dist(e)
         return {"ok": True}
+
+    # ------------------------------------------------------------------ D5: License Manager
+    lics = central.licencas
+
+    def _uid_txt(v: str) -> str:
+        try:
+            return str(uuid.UUID(v))
+        except ValueError:
+            raise HTTPException(400, "Servidor inválido") from None
+
+    @app.get("/api/licenca")
+    def licenca_situacao(_=Depends(usuario_atual)):
+        return lics.situacao()
+
+    @app.post("/api/licenca")
+    def licenca_instalar(body: LicencaIn, request: Request, u=Depends(admin)):
+        try:
+            return lics.instalar(body.texto, u["usuario"], ip_de(request))
+        except ErroLicenca as e:
+            raise HTTPException(e.status, str(e)) from None
+
+    @app.put("/api/licenca/cotas/{uid}")
+    def licenca_cota(uid: uuid.UUID, body: CotaIn, request: Request, u=Depends(admin)):
+        try:
+            return lics.definir(str(uid), body.model_dump(), u["usuario"], ip_de(request))
+        except ErroLicenca as e:
+            raise HTTPException(e.status, str(e)) from None
+
+    @app.delete("/api/licenca/cotas/{uid}")
+    def licenca_cota_remover(uid: uuid.UUID, request: Request, u=Depends(admin)):
+        try:
+            return lics.remover(str(uid), u["usuario"], ip_de(request))
+        except ErroLicenca as e:
+            raise HTTPException(e.status, str(e)) from None
+
+    @app.post("/api/licenca/cotas/{uid}/reenviar")
+    def licenca_cota_reenviar(uid: uuid.UUID, u=Depends(admin)):
+        try:
+            r = lics.emitir(str(uid), u["usuario"])
+        except ErroLicenca as e:
+            raise HTTPException(e.status, str(e)) from None
+        if not r:
+            raise HTTPException(409, "Este servidor não tem cota (ou ainda não se apresentou à Central)")
+        return r
+
+    @app.post("/api/licenca/transferir")
+    def licenca_transferir(body: TransferirCotaIn, request: Request, u=Depends(admin)):
+        try:
+            return lics.transferir(_uid_txt(body.origem), _uid_txt(body.destino), body.limite, body.quantidade,
+                                   u["usuario"], ip_de(request))
+        except ErroLicenca as e:
+            raise HTTPException(e.status, str(e)) from None
 
     # ------------------------------------------------------------------ alertas e operações
     @app.get("/api/alertas")
