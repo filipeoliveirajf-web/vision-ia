@@ -219,6 +219,15 @@ class BackupServidoresIn(BaseModel):
     senha: str | None = Field(None, max_length=200)     # None: mantém a guardada; "": cada servidor usa a dele
 
 
+class ImplantacaoIn(BaseModel):
+    pacote: str
+    servidores: list[uuid.UUID] | None = None          # None: todos que precisam
+    por_lote: int = 1
+    piloto: bool = True
+    prazo_min: int = 15
+    reverter_lote: bool = True
+
+
 class ConfigServidoresIn(BaseModel):
     """Configuração dos servidores (D7). Campo vazio (null): não é gerenciado neste nível."""
     backup: BackupServidoresIn | None = None
@@ -1109,6 +1118,85 @@ def criar_app(central: Central) -> FastAPI:
         n = central.configuracoes.reenviar(str(uid), u["usuario"])
         central.operacao(u["usuario"], "configuração reenviada", r["nome"], None, ip_de(request))
         return {"enviados": n, "online": central.online(str(uid))}
+
+    # ------------------------------------------------------------------ atualização em lote (D7)
+    from .atualizacoes import ErroAtualizacao
+
+    def _erro_atu(e: ErroAtualizacao):
+        raise HTTPException(e.status, str(e)) from None
+
+    @app.get("/api/agente/pacotes/{pid}")
+    def pacote_para_servidor(pid: str, request: Request):
+        """Download do pacote pelos servidores (o token só vai nos comandos de atualização, pelo canal mTLS)."""
+        try:
+            arq = central.atualizacoes.para_download(pid, request.headers.get("x-pacote-token", ""))
+        except ErroAtualizacao as e:
+            _erro_atu(e)
+        return FileResponse(arq, media_type="application/octet-stream")
+
+    @app.get("/api/atualizacoes")
+    def atualizacoes(_=Depends(admin)):
+        return central.atualizacoes.situacao()
+
+    @app.post("/api/atualizacoes/pacotes")
+    async def atualizacoes_enviar(request: Request, u=Depends(admin)):
+        from starlette.concurrency import run_in_threadpool
+
+        from .atualizacoes import MAX_PACOTE
+
+        tmp = central.atualizacoes.novo_envio()
+        total = 0
+        try:
+            with open(tmp, "wb") as f:
+                async for parte in request.stream():
+                    total += len(parte)
+                    if total > MAX_PACOTE:
+                        raise HTTPException(413, "Pacote grande demais")
+                    f.write(parte)
+            r = await run_in_threadpool(central.atualizacoes.receber, tmp, u["usuario"])
+        except ErroAtualizacao as e:
+            _erro_atu(e)
+        finally:
+            tmp.unlink(missing_ok=True)
+        central.operacao(u["usuario"], "pacote de atualização recebido", r["versao"],
+                         {"pacote": r["id"], "tamanho": r["tamanho"]}, ip_de(request))
+        return r
+
+    @app.delete("/api/atualizacoes/pacotes/{pid}")
+    def atualizacoes_apagar(pid: str, request: Request, u=Depends(admin)):
+        try:
+            central.atualizacoes.apagar_pacote(pid)
+        except ErroAtualizacao as e:
+            _erro_atu(e)
+        central.operacao(u["usuario"], "pacote de atualização apagado", pid, None, ip_de(request))
+        return {"ok": True}
+
+    @app.post("/api/atualizacoes/implantacoes")
+    def atualizacoes_implantar(body: ImplantacaoIn, request: Request, u=Depends(admin)):
+        try:
+            r = central.atualizacoes.criar(body.pacote, None if body.servidores is None else [str(x) for x in body.servidores],
+                                           body.por_lote, body.piloto, body.prazo_min, body.reverter_lote, u["usuario"])
+        except ErroAtualizacao as e:
+            _erro_atu(e)
+        central.operacao(u["usuario"], "atualização em lote iniciada", body.pacote,
+                         {**body.model_dump(mode="json"), "implantacao": r["id"], "servidores_n": r["servidores"]},
+                         ip_de(request))
+        return r
+
+    @app.post("/api/atualizacoes/implantacoes/{iid}/{acao}")
+    def atualizacoes_acao(iid: str, acao: str, request: Request, u=Depends(admin)):
+        if acao not in ("cancelar", "reverter"):
+            raise HTTPException(404, "Ação desconhecida")
+        try:
+            if acao == "cancelar":
+                central.atualizacoes.cancelar(iid, u["usuario"])
+                n = 0
+            else:
+                n = central.atualizacoes.reverter(iid, u["usuario"])
+        except ErroAtualizacao as e:
+            _erro_atu(e)
+        central.operacao(u["usuario"], f"atualização em lote: {acao}", iid, {"servidores": n}, ip_de(request))
+        return {"ok": True, "servidores": n}
 
     # ------------------------------------------------------------------ operação (D6: operador multi-servidor)
     def _erro_op(e: ErroOperador):

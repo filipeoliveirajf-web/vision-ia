@@ -36,11 +36,12 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
 
 from . import config, licenca
+from .protocolo import pacote_atualizacao
 
 log = logging.getLogger("vms.atualizacao")
 
-FORMAT = "vision-ia-atualizacao/1"
-SIGN_PREFIX = b"vision-ia-atualizacao/1\n"
+FORMAT = pacote_atualizacao.FORMATO           # formato e conferência comuns com a Central (D7)
+SIGN_PREFIX = pacote_atualizacao.PREFIXO
 RESTART_CODE = 75                       # código de saída: "reinicie-me" (o supervisor não conta como falha)
 ROOT = config.ROOT                      # os testes apontam para uma pasta temporária
 UPD_DIR = config.DATA_DIR / "atualizacoes"
@@ -62,8 +63,7 @@ class UpdateError(Exception):
 
 
 # ------------------------------------------------------------------ utilidades
-def canonical(manifest: dict) -> bytes:
-    return json.dumps(manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+canonical = pacote_atualizacao.canonico
 
 
 def parse_version(v: str) -> tuple[int, ...]:

@@ -236,6 +236,7 @@ const TELAS = {
   licenciamento: { titulo: 'Licenciamento', sub: 'Licença de central e a cota de cada servidor', render: telaLicenciamento },
   usuarios: { titulo: 'Usuários', sub: 'Quem pode entrar na Central', render: telaUsuarios, admin: true },
   seguranca: { titulo: 'Segurança', sub: 'Verificação em duas etapas e backup cifrado da Central', render: telaSeguranca, admin: true, atualizar: false },
+  atualizacoes: { titulo: 'Atualizações', sub: 'Pacotes do fornecedor aplicados aos servidores em lotes, com verificação e reversão', render: telaAtualizacoes, admin: true },
   configservidores: { titulo: 'Configuração dos servidores', sub: 'Backup, HTTPS e capturas definidos aqui chegam a cada servidor (os desligados recebem quando voltarem)', render: telaConfigServidores, admin: true, atualizar: false },
   config: { titulo: 'Configurações', sub: 'Nome, endereço e certificados da Central', render: telaConfig },
   // operação (D6): o operador só vê estas; o administrador vê também
@@ -1241,6 +1242,140 @@ async function telaConfigServidores() {
     inst && h('div', { class: 'card' }, h('div', { class: 'toolbar' }, h('h3', {}, 'Ajustes de uma instalação'), escolha),
       h('p', { class: 'muted' }, 'O que for definido aqui vale só para os servidores desta instalação, no lugar do padrão.'),
       alterado(inst), formConfigServidores(inst.uid, inst.dados, true)));
+}
+
+// ---------------- atualização em lote (D7)
+const ATU_SRV = { aguardando: ['aguardando o lote', ''], instalando: ['instalando', 'warn'], reiniciando: ['reiniciando', 'warn'],
+  verificando: ['verificando', 'warn'], ok: ['atualizado', 'ok'], falhou: ['falhou', 'danger'], revertendo: ['revertendo', 'warn'],
+  revertido: ['revertido', 'danger'], erro_reversao: ['não reverteu', 'danger'], nao_iniciado: ['não iniciado', ''] };
+const ATU_IMP = { andamento: ['em andamento', 'warn'], concluida: ['concluída', 'ok'], interrompida: ['interrompida', 'danger'],
+  revertida: ['revertida', 'danger'], cancelada: ['cancelada', ''] };
+
+function enviarPacote() {
+  const erro = h('p', { class: 'error' });
+  const arq = h('input', { type: 'file', accept: '.vupd', required: true });
+  const enviar = h('button', { class: 'primary', type: 'submit' }, 'Enviar e conferir');
+  const f = h('form', { class: 'vc-form' },
+    h('p', { class: 'muted' }, 'Pacote .vupd enviado pelo fornecedor. A Central confere a assinatura e cada arquivo antes de aceitar; ',
+      'cada servidor confere de novo antes de aplicar.'),
+    h('label', {}, 'Arquivo', arq), h('div', { class: 'vc-acoes' }, enviar), erro);
+  f.addEventListener('submit', async e => {
+    e.preventDefault(); erro.textContent = '';
+    const a = arq.files[0]; if (!a) return;
+    enviar.disabled = true; enviar.textContent = 'Enviando…';
+    try {
+      const r = await fetch('/api/atualizacoes/pacotes', { method: 'POST', body: a, headers: { 'Content-Type': 'application/octet-stream' }, credentials: 'same-origin' });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.detail || `Erro ${r.status}`);
+      fecharModal(); aviso(`Pacote da versão ${d.versao} conferido e guardado`); navegar();
+    } catch (err) { erro.textContent = err.message; } finally { enviar.disabled = false; enviar.textContent = 'Enviar e conferir'; }
+  });
+  modal('Enviar pacote de atualização', f);
+}
+
+function implantar(pac, servidores) {
+  const erro = h('p', { class: 'error' });
+  const marcas = servidores.map(s => {
+    const cb = h('input', { type: 'checkbox', value: s.uid, checked: s.versao !== pac.versao });
+    return { s, cb };
+  });
+  const porLote = h('input', { type: 'number', min: 1, max: 100, value: 2 });
+  const piloto = h('input', { type: 'checkbox', checked: true });
+  const prazo = h('input', { type: 'number', min: 5, max: 240, value: 15 });
+  const reverter = h('input', { type: 'checkbox', checked: true });
+  const iniciar = h('button', { class: 'primary', type: 'submit' }, 'Iniciar atualização');
+  const f = h('form', { class: 'vc-form' },
+    h('p', {}, `Versão ${pac.versao}`, pac.versao_minima ? h('span', { class: 'muted' }, ` (exige ${pac.versao_minima} ou mais nova)`) : null),
+    pac.notas && h('p', { class: 'muted' }, pac.notas),
+    h('div', { class: 'mfa-lista' }, marcas.map(({ s, cb }) => h('label', { class: 'op-check' }, cb,
+      `${s.nome} · ${s.instalacao} · ${s.versao || '?'}`, s.online ? null : h('span', { class: 'badge warn' }, 'fora do ar')))),
+    h('div', { class: 'vc-linha' }, h('label', {}, 'Servidores por lote', porLote), h('label', {}, 'Prazo de cada passo (min)', prazo)),
+    h('label', { class: 'op-check' }, piloto, 'Primeiro lote com um servidor só (piloto)'),
+    h('label', { class: 'op-check' }, reverter, 'Se algum falhar, reverter também os que já atualizaram'),
+    h('p', { class: 'muted' }, 'Cada servidor faz backup, aplica, reinicia e é verificado; o próximo lote só começa com o anterior inteiro bem. ',
+      'Servidor fora do ar além do prazo conta como falha e interrompe a atualização.'),
+    h('div', { class: 'vc-acoes' }, iniciar), erro);
+  f.addEventListener('submit', async e => {
+    e.preventDefault(); erro.textContent = '';
+    const escolhidos = marcas.filter(m => m.cb.checked).map(m => m.s.uid);
+    if (!escolhidos.length) { erro.textContent = 'Escolha ao menos um servidor'; return; }
+    iniciar.disabled = true;
+    try {
+      const r = await api('/api/atualizacoes/implantacoes', { method: 'POST', body: { pacote: pac.id, servidores: escolhidos,
+        por_lote: Number(porLote.value), piloto: piloto.checked, prazo_min: Number(prazo.value), reverter_lote: reverter.checked } });
+      fecharModal();
+      aviso(`Atualização iniciada: ${r.servidores} servidor${r.servidores > 1 ? 'es' : ''} em ${r.lotes} lote${r.lotes > 1 ? 's' : ''}` +
+        (r.fora.length ? ` (${r.fora.length} fora: ${r.fora.map(x => `${x.nome}, ${x.motivo}`).join('; ')})` : ''));
+      navegar();
+    } catch (err) { erro.textContent = err.message; } finally { iniciar.disabled = false; }
+  });
+  modal('Atualizar servidores', f);
+}
+
+async function telaAtualizacoes() {
+  const s = await api('/api/atualizacoes');
+  const novo = h('button', { class: 'primary' }, 'Enviar pacote');
+  novo.onclick = enviarPacote;
+  const emAndamento = s.implantacoes.some(i => i.estado === 'andamento');
+  const pacotes = s.pacotes.length
+    ? h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Versão'), h('th', {}, 'Tamanho'),
+      h('th', {}, 'Enviado'), h('th', {}, ''))), h('tbody', {}, s.pacotes.map(p => {
+        const usar = h('button', { class: 'vc-mini', disabled: emAndamento || !p.arquivo }, 'Atualizar servidores');
+        usar.onclick = () => implantar(p, s.servidores);
+        const apagar = h('button', { class: 'vc-mini' }, 'Apagar');
+        apagar.onclick = async () => {
+          if (!confirm(`Apagar o pacote da versão ${p.versao} da Central?`)) return;
+          try { await api(`/api/atualizacoes/pacotes/${p.id}`, { method: 'DELETE' }); aviso('Pacote apagado'); navegar(); }
+          catch (err) { aviso(err.message, 'danger'); }
+        };
+        return h('tr', {}, h('td', {}, h('strong', {}, p.versao), p.notas ? h('div', { class: 'muted' }, p.notas.slice(0, 140)) : null),
+          h('td', {}, tamanho(p.tamanho)), h('td', { class: 'muted' }, `${quando(p.enviado)} · ${p.enviado_por}`),
+          h('td', {}, p.arquivo ? [usar, ' ', apagar] : h('span', { class: 'muted' }, 'arquivo apagado')));
+      }))))
+    : h('p', { class: 'empty' }, 'Nenhum pacote enviado ainda.');
+
+  const acao = async (i, qual, texto) => {
+    if (!confirm(texto)) return;
+    try { const r = await api(`/api/atualizacoes/implantacoes/${i.id}/${qual}`, { method: 'POST' });
+      aviso(qual === 'reverter' ? `Reversão mandada a ${r.servidores} servidor${r.servidores === 1 ? '' : 'es'}` : 'Atualização cancelada'); }
+    catch (err) { aviso(err.message, 'danger'); }
+    navegar();
+  };
+  const imps = s.implantacoes.map(i => {
+    const [txt, cls] = ATU_IMP[i.estado] || [i.estado, ''];
+    const botoes = [];
+    if (i.estado === 'andamento') {
+      const b = h('button', { class: 'vc-mini' }, 'Cancelar');
+      b.onclick = () => acao(i, 'cancelar', 'Cancelar? Os lotes que ainda não começaram não começam mais (quem já atualizou continua).');
+      botoes.push(b);
+    }
+    if (i.estado !== 'revertida' && i.servidores.some(x => x.estado === 'ok')) {
+      const b = h('button', { class: 'vc-mini' }, 'Reverter os atualizados');
+      b.onclick = () => acao(i, 'reverter', `Voltar para a versão anterior os servidores atualizados para ${i.versao}?`);
+      botoes.push(b);
+    }
+    return h('div', { class: 'card' },
+      h('div', { class: 'toolbar' }, h('h3', {}, `Versão ${i.versao}`), h('div', {}, ...botoes)),
+      h('p', {}, h('span', { class: `badge ${cls}` }, txt), ' ',
+        h('span', { class: 'muted' }, `iniciada ${ha(i.criada)} por ${i.criada_por} · lote ${Math.min(i.lote_atual, i.lotes)} de ${i.lotes} · prazo ${i.prazo_min} min` +
+          (i.reverter_lote ? ' · reverte o lote se falhar' : ''))),
+      i.motivo && h('p', { class: i.estado === 'interrompida' ? 'error' : 'muted' }, i.motivo),
+      h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Lote'), h('th', {}, 'Servidor'),
+        h('th', {}, 'Instalação'), h('th', {}, 'Versão'), h('th', {}, 'Situação'))),
+      h('tbody', {}, i.servidores.map(x => {
+        const [t, c] = ATU_SRV[x.estado] || [x.estado, ''];
+        return h('tr', {}, h('td', {}, String(x.lote)), h('td', {}, x.nome), h('td', {}, x.instalacao),
+          h('td', { class: 'muted' }, x.versao_agora || x.versao_antes),
+          h('td', {}, h('span', { class: `badge ${c}` }, t), ' ', h('span', { class: 'muted' }, x.detalhe || ''),
+            x.online ? null : h('span', { class: 'muted' }, ' · fora do ar')));
+      })))));
+  });
+
+  return h('div', { class: 'vc-pagina' },
+    h('div', { class: 'card' }, h('div', { class: 'toolbar' }, h('h3', {}, 'Pacotes de atualização'), novo), pacotes,
+      h('p', { class: 'muted' }, 'Só troca arquivos do programa (como a atualização manual no painel de cada servidor). ',
+        'Python, FFmpeg e executáveis mudam pelo instalador completo.')),
+    ...(imps.length ? imps : [h('div', { class: 'card' }, h('p', { class: 'empty' }, 'Nenhuma atualização feita pela Central ainda.'))]));
 }
 
 // ---------------- licenciamento (D5)

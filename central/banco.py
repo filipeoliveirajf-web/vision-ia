@@ -357,6 +357,45 @@ MIGRACOES: list[str] = [
         erro TEXT NOT NULL DEFAULT ''
     );
     """,
+    # 8 — D7: atualização dos servidores em lotes, com verificação de saúde e reversão
+    """
+    CREATE TABLE IF NOT EXISTS pacotes (
+        id TEXT PRIMARY KEY,                        -- 16 primeiros caracteres do SHA-256 do arquivo
+        versao TEXT NOT NULL,
+        versao_minima TEXT NOT NULL DEFAULT '',
+        notas TEXT NOT NULL DEFAULT '',
+        tamanho BIGINT NOT NULL,
+        sha256 TEXT NOT NULL,
+        token TEXT NOT NULL,                        -- os servidores baixam com ele
+        enviado TIMESTAMPTZ NOT NULL DEFAULT now(),
+        enviado_por TEXT NOT NULL DEFAULT ''
+    );
+    CREATE TABLE IF NOT EXISTS implantacoes (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        pacote_id TEXT NOT NULL REFERENCES pacotes(id),
+        versao TEXT NOT NULL,
+        estado TEXT NOT NULL DEFAULT 'andamento',   -- andamento / concluida / interrompida / revertida / cancelada
+        lote_atual INTEGER NOT NULL DEFAULT 1,
+        prazo_min INTEGER NOT NULL DEFAULT 15,
+        reverter_lote BOOLEAN NOT NULL DEFAULT TRUE,
+        criada TIMESTAMPTZ NOT NULL DEFAULT now(),
+        criada_por TEXT NOT NULL DEFAULT '',
+        terminada TIMESTAMPTZ,
+        motivo TEXT NOT NULL DEFAULT ''
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS implantacao_em_andamento ON implantacoes ((TRUE)) WHERE estado = 'andamento';
+    CREATE TABLE IF NOT EXISTS implantacao_servidores (
+        implantacao_id UUID NOT NULL REFERENCES implantacoes(id) ON DELETE CASCADE,
+        servidor_uid UUID NOT NULL REFERENCES servidores(uid) ON DELETE CASCADE,
+        lote INTEGER NOT NULL,
+        estado TEXT NOT NULL DEFAULT 'aguardando',
+        versao_antes TEXT NOT NULL DEFAULT '',
+        cmd UUID,
+        desde TIMESTAMPTZ NOT NULL DEFAULT now(),
+        detalhe TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (implantacao_id, servidor_uid)
+    );
+    """,
 ]
 
 # Tabelas particionadas por mês (retenção em config: RETENCAO_*_DIAS)

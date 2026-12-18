@@ -491,7 +491,7 @@ def _canal_uma_vez(stop: threading.Event) -> None:
             # D6: buscas do operador da Central (podem levar segundos) e revogação de credenciais
             threading.Thread(target=comando_busca, args=(c,), daemon=True, name="agente-busca").start()
             return
-        if c.tipo.startswith(("camera.", "licenca.", "config.")):
+        if c.tipo.startswith(("camera.", "licenca.", "config.", "atualizacao.")):
             # Cadastro e câmera ligando podem levar segundos: fora da thread que lê o canal
             threading.Thread(target=comando_camera, args=(c,), daemon=True, name="agente-comando").start()
             return
@@ -535,6 +535,10 @@ def _canal_uma_vez(stop: threading.Event) -> None:
                 from . import config_central
 
                 ok, detalhe, res = config_central.aplicar(dados if isinstance(dados, dict) else {})
+            elif c.tipo.startswith("atualizacao."):   # D7: atualização em lote pela Central
+                from . import atualizacao_central
+
+                ok, detalhe, res = atualizacao_central.executar(c.tipo, dados if isinstance(dados, dict) else {})
             else:
                 ok, detalhe, res = distribuicao.executar(c.tipo, dados if isinstance(dados, dict) else {})
         try:

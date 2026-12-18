@@ -85,6 +85,9 @@ class Central:
         from .configuracoes import Configuracoes
 
         self.configuracoes = Configuracoes(self)
+        from .atualizacoes import Atualizacoes
+
+        self.atualizacoes = Atualizacoes(self)
 
     # ------------------------------------------------------------------ configuração
     def config(self, chave: str, padrao: str = "") -> str:
@@ -507,6 +510,10 @@ class Central:
                 self.configuracoes.comando_concluido(uid, cid, ok, detalhe, resultado or {})
             except Exception:  # noqa: BLE001
                 log.exception("resposta do comando de configuração %s", cid)
+            try:
+                self.atualizacoes.comando_concluido(uid, cid, ok, detalhe, resultado or {})
+            except Exception:  # noqa: BLE001
+                log.exception("resposta do comando de atualização %s", cid)
 
     # ------------------------------------------------------------------ manutenção
     def manutencao(self) -> None:
@@ -546,6 +553,10 @@ def iniciar_lacos(central: Central, parar: threading.Event) -> list[threading.Th
                 central.configuracoes.vigiar()   # configuração dos servidores a quem ainda não tem
             except Exception:  # noqa: BLE001
                 log.exception("configuração dos servidores")
+            try:
+                central.atualizacoes.vigiar()    # atualização em lote: prazos, servidores que voltaram, próximo lote
+            except Exception:  # noqa: BLE001
+                log.exception("atualização em lote")
 
     def manut():
         proxima = 0.0
