@@ -111,14 +111,11 @@ def _revogada(dados: dict) -> bool:
 
 
 # ------------------------------------------------------------------ conferência
-def ler(token: str, agora: float | None = None) -> dict:
-    """Confere a credencial e devolve os dados dela. Erro: CredencialInvalida (com o motivo, para o log)."""
+def _assinada(token: str) -> dict:
+    """Confere formato e assinatura da Central em que este servidor está registrado; devolve os dados."""
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-    from . import server
-
-    agora = time.time() if agora is None else agora
     partes = (token or "").strip().split(".")
     if len(partes) != 3 or partes[0] != PREFIXO or len(token) > 8000:
         raise CredencialInvalida("formato")
@@ -133,6 +130,17 @@ def ler(token: str, agora: float | None = None) -> dict:
         raise CredencialInvalida("assinatura") from None
     if not isinstance(dados, dict) or dados.get("v") != 1:
         raise CredencialInvalida("versão")
+    return dados
+
+
+def ler(token: str, agora: float | None = None) -> dict:
+    """Confere a credencial e devolve os dados dela. Erro: CredencialInvalida (com o motivo, para o log)."""
+    from . import server
+
+    agora = time.time() if agora is None else agora
+    dados = _assinada(token)
+    if dados.get("tipo", "video") != "video":
+        raise CredencialInvalida("tipo")
     if dados.get("srv") != server.identity()["uid"]:
         raise CredencialInvalida("emitida para outro servidor")
     try:
@@ -211,6 +219,97 @@ class Vigia:
             return True
         self.next = now + self.every
         return ainda_vale(self.dados, self.chave)
+
+
+# ------------------------------------------------------------------ painel do servidor (D7)
+PAINEL_PRAZO = 300          # a credencial de painel vale no máximo 5 min e uma vez só
+PAINEL_SESSAO = 8 * 3600    # sessão aberta com ela
+SUFIXO = "@central"          # usuários locais criados para quem vem da Central
+_painel_usadas: dict[str, float] = {}
+
+
+def usuario_local(usuario: str) -> str:
+    return f"{usuario}{SUFIXO}"
+
+
+def ler_painel(token: str, agora: float | None = None) -> dict:
+    """Credencial para abrir o painel deste servidor com o perfil definido na Central (uso único)."""
+    from . import acesso, server
+
+    agora = time.time() if agora is None else agora
+    dados = _assinada(token)
+    if dados.get("tipo") != "painel":
+        raise CredencialInvalida("tipo")
+    if dados.get("srv") != server.identity()["uid"]:
+        raise CredencialInvalida("emitida para outro servidor")
+    try:
+        iat, exp = float(dados["iat"]), float(dados["exp"])
+    except (KeyError, TypeError, ValueError):
+        raise CredencialInvalida("prazo") from None
+    if exp - iat > PAINEL_PRAZO or iat > agora + FOLGA_RELOGIO:
+        raise CredencialInvalida("prazo")
+    if agora > exp:
+        raise CredencialInvalida("vencida")
+    usr = dados.get("usr")
+    if not isinstance(usr, str) or not usr or len(usr) > 60 or any(c in usr for c in " @/\\"):
+        raise CredencialInvalida("usuário")
+    perfil = dados.get("perfil")
+    if not isinstance(perfil, str) or perfil not in acesso.ROLES:
+        raise CredencialInvalida("perfil")
+    if _revogada(dados):
+        raise CredencialInvalida("revogada")
+    jti = str(dados.get("jti") or "")
+    with _trava:
+        for k, t in list(_painel_usadas.items()):
+            if t < agora - PAINEL_PRAZO - FOLGA_RELOGIO:
+                del _painel_usadas[k]
+        if not jti or jti in _painel_usadas:
+            raise CredencialInvalida("já usada")
+        _painel_usadas[jti] = agora
+    return dados
+
+
+def entrar_painel(token: str, ip: str = "", agente: str = "") -> tuple[dict, str]:
+    """Abre uma sessão local para o usuário da Central (criado na primeira vez; o perfil vem sempre da Central).
+    Devolve (usuário, token da sessão)."""
+    import secrets as _secrets
+
+    from . import auditoria, auth, empresas
+
+    dados = ler_painel(token)
+    nome = usuario_local(dados["usr"])
+    perfil = dados["perfil"]
+    empresa = None if perfil == "superadmin" else empresas.default_company_id()
+    completo = (str(dados.get("nome") or dados["usr"])[:100] + " (Central)")
+    u = db.one("SELECT id FROM users WHERE username = ?", (nome,))
+    if u:
+        db.execute("UPDATE users SET role = ?, company_id = ?, full_name = ?, active = 1, must_change = 0 WHERE id = ?",
+                   (perfil, empresa, completo, u["id"]))
+    else:
+        # senha aleatória que ninguém conhece: este usuário só entra pela Central
+        db.execute("INSERT INTO users (username, password_hash, role, company_id, full_name, created_at, "
+                   "password_changed_at, must_change, active) VALUES (?,?,?,?,?,?,?,0,1)",
+                   (nome, auth.hash_password(_secrets.token_urlsafe(32)), perfil, empresa, completo, time.time(),
+                    time.time()))
+    user = db.one(f"SELECT {auth.USER_FIELDS} FROM users WHERE username = ?", (nome,))
+    sessao = auth.create_session(user, PAINEL_SESSAO, ip, agente)
+    auditoria.log_action(user, "login_central", nome, {"perfil": perfil, "credencial": dados.get("jti")}, ip=ip,
+                         company_id=empresa)
+    return user, sessao
+
+
+def desativar_locais(usuario: str) -> int:
+    """Revogação na Central: o usuário local correspondente é desativado e as sessões dele caem."""
+    from . import auth
+
+    if usuario == "*":
+        rows = db.query("SELECT id FROM users WHERE username LIKE ?", ("%" + SUFIXO,))
+    else:
+        rows = db.query("SELECT id FROM users WHERE username = ?", (usuario_local(usuario),))
+    for r in rows:
+        db.execute("UPDATE users SET active = 0 WHERE id = ?", (r["id"],))
+        auth.revoke_user(r["id"])
+    return len(rows)
 
 
 # ------------------------------------------------------------------ emissão (testes e ferramentas)

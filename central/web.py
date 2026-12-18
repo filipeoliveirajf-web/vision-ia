@@ -163,6 +163,7 @@ class UsuarioIn(BaseModel):
     papel: str = Field("leitura", pattern="^(admin|leitura|operador)$")
     instalacoes: list[uuid.UUID] | None = None      # operador: instalações que vê (None = todas)
     permissoes: list[str] = Field(default_factory=list, max_length=10)
+    perfil_servidores: str | None = None            # None: o padrão do papel (administrador: superadministrador)
 
 
 class UsuarioAlt(BaseModel):
@@ -173,6 +174,23 @@ class UsuarioAlt(BaseModel):
     instalacoes: list[uuid.UUID] | None = None
     todas_instalacoes: bool | None = None           # True: volta a ver todas (instalacoes=None não muda nada)
     permissoes: list[str] | None = Field(None, max_length=10)
+    perfil_servidores: str | None = None
+
+
+# D7: perfil com que o usuário abre o painel de cada servidor (os perfis prontos do servidor)
+PERFIS_SERVIDOR = {"": "Sem acesso", "superadmin": "Superadministrador", "admin_empresa": "Administrador da empresa",
+                   "supervisor": "Supervisor de segurança", "analista": "Analista", "auditor": "Auditor",
+                   "leitura": "Somente leitura"}
+
+
+def _perfil(papel: str, perfil: str | None) -> str:
+    if papel == "operador":
+        return ""                                   # operadores usam a operação da Central, não o painel
+    if perfil is None:
+        return "superadmin" if papel == "admin" else ""
+    if perfil not in PERFIS_SERVIDOR:
+        raise HTTPException(400, "Perfil nos servidores desconhecido")
+    return perfil
 
 
 class EnderecoOperadoresIn(BaseModel):
@@ -282,7 +300,8 @@ def criar_app(central: Central) -> FastAPI:
         sid = request.cookies.get(COOKIE)
         if not sid:
             raise HTTPException(401, "Entre com usuário e senha")
-        u = banco.um("SELECT u.id, u.usuario, u.nome, u.papel, u.trocar_senha, u.mfa_ativo FROM sessoes s "
+        u = banco.um("SELECT u.id, u.usuario, u.nome, u.papel, u.trocar_senha, u.mfa_ativo, u.perfil_servidores "
+                     "FROM sessoes s "
                      "JOIN usuarios u ON u.id = s.usuario_id WHERE s.id = %s AND s.expira > now() AND u.ativo",
                      (hashlib.sha256(sid.encode()).hexdigest(),))
         if not u:
@@ -960,11 +979,15 @@ def criar_app(central: Central) -> FastAPI:
         return [_linha(r) | {"instalacoes": [str(i) for i in r["instalacoes"]] if r["instalacoes"] is not None
                              else None}
                 for r in banco.todos("SELECT id, usuario, nome, papel, ativo, criado, ultimo_login, instalacoes, "
-                                     "permissoes, mfa_ativo FROM usuarios ORDER BY usuario")]
+                                     "permissoes, mfa_ativo, perfil_servidores FROM usuarios ORDER BY usuario")]
 
     @app.get("/api/usuarios/permissoes")
     def usuarios_permissoes(_=Depends(admin)):
         return PERMISSOES
+
+    @app.get("/api/usuarios/perfis-servidor")
+    def usuarios_perfis_servidor(_=Depends(admin)):
+        return PERFIS_SERVIDOR
 
     @app.post("/api/usuarios")
     def criar_usuario(body: UsuarioIn, request: Request, u=Depends(admin)):
@@ -975,16 +998,18 @@ def criar_app(central: Central) -> FastAPI:
             raise HTTPException(409, "Já existe um usuário com esse nome")
         inst = _instalacoes(body.instalacoes) if body.papel == "operador" else None
         perms = _permissoes(body.permissoes) if body.papel == "operador" else []
-        r = banco.um("INSERT INTO usuarios (usuario, nome, senha, papel, instalacoes, permissoes) "
-                     "VALUES (%s,%s,%s,%s,%s::uuid[],%s) RETURNING id",
-                     (body.usuario, body.nome, hash_senha(body.senha), body.papel, inst, perms))
+        perfil = _perfil(body.papel, body.perfil_servidores)
+        r = banco.um("INSERT INTO usuarios (usuario, nome, senha, papel, instalacoes, permissoes, perfil_servidores) "
+                     "VALUES (%s,%s,%s,%s,%s::uuid[],%s,%s) RETURNING id",
+                     (body.usuario, body.nome, hash_senha(body.senha), body.papel, inst, perms, perfil))
         central.operacao(u["usuario"], "usuário criado", body.usuario,
-                         {"papel": body.papel, "instalacoes": inst, "permissoes": perms}, ip_de(request))
+                         {"papel": body.papel, "instalacoes": inst, "permissoes": perms, "perfil_servidores": perfil},
+                         ip_de(request))
         return {"id": r["id"]}
 
     @app.put("/api/usuarios/{uid}")
     def alterar_usuario(uid: int, body: UsuarioAlt, request: Request, u=Depends(admin)):
-        alvo = banco.um("SELECT id, usuario, papel, ativo FROM usuarios WHERE id = %s", (uid,))
+        alvo = banco.um("SELECT id, usuario, papel, ativo, perfil_servidores FROM usuarios WHERE id = %s", (uid,))
         if not alvo:
             raise HTTPException(404, "Usuário não encontrado")
         tira_admin = (body.papel == "leitura" or body.ativo is False) and alvo["papel"] == "admin"
@@ -1011,13 +1036,20 @@ def criar_app(central: Central) -> FastAPI:
                            (_instalacoes(body.instalacoes), uid))
         if body.permissoes is not None:
             banco.executar("UPDATE usuarios SET permissoes = %s WHERE id = %s", (_permissoes(body.permissoes), uid))
+        novo_papel = body.papel or alvo["papel"]
+        perfil = alvo["perfil_servidores"]
+        if body.perfil_servidores is not None or novo_papel == "operador":
+            perfil = _perfil(novo_papel, body.perfil_servidores if body.perfil_servidores is not None else perfil)
+            banco.executar("UPDATE usuarios SET perfil_servidores = %s WHERE id = %s", (perfil, uid))
         detalhes = {k: (v if not isinstance(v, list) else [str(x) for x in v])
                     for k, v in body.model_dump().items() if v is not None and k != "senha"}
         # Operador desativado, com outra senha, outro papel ou menos acesso: o vídeo já aberto nos servidores para
         # na próxima conferência (até 30 s; servidor fora do ar recebe a revogação quando voltar)
-        if alvo["papel"] in ("operador", "admin") and (
+        # D7: o mesmo vale para quem abre o painel dos servidores (o usuário local dele é desativado lá)
+        if (alvo["papel"] in ("operador", "admin") or alvo["perfil_servidores"]) and (
                 body.ativo is False or body.senha is not None or (body.papel and body.papel != alvo["papel"])
-                or body.instalacoes is not None or body.permissoes is not None):
+                or body.instalacoes is not None or body.permissoes is not None
+                or perfil != alvo["perfil_servidores"]):
             detalhes["credenciais_revogadas"] = central.operadores.revogar(alvo["usuario"], u["usuario"])
         central.operacao(u["usuario"], "usuário alterado", alvo["usuario"],
                          detalhes | ({"senha": "trocada"} if body.senha else {}), ip_de(request))
@@ -1119,6 +1151,29 @@ def criar_app(central: Central) -> FastAPI:
         central.operacao(u["usuario"], "configuração reenviada", r["nome"], None, ip_de(request))
         return {"enviados": n, "online": central.online(str(uid))}
 
+    # ------------------------------------------------------------------ painel do servidor pela Central (D7)
+    @app.post("/api/servidores/{uid}/painel")
+    def abrir_painel(uid: uuid.UUID, request: Request, u=Depends(usuario_atual)):
+        """Credencial curta e de uso único para abrir o painel do servidor com o perfil do usuário."""
+        if not u["perfil_servidores"]:
+            raise HTTPException(403, "Seu usuário não tem acesso ao painel dos servidores (peça a um administrador)")
+        srv = banco.um("SELECT uid, nome, revogado, inventario, origem, endereco_operadores FROM servidores "
+                       "WHERE uid = %s", (uid,))
+        if not srv or srv["revogado"]:
+            raise HTTPException(404, "Servidor não encontrado")
+        base, sha, motivo = central.operadores.endereco(dict(srv))
+        if not base:
+            raise HTTPException(409, f"Não há como chegar ao painel deste servidor: {motivo}")
+        agora = time.time()
+        token = central.operadores.assinar({"v": 1, "tipo": "painel", "srv": str(uid), "usr": u["usuario"],
+                                            "nome": u["nome"] or u["usuario"], "perfil": u["perfil_servidores"],
+                                            "iat": int(agora), "exp": int(agora) + 120, "jti": str(uuid.uuid4())})
+        central.operacao(u["usuario"], "painel do servidor aberto", srv["nome"],
+                         {"servidor": str(uid), "perfil": u["perfil_servidores"]}, ip_de(request))
+        return {"url": f"{base}/static/central-entrar.html#{token}", "sha256": sha, "perfil": u["perfil_servidores"],
+                "perfil_nome": PERFIS_SERVIDOR.get(u["perfil_servidores"], u["perfil_servidores"]),
+                "online": central.online(str(uid))}
+
     # ------------------------------------------------------------------ atualização em lote (D7)
     from .atualizacoes import ErroAtualizacao
 
@@ -1140,6 +1195,7 @@ def criar_app(central: Central) -> FastAPI:
 
     @app.post("/api/atualizacoes/pacotes")
     async def atualizacoes_enviar(request: Request, u=Depends(admin)):
+        import anyio
         from starlette.concurrency import run_in_threadpool
 
         from .atualizacoes import MAX_PACOTE
@@ -1147,12 +1203,12 @@ def criar_app(central: Central) -> FastAPI:
         tmp = central.atualizacoes.novo_envio()
         total = 0
         try:
-            with open(tmp, "wb") as f:
+            async with await anyio.open_file(tmp, "wb") as f:
                 async for parte in request.stream():
                     total += len(parte)
                     if total > MAX_PACOTE:
                         raise HTTPException(413, "Pacote grande demais")
-                    f.write(parte)
+                    await f.write(parte)
             r = await run_in_threadpool(central.atualizacoes.receber, tmp, u["usuario"])
         except ErroAtualizacao as e:
             _erro_atu(e)
@@ -1276,7 +1332,8 @@ def garantir_admin(central: Central) -> str | None:
     if central.banco.um("SELECT 1 AS x FROM usuarios LIMIT 1"):
         return None
     senha = config.SENHA_ADMIN or secrets.token_urlsafe(12)
-    central.banco.executar("INSERT INTO usuarios (usuario, nome, senha, papel, trocar_senha) VALUES "
-                           "('admin', 'Administrador', %s, 'admin', %s)", (hash_senha(senha), not config.SENHA_ADMIN))
+    central.banco.executar("INSERT INTO usuarios (usuario, nome, senha, papel, trocar_senha, perfil_servidores) VALUES "
+                           "('admin', 'Administrador', %s, 'admin', %s, 'superadmin')",
+                           (hash_senha(senha), not config.SENHA_ADMIN))
     central.operacao("", "administrador inicial criado", "admin")
     return None if config.SENHA_ADMIN else senha

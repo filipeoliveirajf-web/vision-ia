@@ -147,6 +147,7 @@ def executar(tipo: str, dados: dict) -> tuple[bool, str, dict]:
             return True, f"{len(r['resultados'])} resultado(s)", r
         if tipo == "credenciais.revogar":
             r = credencial_central.revogar(dados.get("usuario", ""), dados.get("ate"))
+            r["acesso_local_desativado"] = credencial_central.desativar_locais(r["usuario"])   # D7: painel
             return True, f"credenciais de {r['usuario']} revogadas", r
     except (ErroBusca, credencial_central.CredencialInvalida) as e:
         return False, str(e), {}

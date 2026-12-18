@@ -704,7 +704,7 @@ def iniciar(stop: threading.Event) -> None:
 
 
 # ------------------------------------------------------------------ API local (Manutenção → Central)
-from fastapi import APIRouter, HTTPException  # noqa: E402
+from fastapi import APIRouter, HTTPException, Request  # noqa: E402
 from pydantic import BaseModel, Field  # noqa: E402
 
 from .acesso import need  # noqa: E402
@@ -737,6 +737,30 @@ def api_registrar(body: RegistroIn, ctx=need("settings.manage")):
     if _stop_servidor is not None:
         iniciar(_stop_servidor)
     return r
+
+
+class EntrarIn(BaseModel):
+    credencial: str = Field(min_length=10, max_length=8000)
+
+
+@router.post("/api/central/entrar")
+def api_entrar_pela_central(body: EntrarIn, request: Request):
+    """D7: usuário da Central abre o painel deste servidor com o perfil que a Central definiu (credencial assinada,
+    curta e de uso único). Sem credencial válida, nada: a tela de login de sempre continua."""
+    from fastapi.responses import JSONResponse
+
+    from . import auditoria, auth, credencial_central
+
+    ip = request.client.host if request.client else ""
+    try:
+        user, sessao = credencial_central.entrar_painel(body.credencial, ip, request.headers.get("user-agent", ""))
+    except credencial_central.CredencialInvalida as e:
+        auditoria.log_action({"username": "(Central)"}, "login_central_recusado", "", {"motivo": str(e)}, ok=False, ip=ip)
+        raise HTTPException(401, f"Credencial da Central recusada ({e}). Abra o painel de novo pela Central.") from None
+    resp = JSONResponse({"username": user["username"], "role": user["role"]})
+    resp.set_cookie(auth.COOKIE, sessao, httponly=True, samesite="strict", max_age=credencial_central.PAINEL_SESSAO,
+                    secure=request.url.scheme == "https")
+    return resp
 
 
 @router.delete("/api/central")

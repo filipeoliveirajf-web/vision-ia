@@ -413,23 +413,34 @@ async function telaServidor(uid) {
   const periodo = h('div', { class: 'vc-filtros' }, h('span', { class: 'muted' }, 'Período:'),
     [[1, '1 hora'], [24, '24 horas'], [168, '7 dias'], [720, '30 dias']].map(([v, t]) =>
       h('button', { class: v === horasGrafico ? 'on' : '', onclick: () => { horasGrafico = v; navegar(); } }, t)));
-  const acoes = eAdmin() && h('div', { class: 'vc-acoes' },
-    !s.revogado && h('button', { onclick: async () => {
+  const abrirPainel = async botao => {
+    const janela = window.open('', '_blank');   // aberta no clique (o navegador não bloqueia)
+    botao.disabled = true;
+    try {
+      const r = await api(`/api/servidores/${uid}/painel`, { method: 'POST' });
+      if (janela) { janela.opener = null; janela.location.href = r.url; } else location.href = r.url;
+      aviso(`Abrindo o painel como ${r.perfil_nome.toLowerCase()}${r.online ? '' : ' (o servidor aparece fora do ar para a Central)'}`);
+    } catch (e) { if (janela) janela.close(); aviso(e.message, 'danger'); }
+    botao.disabled = false;
+  };
+  const painel = !s.revogado && EU.perfil_servidores && h('button', { class: 'primary', onclick: e => abrirPainel(e.currentTarget) }, 'Abrir painel do servidor');
+  const acoes = (eAdmin() || painel) && h('div', { class: 'vc-acoes' }, painel || null,
+    eAdmin() && !s.revogado && h('button', { onclick: async () => {
       try { const r = await api(`/api/servidores/${uid}/comandos`, { method: 'POST', body: { tipo: 'inventario' } });
         aviso(r.online ? 'Pedido enviado ao servidor' : 'Servidor fora do ar: o pedido vai quando ele voltar'); navegar(); } catch (e) { aviso(e.message, 'alta'); }
     } }, 'Atualizar inventário'),
-    !s.revogado && h('button', { onclick: () => {
+    eAdmin() && !s.revogado && h('button', { onclick: () => {
       const sel = h('select', {}, insts.map(i => h('option', { value: i.uid, selected: i.uid === s.instalacao_uid }, i.nome)));
       modal('Mover para outra instalação', h('div', { class: 'vc-form' }, h('label', {}, 'Instalação', sel), h('div', { class: 'vc-acoes' },
         h('button', { class: 'primary', onclick: async () => {
           try { await api(`/api/servidores/${uid}`, { method: 'PUT', body: { instalacao_uid: sel.value } }); fecharModal(); aviso('Servidor movido'); navegar(); } catch (e) { aviso(e.message, 'alta'); }
         } }, 'Mover'), h('button', { onclick: fecharModal }, 'Cancelar'))));
     } }, 'Mover'),
-    !s.revogado && h('button', { class: 'danger', onclick: async () => {
+    eAdmin() && !s.revogado && h('button', { class: 'danger', onclick: async () => {
       if (!confirm('Revogar o certificado deste servidor? Ele desconecta na hora e só volta com um novo código de registro. O monitoramento local continua funcionando.')) return;
       try { await api(`/api/servidores/${uid}/revogar`, { method: 'POST' }); aviso('Certificado revogado'); navegar(); } catch (e) { aviso(e.message, 'alta'); }
     } }, 'Revogar certificado'),
-    s.revogado && h('button', { class: 'danger', onclick: async () => {
+    eAdmin() && s.revogado && h('button', { class: 'danger', onclick: async () => {
       if (!confirm('Remover o servidor e todo o histórico de métricas dele da Central?')) return;
       try { await api(`/api/servidores/${uid}`, { method: 'DELETE' }); aviso('Servidor removido'); location.hash = '#/servidores'; } catch (e) { aviso(e.message, 'alta'); }
     } }, 'Remover da Central'));
@@ -958,7 +969,8 @@ async function telaAnaliticos() {
 
 // ---------------- usuários
 async function telaUsuarios() {
-  const [lista, insts, perms, seg] = await Promise.all([api('/api/usuarios'), api('/api/instalacoes'), api('/api/usuarios/permissoes'), api('/api/seguranca')]);
+  const [lista, insts, perms, seg, perfis] = await Promise.all([api('/api/usuarios'), api('/api/instalacoes'), api('/api/usuarios/permissoes'),
+    api('/api/seguranca'), api('/api/usuarios/perfis-servidor')]);
   const exige = papel => papel !== 'operador' || seg.politica.mfa_operadores;
   const duasEtapas = u => u.mfa_ativo ? h('span', { class: 'badge ok' }, 'ativa')
     : exige(u.papel) ? h('span', { class: 'badge warn', title: 'Cadastra no próximo acesso' }, 'pendente') : h('span', { class: 'muted' }, 'não exigida');
@@ -986,12 +998,24 @@ async function telaUsuarios() {
       h('label', { class: 'op-check' }, todas, 'Todas as instalações (inclusive as criadas depois)'), listaInst,
       h('div', { class: 'muted' }, 'Pode, além de assistir ao vivo:'),
       h('div', { class: 'op-checks' }, Object.entries(perms).map(([, t], n) => h('label', { class: 'op-check' }, caixasPerm[n], t))));
-    const ajustar = () => { blocoOp.classList.toggle('hidden', papel.value !== 'operador'); listaInst.classList.toggle('hidden', todas.checked); };
+    const perfil = h('select', {}, Object.entries(perfis).map(([v, t]) => h('option', { value: v,
+      selected: v === (novo ? '' : (u.perfil_servidores || '')) }, t)));
+    const blocoPainel = h('fieldset', { class: 'op-campos' }, h('legend', {}, 'Painel dos servidores'),
+      h('label', {}, 'Perfil ao abrir o painel de um servidor pela Central', perfil),
+      h('div', { class: 'muted' }, 'Entra no painel do servidor sem senha própria, com este perfil, e fica registrado na auditoria de lá. ',
+        'Bloquear ou mudar o perfil aqui desativa o acesso em todos os servidores.'));
+    let papelAntes = papel.value;
+    const ajustar = () => {
+      blocoOp.classList.toggle('hidden', papel.value !== 'operador'); listaInst.classList.toggle('hidden', todas.checked);
+      blocoPainel.classList.toggle('hidden', papel.value === 'operador');
+      if (novo && papel.value !== papelAntes) perfil.value = papel.value === 'admin' ? 'superadmin' : '';
+      papelAntes = papel.value;
+    };
     papel.onchange = ajustar; todas.onchange = ajustar; ajustar();
     const botao = h('button', { class: 'primary', type: 'submit' }, novo ? 'Criar' : 'Salvar');
     const f = h('form', { class: 'vc-form' }, novo && campo('Usuário', usuario), campo('Nome', nome),
       campo(novo ? 'Senha (10+ caracteres, letras e números)' : 'Nova senha (deixe em branco para manter)', senha),
-      campo('Permissão', papel), ativo && campo('Situação', ativo), blocoOp,
+      campo('Permissão', papel), ativo && campo('Situação', ativo), blocoOp, blocoPainel,
       !novo && u.mfa_ativo && h('div', { class: 'vc-linha-acao' }, h('span', { class: 'muted' }, 'Verificação em duas etapas ativa. Perdeu o celular?'),
         h('button', { type: 'button', onclick: () => zerar(u) }, 'Zerar verificação')),
       h('div', { class: 'vc-acoes' }, botao, h('button', { type: 'button', onclick: fecharModal }, 'Cancelar')), erro);
@@ -1007,6 +1031,7 @@ async function telaUsuarios() {
         else if (todas.checked) corpo.todas_instalacoes = true;
         else corpo.instalacoes = marcadas;
       }
+      if (papel.value !== 'operador') corpo.perfil_servidores = perfil.value;
       if (senha.value) corpo.senha = senha.value;
       if (ativo) corpo.ativo = ativo.value === '1';
       botao.disabled = true;
@@ -1019,8 +1044,8 @@ async function telaUsuarios() {
     modal(novo ? 'Novo usuário' : `Alterar ${u.usuario}`, f);
   };
   const acessoTexto = u => {
-    if (u.papel === 'admin') return 'tudo';
-    if (u.papel !== 'operador') return '—';
+    if (u.papel !== 'operador') return u.perfil_servidores ? h('span', {}, 'painel dos servidores',
+      h('div', { class: 'muted' }, (perfis[u.perfil_servidores] || u.perfil_servidores).toLowerCase())) : '—';
     const onde = u.instalacoes === null ? 'todas as instalações' : u.instalacoes.map(i => nomeInst.get(i) || '?').join(', ') || 'nenhuma instalação';
     const pode = ['ao vivo', ...(u.permissoes || []).map(p => (perms[p] || p).toLowerCase())].join(', ');
     return h('span', {}, onde, h('div', { class: 'muted' }, pode));
@@ -1028,12 +1053,13 @@ async function telaUsuarios() {
   return h('div', { class: 'vc-pagina' },
     h('div', { class: 'toolbar' }, h('h2', {}, plural(lista.length, 'usuário', 'usuários')), h('button', { class: 'primary', onclick: () => editar(null) }, 'Novo usuário')),
     h('div', { class: 'card' }, h('div', { class: 'table-wrap' }, h('table', {},
-      h('thead', {}, h('tr', {}, h('th', {}, 'Usuário'), h('th', {}, 'Nome'), h('th', {}, 'Permissão'), h('th', {}, 'Operação'), h('th', {}, 'Duas etapas'), h('th', {}, 'Situação'), h('th', {}, 'Último acesso'), h('th', {}, ''))),
+      h('thead', {}, h('tr', {}, h('th', {}, 'Usuário'), h('th', {}, 'Nome'), h('th', {}, 'Permissão'), h('th', {}, 'Acesso'), h('th', {}, 'Duas etapas'), h('th', {}, 'Situação'), h('th', {}, 'Último acesso'), h('th', {}, ''))),
       h('tbody', {}, lista.map(u => h('tr', {}, h('td', {}, u.usuario), h('td', {}, u.nome || '—'),
         h('td', {}, PAPEL_NOME[u.papel] || u.papel), h('td', {}, acessoTexto(u)), h('td', {}, duasEtapas(u)),
         h('td', {}, u.ativo ? h('span', { class: 'badge ok' }, 'ativo') : h('span', { class: 'badge danger' }, 'bloqueado')),
         h('td', { class: 'muted' }, quando(u.ultimo_login)), h('td', {}, h('button', { onclick: () => editar(u) }, 'Alterar')))))))),
     h('p', { class: 'muted' }, 'Operadores entram nesta mesma página e veem só a operação (ao vivo, busca e gravações) das instalações escolhidas. ',
+      'Administradores e usuários de leitura podem abrir o painel de cada servidor com o perfil escolhido (botão Abrir painel, em Servidores). ',
       'Alterar, bloquear ou trocar a senha de um operador corta o vídeo que ele estiver assistindo em até 30 segundos.'));
 }
 

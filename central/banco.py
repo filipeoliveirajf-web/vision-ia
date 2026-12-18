@@ -396,6 +396,11 @@ MIGRACOES: list[str] = [
         PRIMARY KEY (implantacao_id, servidor_uid)
     );
     """,
+    # 9 — D7: perfil com que cada usuário da Central abre o painel dos servidores ('' = sem acesso)
+    """
+    ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS perfil_servidores TEXT NOT NULL DEFAULT '';
+    UPDATE usuarios SET perfil_servidores = 'superadmin' WHERE papel = 'admin' AND perfil_servidores = '';
+    """,
 ]
 
 # Tabelas particionadas por mês (retenção em config: RETENCAO_*_DIAS)
