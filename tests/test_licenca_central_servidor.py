@@ -32,7 +32,7 @@ def ambiente(app_client, license_key):
     licenca.CENTRAL_FILE.unlink(missing_ok=True)
     licenca.LICENSE_FILE.unlink(missing_ok=True)   # cada teste decide se o servidor tem licença própria
     central = Ed25519PrivateKey.generate()
-    lic = licenca_central(license_key, central)
+    lic = licenca_central(license_key, central, cameras=1000)   # a pasta de dados da sessão já tem câmeras
     meu = {"servidor": server.identity()["uid"], "instalacao": licenca.installation_id()}
     yield types.SimpleNamespace(central=central, lic=lic, meu=meu, fornecedor=license_key)
     for f in (licenca.LICENSE_FILE, licenca.CENTRAL_FILE):
@@ -48,9 +48,9 @@ def _pacote(amb, **kw):
 
 
 def test_cota_valida_vira_a_licenca_do_servidor(ambiente):
-    from app import db, licenca
+    from app import licenca
 
-    usadas = (db.one("SELECT COUNT(*) AS n FROM cameras") or {"n": 0})["n"]
+    usadas = licenca.cameras_na_licenca()
     r = licenca.aplicar_cota(_pacote(ambiente, cameras=usadas + 1, cameras_ia=4))
     assert r["seq"] == 1 and r["status"] == "ativa"
     st = licenca.state(force=True)
@@ -137,7 +137,7 @@ def test_cadeia_adulterada_e_recusada(ambiente):
     # cota de outro servidor, acima da licença de central e com módulo que ela não tem
     recusa({"licenca_central": ambiente.lic, "cota": cota(ambiente.central, ambiente.lic, str(uuid.uuid4()),
                                                           ambiente.meu["instalacao"])}, "outro servidor")
-    recusa(_pacote(ambiente, cameras=21), "acima da licença")
+    recusa(_pacote(ambiente, cameras=1001), "acima da licença")
     recusa(_pacote(ambiente, modulos={"CORE": {"vencimento": "2099-12-31"}, "FLOW": {"vencimento": "2099-12-31"}}),
            "fora da licença")
     # licença de instalação no lugar da licença de central

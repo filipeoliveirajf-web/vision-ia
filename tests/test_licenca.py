@@ -38,12 +38,19 @@ def test_modules_and_expiry(app_client, license_key):
 
 
 def test_camera_limit(app_client, license_key):
-    from app import db
+    from app import licenca
 
-    used = db.one("SELECT COUNT(*) AS n FROM cameras")["n"]
+    base = None
+    if licenca.cameras_na_licenca() == 0:     # rodando sozinho: limite 0 seria "sem limite"
+        r = app_client.post("/api/cameras", json={"name": "base", "main_url": "rtsp://192.0.2.49/x", "record": False})
+        assert r.status_code == 200, r.text
+        base = r.json()["id"]
+    used = licenca.cameras_na_licenca()
     assert _install(app_client, make_license(license_key, {"CORE": None}, cameras=used)).status_code == 200
     r = app_client.post("/api/cameras", json={"name": "excedente", "main_url": "rtsp://192.0.2.50/x", "record": False})
     assert r.status_code == 402
+    if base:
+        app_client.delete(f"/api/cameras/{base}")
 
 
 def test_ai_camera_limit(app_client, license_key):
