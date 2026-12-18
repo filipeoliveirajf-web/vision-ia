@@ -540,7 +540,7 @@ jobs:
           [IO.File]::WriteAllBytes($f, $exp.Content)
           $codec = & 'C:\Program Files\Vision IA\ffmpeg\ffprobe.exe' -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 $f
           if ($codec -ne 'h264') { throw "Exportação não saiu em H.264 ($codec)" }
-          $ss = [math]::Max(0, [math]::Floor($seg.end - $seg.start) - 40)   # só os últimos ~40 s do trecho
+          $ss = [math]::Max(0, [math]::Floor($seg.end - $seg.start) - 60)   # perto do fim, longe da parte ainda não gravada no disco (trecho aberto)
           $c = Invoke-WebRequest "$base/media/recordings/$($seg.path)?h264=1&ss=$ss" -WebSession $s -TimeoutSec 180
           if ($c.StatusCode -ne 200 -or $c.RawContentLength -lt 20000) { throw 'Versão compatível (H.264) do trecho falhou' }
           Write-Host "Versão compatível: $($c.RawContentLength) bytes"
