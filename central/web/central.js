@@ -235,6 +235,7 @@ const TELAS = {
   operacoes: { titulo: 'Auditoria', sub: 'Quem fez o quê nos servidores e na Central', render: () => { auditoriaOrigem = 'central'; return telaAuditoria(); }, oculta: true, atualizar: false },
   licenciamento: { titulo: 'Licenciamento', sub: 'Licença de central e a cota de cada servidor', render: telaLicenciamento },
   usuarios: { titulo: 'Usuários', sub: 'Quem pode entrar na Central', render: telaUsuarios, admin: true },
+  seguranca: { titulo: 'Segurança', sub: 'Verificação em duas etapas e backup cifrado da Central', render: telaSeguranca, admin: true, atualizar: false },
   config: { titulo: 'Configurações', sub: 'Nome, endereço e certificados da Central', render: telaConfig },
   // operação (D6): o operador só vê estas; o administrador vê também
   aovivo: { titulo: 'Ao vivo', sub: 'Câmeras das instalações que você acompanha, direto do local', render: telaAoVivo, op: true, atualizar: false },
@@ -955,7 +956,14 @@ async function telaAnaliticos() {
 
 // ---------------- usuários
 async function telaUsuarios() {
-  const [lista, insts, perms] = await Promise.all([api('/api/usuarios'), api('/api/instalacoes'), api('/api/usuarios/permissoes')]);
+  const [lista, insts, perms, seg] = await Promise.all([api('/api/usuarios'), api('/api/instalacoes'), api('/api/usuarios/permissoes'), api('/api/seguranca')]);
+  const exige = papel => papel !== 'operador' || seg.politica.mfa_operadores;
+  const duasEtapas = u => u.mfa_ativo ? h('span', { class: 'badge ok' }, 'ativa')
+    : exige(u.papel) ? h('span', { class: 'badge warn', title: 'Cadastra no próximo acesso' }, 'pendente') : h('span', { class: 'muted' }, 'não exigida');
+  const zerar = async u => {
+    if (!confirm(`Zerar a verificação em duas etapas de ${u.usuario}? As sessões dele caem e ele cadastra o celular de novo no próximo acesso.`)) return;
+    try { await api(`/api/usuarios/${u.id}/mfa/zerar`, { method: 'POST' }); fecharModal(); aviso('Verificação zerada'); navegar(); } catch (err) { aviso(err.message, 'danger'); }
+  };
   const nomeInst = new Map(insts.map(i => [i.uid, i.nome]));
   // Formulário de usuário: o operador tem instalações e permissões (o administrador vê tudo; o "só leitura" não opera)
   const editar = u => {
@@ -982,6 +990,8 @@ async function telaUsuarios() {
     const f = h('form', { class: 'vc-form' }, novo && campo('Usuário', usuario), campo('Nome', nome),
       campo(novo ? 'Senha (10+ caracteres, letras e números)' : 'Nova senha (deixe em branco para manter)', senha),
       campo('Permissão', papel), ativo && campo('Situação', ativo), blocoOp,
+      !novo && u.mfa_ativo && h('div', { class: 'vc-linha-acao' }, h('span', { class: 'muted' }, 'Verificação em duas etapas ativa. Perdeu o celular?'),
+        h('button', { type: 'button', onclick: () => zerar(u) }, 'Zerar verificação')),
       h('div', { class: 'vc-acoes' }, botao, h('button', { type: 'button', onclick: fecharModal }, 'Cancelar')), erro);
     f.addEventListener('submit', async e => {
       e.preventDefault();
@@ -1016,13 +1026,118 @@ async function telaUsuarios() {
   return h('div', { class: 'vc-pagina' },
     h('div', { class: 'toolbar' }, h('h2', {}, plural(lista.length, 'usuário', 'usuários')), h('button', { class: 'primary', onclick: () => editar(null) }, 'Novo usuário')),
     h('div', { class: 'card' }, h('div', { class: 'table-wrap' }, h('table', {},
-      h('thead', {}, h('tr', {}, h('th', {}, 'Usuário'), h('th', {}, 'Nome'), h('th', {}, 'Permissão'), h('th', {}, 'Operação'), h('th', {}, 'Situação'), h('th', {}, 'Último acesso'), h('th', {}, ''))),
+      h('thead', {}, h('tr', {}, h('th', {}, 'Usuário'), h('th', {}, 'Nome'), h('th', {}, 'Permissão'), h('th', {}, 'Operação'), h('th', {}, 'Duas etapas'), h('th', {}, 'Situação'), h('th', {}, 'Último acesso'), h('th', {}, ''))),
       h('tbody', {}, lista.map(u => h('tr', {}, h('td', {}, u.usuario), h('td', {}, u.nome || '—'),
-        h('td', {}, PAPEL_NOME[u.papel] || u.papel), h('td', {}, acessoTexto(u)),
+        h('td', {}, PAPEL_NOME[u.papel] || u.papel), h('td', {}, acessoTexto(u)), h('td', {}, duasEtapas(u)),
         h('td', {}, u.ativo ? h('span', { class: 'badge ok' }, 'ativo') : h('span', { class: 'badge danger' }, 'bloqueado')),
         h('td', { class: 'muted' }, quando(u.ultimo_login)), h('td', {}, h('button', { onclick: () => editar(u) }, 'Alterar')))))))),
     h('p', { class: 'muted' }, 'Operadores entram nesta mesma página e veem só a operação (ao vivo, busca e gravações) das instalações escolhidas. ',
       'Alterar, bloquear ou trocar a senha de um operador corta o vídeo que ele estiver assistindo em até 30 segundos.'));
+}
+
+// ---------------- segurança (D7): verificação em duas etapas e backup cifrado
+function tamanho(b) {
+  if (b >= 1 << 30) return `${(b / (1 << 30)).toFixed(1)} GB`;
+  if (b >= 1 << 20) return `${(b / (1 << 20)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(b / 1024))} KB`;
+}
+
+async function telaSeguranca() {
+  const s = await api('/api/seguranca');
+  const b = s.backup;
+
+  // verificação em duas etapas
+  const opMfa = h('input', { type: 'checkbox', checked: s.politica.mfa_operadores });
+  opMfa.onchange = async () => {
+    try { await api('/api/seguranca/politica', { method: 'PUT', body: { mfa_operadores: opMfa.checked } }); aviso('Política salva'); navegar(); }
+    catch (err) { aviso(err.message, 'danger'); opMfa.checked = !opMfa.checked; }
+  };
+  const cartaoMfa = h('div', { class: 'card' }, h('h3', {}, 'Verificação em duas etapas'),
+    h('p', { class: 'muted' }, 'Além da senha, quem entra na Central digita um código do aplicativo autenticador do celular. ',
+      'Administradores e usuários de somente leitura sempre precisam dela.'),
+    h('label', { class: 'op-check' }, opMfa, 'Exigir também dos operadores'),
+    s.sem_mfa.length
+      ? h('p', {}, h('span', { class: 'badge warn' }, `${s.sem_mfa.length} pendente${s.sem_mfa.length > 1 ? 's' : ''}`), ' ',
+        'Cadastram no próximo acesso: ', s.sem_mfa.map(u => `${u.usuario} (${(PAPEL_NOME[u.papel] || u.papel).toLowerCase()})`).join(', '), '.')
+      : h('p', {}, h('span', { class: 'badge ok' }, 'todos com verificação'), ' Ninguém que precisa dela está sem.'),
+    h('p', { class: 'muted' }, 'Quem perder o celular entra com um código de recuperação, ou um administrador zera a verificação em Usuários.'));
+
+  // configuração do backup
+  const erro = h('p', { class: 'error' });
+  const ativo = h('input', { type: 'checkbox', checked: b.ativo });
+  const hora = h('input', { type: 'time', value: b.hora, required: true });
+  const manter = h('input', { type: 'number', min: 1, max: 365, value: b.manter, required: true });
+  const pasta = h('input', { value: b.pasta, maxlength: 260, placeholder: b.pasta_efetiva });
+  const senha = h('input', { type: 'password', minlength: 12, autocomplete: 'new-password', required: !b.senha_definida,
+    placeholder: b.senha_definida ? 'deixe em branco para manter a atual' : 'pelo menos 12 caracteres' });
+  const senha2 = h('input', { type: 'password', minlength: 12, autocomplete: 'new-password', required: !b.senha_definida });
+  const salvar = h('button', { class: 'primary', type: 'submit' }, 'Salvar');
+  const form = h('form', { class: 'vc-form' },
+    h('label', { class: 'op-check' }, ativo, 'Backup automático todos os dias'),
+    h('div', { class: 'vc-linha' }, h('label', {}, 'Horário', hora), h('label', {}, 'Guardar os últimos', manter)),
+    h('label', {}, 'Pasta (vazia: a padrão da Central)', pasta),
+    h('label', {}, b.senha_definida ? 'Nova senha do backup' : 'Senha do backup', senha),
+    h('label', {}, 'Repita a senha', senha2),
+    h('p', { class: 'muted' }, 'Sem a senha, ninguém lê o backup, nem você: anote-a num lugar seguro, fora deste computador. ',
+      'Ela é pedida para restaurar a Central em outra máquina.'),
+    h('div', { class: 'vc-acoes' }, salvar), erro);
+  form.addEventListener('submit', async e => {
+    e.preventDefault(); erro.textContent = '';
+    if (senha.value !== senha2.value) { erro.textContent = 'As duas senhas não são iguais'; return; }
+    salvar.disabled = true;
+    try {
+      await api('/api/seguranca/backup', { method: 'PUT', body: { ativo: ativo.checked, hora: hora.value, manter: Number(manter.value),
+        pasta: pasta.value, senha: senha.value ? senha.value : null } });
+      aviso('Backup configurado'); navegar();
+    } catch (err) { erro.textContent = err.message; } finally { salvar.disabled = false; }
+  });
+
+  const agora = h('button', { class: 'primary', disabled: !b.senha_definida || b.em_andamento }, b.em_andamento ? 'Backup em andamento…' : 'Fazer backup agora');
+  agora.onclick = async () => {
+    agora.disabled = true; agora.textContent = 'Fazendo o backup…';
+    try { const r = await api('/api/seguranca/backup', { method: 'POST' }); aviso(`Backup feito: ${r.nome}`); }
+    catch (err) { aviso(err.message, 'danger'); }
+    navegar();
+  };
+  const ult = b.ultimo || {};
+  const situacao = b.problema
+    ? h('p', {}, h('span', { class: 'badge warn' }, 'atenção'), ' ', b.problema)
+    : h('p', {}, h('span', { class: 'badge ok' }, 'em dia'), ` Último backup ${ha(ult.ts)} (${tamanho(ult.tamanho || 0)}, ${ult.duracao_s ?? '?'} s).`);
+
+  const testar = async (nome, botao) => {
+    botao.disabled = true; botao.textContent = 'Testando…';
+    try {
+      const r = await api(`/api/seguranca/backup/${encodeURIComponent(nome)}/testar`, { method: 'POST', body: {} });
+      aviso(r.ok ? 'Restauração testada: tudo voltou' : 'O teste de restauração encontrou problemas', r.ok ? '' : 'danger');
+    } catch (err) { aviso(err.message, 'danger'); }
+    navegar();
+  };
+  const t = b.teste || {};
+  const cartaoTeste = t.nome && h('div', { class: 'card' }, h('h3', {}, 'Último teste de restauração'),
+    h('p', {}, h('span', { class: `badge ${t.ok ? 'ok' : 'danger'}` }, t.ok ? 'passou' : 'falhou'), ` ${t.nome}, ${ha(t.ts)}`),
+    h('ul', { class: 'vc-etapas' }, (t.etapas || []).map(e => h('li', {}, h('span', { class: `badge ${e.ok ? 'ok' : 'danger'}` }, e.ok ? 'ok' : 'falhou'), ' ', e.etapa,
+      e.detalhe ? h('span', { class: 'muted' }, ` — ${e.detalhe}`) : null))));
+
+  const arquivos = b.arquivos.length
+    ? h('div', { class: 'table-wrap' }, h('table', {},
+      h('thead', {}, h('tr', {}, h('th', {}, 'Arquivo'), h('th', {}, 'Tamanho'), h('th', {}, 'Feito'), h('th', {}, ''))),
+      h('tbody', {}, b.arquivos.map(a => {
+        const bt = h('button', { class: 'vc-mini' }, 'Testar restauração');
+        bt.onclick = () => testar(a.nome, bt);
+        return h('tr', {}, h('td', {}, h('code', {}, a.nome)), h('td', {}, tamanho(a.tamanho)), h('td', { class: 'muted' }, quando(a.ts)),
+          h('td', {}, bt, ' ', h('a', { class: 'vc-mini button', href: `/api/seguranca/backup/${encodeURIComponent(a.nome)}`, download: a.nome }, 'Baixar')));
+      }))))
+    : h('p', { class: 'empty' }, b.senha_definida ? 'Nenhum backup nesta pasta ainda.' : 'Defina a senha do backup para começar.');
+
+  return h('div', { class: 'vc-pagina' }, cartaoMfa,
+    h('div', { class: 'card' }, h('div', { class: 'toolbar' }, h('h3', {}, 'Backup cifrado da Central'), agora), situacao,
+      h('p', { class: 'muted' }, 'Guarda o banco inteiro da Central, a autoridade certificadora (que identifica os servidores) e as chaves, ',
+        `cifrados com a senha do backup. Pasta: ${b.pasta_efetiva}.`), form),
+    h('div', { class: 'card' }, h('h3', {}, 'Arquivos de backup'), arquivos,
+      h('p', { class: 'muted' }, 'O teste restaura o backup num banco temporário, confere as linhas de cada tabela e apaga o banco de teste. ',
+        'Para restaurar de verdade (em outra máquina, por exemplo): instale a Central e use o atalho ',
+        h('strong', {}, 'Restaurar backup da Vision IA Central'), ' do menu Iniciar (ele para o serviço, pede o arquivo e a senha do backup e inicia de novo).')),
+    cartaoTeste);
 }
 
 // ---------------- licenciamento (D5)
@@ -1718,12 +1833,17 @@ async function telaGravacoes() {
 
 // ------------------------------------------------------------------ entrada
 function mostrar(id) {
-  for (const x of ['login', 'troca', 'shell']) $('#' + x).classList.toggle('hidden', x !== id);
+  for (const x of ['login', 'troca', 'mfa', 'shell']) $('#' + x).classList.toggle('hidden', x !== id);
 }
 function mostrarLogin() {
   if (aoSair) { try { aoSair(); } catch { /* tela já fechada */ } aoSair = null; }
   fecharVideo(); acessoOp.limpar();
-  EU = null; clearInterval(atualizador); mostrar('login'); $('#login-form [name=usuario]').focus(); }
+  EU = null; clearInterval(atualizador); pedirCodigo(false); mostrar('login'); $('#login-form [name=usuario]').focus(); }
+function pedirCodigo(sim) {
+  $('#login-codigo').classList.toggle('hidden', !sim);
+  $('#login-codigo-info').classList.toggle('hidden', !sim);
+  if (!sim) $('#login-form [name=codigo]').value = '';
+}
 
 async function carregarEu() {
   EU = await api('/api/eu');
@@ -1739,6 +1859,7 @@ async function carregarEu() {
 async function iniciar() {
   try { await carregarEu(); } catch { mostrarLogin(); return; }
   if (EU.trocar_senha) { mostrar('troca'); return; }
+  if (EU.mfa_pendente) { cadastrarMfa(); return; }
   mostrar('shell');
   navegar();
 }
@@ -1747,8 +1868,44 @@ $('#login-form').addEventListener('submit', async e => {
   e.preventDefault();
   const d = Object.fromEntries(new FormData(e.target).entries());
   $('#login-error').textContent = '';
-  try { await api('/api/login', { method: 'POST', body: d }); e.target.reset(); iniciar(); } catch (err) { $('#login-error').textContent = err.message; }
+  try {
+    const r = await api('/api/login', { method: 'POST', body: d });
+    if (r.mfa_codigo) {   // senha certa: falta o código do celular
+      pedirCodigo(true); $('#login-form [name=codigo]').focus(); return;
+    }
+    e.target.reset(); pedirCodigo(false); iniciar();
+  } catch (err) {
+    $('#login-error').textContent = err.message;
+    if (!$('#login-codigo').classList.contains('hidden')) $('#login-form [name=codigo]').select();
+  }
 });
+
+// Verificação em duas etapas: cadastro obrigatório antes de qualquer tela
+async function cadastrarMfa() {
+  mostrar('mfa');
+  $('#mfa-cadastro').classList.remove('hidden'); $('#mfa-codigos').classList.add('hidden');
+  $('#mfa-error').textContent = ''; $('#mfa-form [name=codigo]').value = '';
+  try {
+    const r = await api('/api/eu/mfa/inicio', { method: 'POST' });
+    $('#mfa-qr').innerHTML = r.qr_svg;   // SVG gerado pela própria Central
+    $('#mfa-qr svg')?.setAttribute('aria-label', 'QR code para o aplicativo autenticador');
+    $('#mfa-segredo').textContent = r.segredo.match(/.{1,4}/g).join(' ');
+    $('#mfa-form [name=codigo]').focus();
+  } catch (err) { $('#mfa-error').textContent = err.message; }
+}
+$('#mfa-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  if ($('#mfa-cadastro').classList.contains('hidden')) return;
+  $('#mfa-error').textContent = '';
+  try {
+    const r = await api('/api/eu/mfa/ativar', { method: 'POST', body: { codigo: $('#mfa-form [name=codigo]').value } });
+    $('#mfa-lista').replaceChildren(...r.codigos_recuperacao.map(c => h('li', {}, h('code', {}, c))));
+    $('#mfa-cadastro').classList.add('hidden'); $('#mfa-codigos').classList.remove('hidden');
+    $('#mfa-continuar').focus();
+  } catch (err) { $('#mfa-error').textContent = err.message; $('#mfa-form [name=codigo]').select(); }
+});
+$('#mfa-continuar').addEventListener('click', () => { $('#mfa-lista').replaceChildren(); iniciar(); });
+$('#mfa-sair').addEventListener('click', async () => { try { await api('/api/logout', { method: 'POST' }); } catch { /* já saiu */ } mostrarLogin(); });
 
 $('#troca-form').addEventListener('submit', async e => {
   e.preventDefault();

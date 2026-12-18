@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from apoio_central import (ROOT, AgenteSimulado, _csr, _esperar, _porta_livre, _token, central, cweb,  # noqa: F401
+from apoio_central import (ROOT, AgenteSimulado, entrar, _csr, _esperar, _porta_livre, _token, central, cweb,  # noqa: F401
                            instalacao, postgres)
 from conftest import ADMIN, login
 
@@ -207,7 +207,7 @@ def test_api_painel_instalacoes_servidores_e_permissoes(central, instalacao, cwe
     # usuário de leitura: vê, não altera
     assert cweb.post("/api/usuarios", json={"usuario": "leitor", "senha": "curta", "papel": "leitura"}).status_code == 400
     assert cweb.post("/api/usuarios", json={"usuario": "leitor", "senha": "LeituraTeste2026", "papel": "leitura"}).status_code == 200
-    r = cweb.post("/api/login", json={"usuario": "leitor", "senha": "LeituraTeste2026"})
+    r = entrar(cweb, "leitor", "LeituraTeste2026")
     assert r.status_code == 200
     assert cweb.get("/api/servidores").status_code == 200
     assert cweb.post("/api/instalacoes", json={"nome": "x"}).status_code == 403

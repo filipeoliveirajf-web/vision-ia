@@ -79,6 +79,9 @@ class Central:
         from .operadores import Operadores
 
         self.operadores = Operadores(self)
+        from .seguranca import Seguranca
+
+        self.seguranca = Seguranca(self)
 
     # ------------------------------------------------------------------ configuração
     def config(self, chave: str, padrao: str = "") -> str:
@@ -528,6 +531,10 @@ def iniciar_lacos(central: Central, parar: threading.Event) -> list[threading.Th
                 central.licencas.vigiar()
             except Exception:  # noqa: BLE001
                 log.exception("vigia das licenças")
+            try:
+                central.seguranca.vigiar()   # backup automático no horário (em outra thread)
+            except Exception:  # noqa: BLE001
+                log.exception("agenda do backup")
 
     def manut():
         proxima = 0.0

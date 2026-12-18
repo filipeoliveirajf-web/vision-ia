@@ -1154,6 +1154,18 @@ namespace VisionIA
                     await v.Run("document.querySelector('#login-form [name=usuario]').value=" + Js(user) +
                                 ";document.querySelector('#login-form [name=senha]').value=" + Js(pass) +
                                 ";document.querySelector('#login-form button').click();");
+                    // D7: verificação em duas etapas (o código vem do "celular" da CI)
+                    var pediu = "false";
+                    for (var i = 0; i < 10 && pediu != "true"; i++)
+                    {
+                        await Task.Delay(500);
+                        pediu = await v.Run("!document.querySelector('#login-codigo').classList.contains('hidden')");
+                    }
+                    say("pediu o codigo: " + pediu);
+                    if (pediu == "true")
+                        await v.Run("document.querySelector('#login-form [name=codigo]').value=" +
+                                    Js(System.Environment.GetEnvironmentVariable("VISIONIA_TESTE_CODIGO") ?? "") +
+                                    ";document.querySelector('#login-form button').click();");
                     await Task.Delay(6000);
                     say("entrou: " + await v.Run("!document.querySelector('#shell').classList.contains('hidden')"));
                     say("menu: " + await v.Run("[...document.querySelectorAll('#sidenav .nav-item')].map(x => x.textContent).join(', ')"));

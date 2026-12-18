@@ -9,3 +9,4 @@ cryptography>=43
 psycopg[binary]>=3.2
 grpcio>=1.86.1
 protobuf>=7.35.1
+qrcode>=7.4       # D7: QR code da verificação em duas etapas

@@ -18,7 +18,7 @@ import uuid
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from apoio_central import _csr, _token, central, cweb, instalacao, postgres  # noqa: F401
+from apoio_central import _csr, _token, central, cweb, entrar, instalacao, postgres  # noqa: F401
 from apoio_licenca import licenca_central
 from app.protocolo import cadeia_licenca as cadeia
 from central.distribuicao import Camera, Servidor, motivo_recusa
@@ -343,7 +343,7 @@ def test_api_licenciamento(central, lm, forn, instalacao, cweb):
     from fastapi.testclient import TestClient
 
     with TestClient(central["web"].criar_app(c), base_url="https://testserver") as op:
-        assert op.post("/api/login", json={"usuario": "oper-lic", "senha": "SenhaOper2026!"}).status_code == 200
+        assert entrar(op, "oper-lic", "SenhaOper2026!").status_code == 200
         assert op.get("/api/licenca").status_code == 200
         assert op.put(f"/api/licenca/cotas/{a}", json={"max_cameras": 1}).status_code == 403
         assert op.post("/api/licenca", json={"texto": "{}"}).status_code == 403

@@ -142,3 +142,18 @@ label.op-check { display: flex; flex-direction: row; align-items: center; gap: 8
   .op-lista { position: static; max-height: 40vh; }
   .op-grade.op-n9, .op-grade.op-n16 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* D7: verificação em duas etapas e segurança */
+.mfa-card { width: min(440px, 100%); }
+.mfa-qr { display: flex; justify-content: center; }
+.mfa-qr svg { width: 200px; height: 200px; background: #fff; border-radius: 8px; padding: 6px; }
+.mfa-lista { columns: 2; margin: 0; padding-left: 22px; font-size: 15px; }
+.mfa-lista code { letter-spacing: .04em; }
+#mfa-segredo { word-break: break-all; }
+.vc-linha { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.vc-linha-acao { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.vc-etapas { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+a.vc-mini.button { display: inline-block; padding: 3px 9px; font-size: 12px; background: var(--panel-2);
+  border: 1px solid var(--border-2); border-radius: 8px; text-decoration: none; color: var(--text); }
+a.vc-mini.button:hover { border-color: var(--accent); background: var(--panel-3); }
+@media (max-width: 560px) { .vc-linha { grid-template-columns: 1fr; } .mfa-lista { columns: 1; } }

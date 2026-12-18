@@ -21,6 +21,6 @@ Os textos completos estão na pasta "licencas" da instalação.
   usado como biblioteca Python sem modificações e pode ser substituído por outra versão na pasta
   python\Lib\site-packages; o código-fonte está em https://github.com/psycopg/psycopg.
 - gRPC (Apache 2.0), Protocol Buffers (BSD), cryptography (Apache 2.0 ou BSD),
-  FastAPI (MIT), Starlette (BSD), Uvicorn (BSD), Pydantic (MIT) e suas dependências.
+  FastAPI (MIT), Starlette (BSD), Uvicorn (BSD), Pydantic (MIT), qrcode (BSD), colorama (BSD) e suas dependências.
 
 O SOFTWARE É FORNECIDO "NO ESTADO EM QUE SE ENCONTRA", SEM GARANTIAS DE QUALQUER TIPO.

@@ -387,6 +387,7 @@ Section "Vision IA Central" SecMain
   CopyFiles /SILENT "$INSTDIR\${APP}.url" "$DESKTOP\${APP}.url"
   CreateShortcut "$SMPROGRAMS\${APP}\Reiniciar o serviço da ${APP}.lnk" "$INSTDIR\scripts\reiniciar_central.cmd" "" "$INSTDIR\vision-ia.ico"
   CreateShortcut "$SMPROGRAMS\${APP}\Nova senha do admin da ${APP}.lnk" "$INSTDIR\scripts\senha_admin_central.cmd" "" "$INSTDIR\vision-ia.ico"
+  CreateShortcut "$SMPROGRAMS\${APP}\Restaurar backup da ${APP}.lnk" "$INSTDIR\scripts\restaurar_backup_central.cmd" "" "$INSTDIR\vision-ia.ico"
   CreateShortcut "$SMPROGRAMS\${APP}\Diagnóstico da ${APP}.lnk" "$INSTDIR\scripts\diagnostico_central.cmd" "" "$INSTDIR\vision-ia.ico"
   CreateShortcut "$SMPROGRAMS\${APP}\Pasta de dados da ${APP}.lnk" "$DataDir"
   CreateShortcut "$SMPROGRAMS\${APP}\Desinstalar ${APP}.lnk" "$INSTDIR\Desinstalar.exe"

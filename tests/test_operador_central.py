@@ -21,7 +21,7 @@ import uuid
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from apoio_central import _csr, _token, central, cweb, instalacao, postgres  # noqa: F401
+from apoio_central import _csr, _token, central, cweb, entrar, instalacao, postgres  # noqa: F401
 
 SENHA = "Operacao2026ok"
 
@@ -93,7 +93,7 @@ def _entrar(central, usuario):
 
     tc = TestClient(central["web"].criar_app(central["central"]), base_url="https://testserver")
     tc.__enter__()
-    r = tc.post("/api/login", json={"usuario": usuario, "senha": SENHA})
+    r = entrar(tc, usuario, SENHA)
     assert r.status_code == 200, r.text
     return tc
 
@@ -174,7 +174,7 @@ def _entrar_admin(central):
 
     tc = TestClient(central["web"].criar_app(central["central"]), base_url="https://testserver")
     tc.__enter__()
-    assert tc.post("/api/login", json={"usuario": "admin", "senha": "CentralTeste2026"}).status_code == 200
+    assert entrar(tc, "admin", "CentralTeste2026").status_code == 200
     return tc
 
 

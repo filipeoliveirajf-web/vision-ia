@@ -7,8 +7,10 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import logging
 import logging.handlers
+import os
 import secrets
 import signal
 import sys
@@ -70,13 +72,46 @@ def montar():
     return central
 
 
+def _restaurar(arquivo: str) -> int:
+    """Restaura um backup cifrado sobre esta Central (banco e certificados). A Central precisa estar parada."""
+    import getpass
+    import socket
+    from pathlib import Path
+
+    from .seguranca import ErroBackup, restaurar
+
+    caminho = Path(arquivo.strip('"'))
+    if not caminho.is_file():
+        print(f"Arquivo não encontrado: {caminho}")
+        return 1
+    with contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", config.PORTA_WEB), timeout=2):
+        print("A Central está rodando: pare o serviço \"Vision IA Central\" antes de restaurar.")
+        return 1
+    senha = os.environ.get("VISIONIA_CENTRAL_SENHA_BACKUP") or getpass.getpass("Senha do backup: ")
+    try:
+        man = restaurar(caminho, senha, _dsn(), config.DIR / "certificados")
+    except ErroBackup as e:
+        print(f"Não restaurado: {e}")
+        return 1
+    finally:
+        parar_banco_local(so_se_iniciado_aqui=True)
+    logging.getLogger("central").warning("backup restaurado: %s (Central %s, versão %s)", caminho.name,
+                                         man.get("central"), man.get("versao"))
+    print(f"Backup restaurado: Central \"{man.get('central')}\", versão {man.get('versao')}, "
+          f"{sum(man.get('tabelas', {}).values())} linhas. Inicie o serviço.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="central")
     ap.add_argument("--migrar", action="store_true")
     ap.add_argument("--senha-admin", action="store_true")
+    ap.add_argument("--restaurar-backup", metavar="ARQUIVO", help="restaura um backup cifrado (com a Central parada)")
     args = ap.parse_args(argv)
     _logs()
     log = logging.getLogger("central")
+    if args.restaurar_backup:
+        return _restaurar(args.restaurar_backup)
     central = montar()
 
     if args.migrar:
@@ -88,7 +123,9 @@ def main(argv: list[str] | None = None) -> int:
         from .web import hash_senha
 
         senha = secrets.token_urlsafe(12)
-        if not central.banco.executar("UPDATE usuarios SET senha = %s, ativo = TRUE, trocar_senha = TRUE "
+        # zera também a verificação em duas etapas: é o caminho de quem perdeu a senha E o celular
+        if not central.banco.executar("UPDATE usuarios SET senha = %s, ativo = TRUE, trocar_senha = TRUE, "
+                                      "mfa_ativo = FALSE, mfa_segredo = NULL, mfa_passo = 0, mfa_recuperacao = '{}' "
                                       "WHERE usuario = 'admin'", (hash_senha(senha),)):
             print("usuário admin não existe")
             return 1

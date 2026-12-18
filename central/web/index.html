@@ -15,8 +15,36 @@
       <p class="muted">Central de Infraestrutura</p>
       <label>Usuário<input name="usuario" autocomplete="username" required></label>
       <label>Senha<input name="senha" type="password" autocomplete="current-password" required></label>
+      <label id="login-codigo" class="hidden">Código de verificação
+        <input name="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="20" placeholder="6 dígitos do aplicativo">
+      </label>
+      <p id="login-codigo-info" class="muted login-info hidden">Abra o aplicativo autenticador do celular e digite o código
+        da Central. Sem o celular, use um dos códigos de recuperação.</p>
       <button class="primary" type="submit">Entrar</button>
       <p id="login-error" class="error"></p>
+    </form>
+  </div>
+
+  <div id="mfa" class="login hidden">
+    <form id="mfa-form" class="card login-card mfa-card">
+      <div class="login-logo"><img class="login-logo-img" src="/static/img/logo.png" alt="Vision IA"></div>
+      <h3>Verificação em duas etapas</h3>
+      <div id="mfa-cadastro">
+        <p class="muted">A Central exige um código do celular além da senha. Instale um aplicativo autenticador
+          (Google Authenticator, Microsoft Authenticator ou Authy), leia o QR code abaixo e digite o código que aparecer.</p>
+        <div id="mfa-qr" class="mfa-qr"></div>
+        <p class="muted login-info">Sem câmera? Digite esta chave no aplicativo: <code id="mfa-segredo"></code></p>
+        <label>Código do aplicativo<input name="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000000"></label>
+        <button class="primary" type="submit">Ativar</button>
+      </div>
+      <div id="mfa-codigos" class="hidden">
+        <p>Pronto. Guarde estes <strong>códigos de recuperação</strong> num lugar seguro: cada um entra uma vez, caso
+          você perca o celular. Eles não aparecem de novo.</p>
+        <ol id="mfa-lista" class="mfa-lista"></ol>
+        <button class="primary" type="button" id="mfa-continuar">Já guardei os códigos</button>
+      </div>
+      <p id="mfa-error" class="error"></p>
+      <button class="ghost" type="button" id="mfa-sair">Sair</button>
     </form>
   </div>
 

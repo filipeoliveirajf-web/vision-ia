@@ -332,6 +332,13 @@ MIGRACOES: list[str] = [
     ALTER TABLE servidores ADD COLUMN IF NOT EXISTS endereco_operadores TEXT NOT NULL DEFAULT '';
     ALTER TABLE eventos ADD COLUMN IF NOT EXISTS foto TEXT NOT NULL DEFAULT '';
     """,
+    # 6 — D7: verificação em duas etapas dos usuários da Central (segredo cifrado, último passo usado, recuperação)
+    """
+    ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS mfa_segredo TEXT;
+    ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS mfa_ativo BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS mfa_passo BIGINT NOT NULL DEFAULT 0;
+    ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS mfa_recuperacao TEXT[] NOT NULL DEFAULT '{}';
+    """,
 ]
 
 # Tabelas particionadas por mês (retenção em config: RETENCAO_*_DIAS)

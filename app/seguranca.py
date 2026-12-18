@@ -9,13 +9,11 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import hmac
 import re
 import secrets
-import struct
 import threading
 import time
-from urllib.parse import quote, urlsplit, urlunsplit
+from urllib.parse import urlsplit, urlunsplit
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.hashes import SHA256
@@ -182,48 +180,19 @@ def password_problem(password: str, username: str = "") -> str | None:
 
 
 # ------------------------------------------------------------------ TOTP (autenticação em dois fatores)
-def new_totp_secret() -> str:
-    return base64.b32encode(secrets.token_bytes(20)).decode().rstrip("=")
+# Implementação em app/protocolo/totp.py (a mesma da Central)
+from .protocolo import totp as _totp
 
-
-def _hotp(secret: str, counter: int) -> str:
-    key = base64.b32decode(secret + "=" * (-len(secret) % 8), casefold=True)
-    h = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()
-    o = h[-1] & 0x0F
-    code = (struct.unpack(">I", h[o:o + 4])[0] & 0x7FFFFFFF) % 1_000_000
-    return f"{code:06d}"
-
-
-def totp(secret: str, at: float | None = None) -> str:
-    return _hotp(secret, int((at or time.time()) // 30))
+new_totp_secret = _totp.novo_segredo
+_hotp = _totp._hotp
+totp = _totp.codigo
+otpauth_uri = _totp.uri
+qr_svg = _totp.qr_svg
+new_recovery_codes = _totp.codigos_recuperacao
 
 
 def verify_totp(secret: str, code: str, window: int = 1) -> bool:
-    code = re.sub(r"\s", "", code or "")
-    if not secret or not re.fullmatch(r"\d{6}", code):
-        return False
-    step = int(time.time() // 30)
-    return any(hmac.compare_digest(_hotp(secret, step + i), code) for i in range(-window, window + 1))
-
-
-def otpauth_uri(secret: str, account: str, issuer: str = "Vision IA") -> str:
-    return f"otpauth://totp/{quote(issuer)}:{quote(account)}?secret={secret}&issuer={quote(issuer)}&digits=6&period=30"
-
-
-def qr_svg(text: str) -> str:
-    import io
-
-    import qrcode
-    import qrcode.image.svg
-
-    img = qrcode.make(text, image_factory=qrcode.image.svg.SvgPathImage, box_size=8, border=2)
-    buf = io.BytesIO()
-    img.save(buf)
-    return buf.getvalue().decode()
-
-
-def new_recovery_codes(n: int = 8) -> list[str]:
-    return [f"{secrets.token_hex(2)}-{secrets.token_hex(2)}-{secrets.token_hex(2)}" for _ in range(n)]
+    return _totp.confere(secret, code, window)
 
 
 def hash_code(code: str) -> str:

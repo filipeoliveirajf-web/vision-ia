@@ -86,6 +86,7 @@ class Limitador:
 class LoginIn(BaseModel):
     usuario: str
     senha: str
+    codigo: str = Field("", max_length=20)   # D7: código do aplicativo autenticador ou de recuperação
 
 
 class TrocaSenhaIn(BaseModel):
@@ -191,6 +192,26 @@ class BuscaFacesIn(BaseModel):
     ate: str = Field("", max_length=10)
 
 
+class CodigoMfaIn(BaseModel):
+    codigo: str = Field(max_length=20)
+
+
+class PoliticaIn(BaseModel):
+    mfa_operadores: bool
+
+
+class BackupConfigIn(BaseModel):
+    ativo: bool = True
+    hora: str = Field("02:30", max_length=5)
+    manter: int = Field(14, ge=1, le=365)
+    pasta: str = Field("", max_length=260)
+    senha: str | None = Field(None, max_length=200)     # None: mantém a atual
+
+
+class TesteBackupIn(BaseModel):
+    senha: str | None = Field(None, max_length=200)     # None: a senha guardada
+
+
 class ConfigIn(BaseModel):
     nome: str | None = Field(None, max_length=80)
     endereco_publico: str | None = Field(None, max_length=200)
@@ -223,6 +244,7 @@ def _linha(r: dict | None) -> dict | None:
 def criar_app(central: Central) -> FastAPI:
     app = FastAPI(title="Vision IA — Central de Infraestrutura", version=config.VERSAO, docs_url="/api/docs",
                   redoc_url=None, openapi_url="/api/openapi.json")
+    app.state.central = central
     limite_login = Limitador(8, 300)
     limite_registro = Limitador(20, 600)
     banco = central.banco
@@ -231,15 +253,23 @@ def criar_app(central: Central) -> FastAPI:
         return request.client.host if request.client else ""
 
     # ------------------------------------------------------------------ sessão
-    def sessao_atual(request: Request) -> dict:
+    def sessao_base(request: Request) -> dict:
+        """Qualquer sessão válida, inclusive a de quem ainda precisa cadastrar a verificação em duas etapas
+        (serve só para trocar a senha e fazer o cadastro)."""
         sid = request.cookies.get(COOKIE)
         if not sid:
             raise HTTPException(401, "Entre com usuário e senha")
-        u = banco.um("SELECT u.id, u.usuario, u.nome, u.papel, u.trocar_senha FROM sessoes s "
+        u = banco.um("SELECT u.id, u.usuario, u.nome, u.papel, u.trocar_senha, u.mfa_ativo FROM sessoes s "
                      "JOIN usuarios u ON u.id = s.usuario_id WHERE s.id = %s AND s.expira > now() AND u.ativo",
                      (hashlib.sha256(sid.encode()).hexdigest(),))
         if not u:
             raise HTTPException(401, "Sessão encerrada: entre de novo")
+        u["mfa_pendente"] = central.seguranca.exige(u["papel"]) and not u["mfa_ativo"]
+        return u
+
+    def sessao_atual(u=Depends(sessao_base)) -> dict:
+        if u["mfa_pendente"]:
+            raise HTTPException(403, "Ative a verificação em duas etapas para continuar")
         return u
 
     def usuario_atual(u=Depends(sessao_atual)) -> dict:
@@ -322,11 +352,23 @@ def criar_app(central: Central) -> FastAPI:
         chave = f"{ip}|{body.usuario.lower()}"
         if not limite_login.permitido(chave):
             raise HTTPException(429, "Tentativas demais: aguarde 5 minutos")
-        u = banco.um("SELECT id, usuario, senha, ativo FROM usuarios WHERE lower(usuario) = lower(%s)", (body.usuario,))
+        u = banco.um("SELECT id, usuario, senha, ativo, papel, mfa_ativo FROM usuarios WHERE lower(usuario) = lower(%s)",
+                     (body.usuario,))
         if not u or not u["ativo"] or not confere_senha(body.senha, u["senha"]):
             limite_login.falhou(chave)
             central.operacao(body.usuario[:40], "login recusado", "", None, ip)
             raise HTTPException(401, "Usuário ou senha incorretos")
+        if u["mfa_ativo"]:
+            if not body.codigo.strip():
+                return {"ok": False, "mfa_codigo": True}   # senha certa: falta o código do celular
+            tipo = central.seguranca.conferir(u["id"], body.codigo)
+            if not tipo:
+                limite_login.falhou(chave)
+                central.operacao(u["usuario"], "login recusado", "", {"motivo": "código de verificação"}, ip)
+                raise HTTPException(401, "Código de verificação incorreto ou já usado")
+            if tipo == "recuperacao":
+                central.operacao(u["usuario"], "login com código de recuperação", "",
+                                 {"restantes": central.seguranca.restantes(u["id"])}, ip)
         limite_login.limpar(chave)
         sid = secrets.token_urlsafe(32)
         banco.executar("INSERT INTO sessoes (id, usuario_id, expira, ip) VALUES (%s, %s, now() + %s * interval '1 hour', %s)",
@@ -334,7 +376,7 @@ def criar_app(central: Central) -> FastAPI:
         banco.executar("UPDATE usuarios SET ultimo_login = now() WHERE id = %s", (u["id"],))
         response.set_cookie(COOKIE, sid, max_age=SESSAO_H * 3600, httponly=True, secure=True, samesite="strict")
         central.operacao(u["usuario"], "login", "", None, ip)
-        return {"ok": True}
+        return {"ok": True, "cadastrar_mfa": central.seguranca.exige(u["papel"]) and not u["mfa_ativo"]}
 
     @app.post("/api/logout")
     def logout(request: Request, response: Response):
@@ -345,15 +387,37 @@ def criar_app(central: Central) -> FastAPI:
         return {"ok": True}
 
     @app.get("/api/eu")
-    def eu(u=Depends(sessao_atual)):
+    def eu(u=Depends(sessao_base)):
         extra = {}
-        if u["papel"] in ("operador", "admin"):
+        if u["papel"] in ("operador", "admin") and not u["mfa_pendente"]:
             _, perms = central.operadores.escopo(u)
             extra["permissoes"] = sorted(perms)
+        if u["mfa_ativo"]:
+            extra["mfa_recuperacao_restantes"] = central.seguranca.restantes(u["id"])
         return {**u, **extra, "central": central.nome(), "versao": config.VERSAO}
 
+    @app.post("/api/eu/mfa/inicio")
+    def mfa_inicio(u=Depends(sessao_base)):
+        """Novo segredo para o aplicativo autenticador. Quem já tem a verificação ativa precisa que um
+        administrador a zere antes (um ladrão de sessão não troca o celular de ninguém)."""
+        if u["mfa_ativo"]:
+            raise HTTPException(409, "A verificação em duas etapas já está ativa")
+        return central.seguranca.iniciar_cadastro(u["id"], u["usuario"])
+
+    @app.post("/api/eu/mfa/ativar")
+    def mfa_ativar(body: CodigoMfaIn, request: Request, u=Depends(sessao_base)):
+        if not limite_login.permitido(f"mfa|{u['id']}"):
+            raise HTTPException(429, "Tentativas demais: aguarde 5 minutos")
+        try:
+            codigos = central.seguranca.ativar(u["id"], body.codigo)
+        except ValueError as e:
+            limite_login.falhou(f"mfa|{u['id']}")
+            raise HTTPException(400, str(e)) from None
+        central.operacao(u["usuario"], "verificação em duas etapas ativada", u["usuario"], None, ip_de(request))
+        return {"ok": True, "codigos_recuperacao": codigos}
+
     @app.post("/api/eu/senha")
-    def trocar_senha(body: TrocaSenhaIn, request: Request, u=Depends(sessao_atual)):
+    def trocar_senha(body: TrocaSenhaIn, request: Request, u=Depends(sessao_base)):
         atual = banco.um("SELECT senha FROM usuarios WHERE id = %s", (u["id"],))
         if not atual or not confere_senha(body.atual, atual["senha"]):
             raise HTTPException(400, "Senha atual incorreta")
@@ -873,7 +937,7 @@ def criar_app(central: Central) -> FastAPI:
         return [_linha(r) | {"instalacoes": [str(i) for i in r["instalacoes"]] if r["instalacoes"] is not None
                              else None}
                 for r in banco.todos("SELECT id, usuario, nome, papel, ativo, criado, ultimo_login, instalacoes, "
-                                     "permissoes FROM usuarios ORDER BY usuario")]
+                                     "permissoes, mfa_ativo FROM usuarios ORDER BY usuario")]
 
     @app.get("/api/usuarios/permissoes")
     def usuarios_permissoes(_=Depends(admin)):
@@ -935,6 +999,71 @@ def criar_app(central: Central) -> FastAPI:
         central.operacao(u["usuario"], "usuário alterado", alvo["usuario"],
                          detalhes | ({"senha": "trocada"} if body.senha else {}), ip_de(request))
         return {"ok": True}
+
+    @app.post("/api/usuarios/{uid}/mfa/zerar")
+    def zerar_mfa(uid: int, request: Request, u=Depends(admin)):
+        """Perdeu o celular: a pessoa cadastra a verificação de novo no próximo acesso (as sessões dela caem)."""
+        alvo = banco.um("SELECT usuario FROM usuarios WHERE id = %s", (uid,))
+        if not alvo:
+            raise HTTPException(404, "Usuário não encontrado")
+        central.seguranca.zerar(uid)
+        central.operacao(u["usuario"], "verificação em duas etapas zerada", alvo["usuario"], None, ip_de(request))
+        return {"ok": True}
+
+    # ------------------------------------------------------------------ segurança (D7)
+    @app.get("/api/seguranca")
+    def seguranca_ver(_=Depends(admin)):
+        sem = banco.todos("SELECT usuario, papel FROM usuarios WHERE ativo AND NOT mfa_ativo ORDER BY usuario")
+        return {"politica": central.seguranca.politica(),
+                "sem_mfa": [r for r in sem if central.seguranca.exige(r["papel"])],
+                "backup": central.seguranca.situacao_backup()}
+
+    @app.put("/api/seguranca/politica")
+    def seguranca_politica(body: PoliticaIn, request: Request, u=Depends(admin)):
+        p = central.seguranca.salvar_politica(body.mfa_operadores)
+        central.operacao(u["usuario"], "política de segurança alterada", "", p, ip_de(request))
+        return p
+
+    @app.put("/api/seguranca/backup")
+    def seguranca_backup_config(body: BackupConfigIn, request: Request, u=Depends(admin)):
+        try:
+            r = central.seguranca.salvar_config_backup(body.ativo, body.hora, body.manter, body.pasta, body.senha)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+        central.operacao(u["usuario"], "backup da Central configurado", "",
+                         {"ativo": body.ativo, "hora": body.hora, "manter": body.manter, "pasta": body.pasta,
+                          "senha": "trocada" if body.senha is not None else "mantida"}, ip_de(request))
+        return r
+
+    @app.post("/api/seguranca/backup")
+    def seguranca_backup_agora(u=Depends(admin)):
+        from .seguranca import ErroBackup
+
+        try:
+            return central.seguranca.fazer_backup(f"manual por {u['usuario']}")
+        except ErroBackup as e:
+            raise HTTPException(400, str(e)) from None
+
+    @app.post("/api/seguranca/backup/{nome}/testar")
+    def seguranca_backup_testar(nome: str, body: TesteBackupIn, _=Depends(admin)):
+        from .seguranca import ErroBackup
+
+        try:
+            return central.seguranca.testar(nome, body.senha or None)
+        except FileNotFoundError:
+            raise HTTPException(404, "Backup não encontrado") from None
+        except (ValueError, ErroBackup) as e:
+            raise HTTPException(400, str(e)) from None
+
+    @app.get("/api/seguranca/backup/{nome}")
+    def seguranca_backup_baixar(nome: str, request: Request, u=Depends(admin)):
+        """O arquivo já é cifrado: pode ir para um disco externo ou outro local sem expor nada."""
+        try:
+            arq = central.seguranca.arquivo(nome)
+        except (ValueError, FileNotFoundError):
+            raise HTTPException(404, "Backup não encontrado") from None
+        central.operacao(u["usuario"], "backup da Central baixado", nome, None, ip_de(request))
+        return FileResponse(arq, filename=nome, media_type="application/octet-stream")
 
     # ------------------------------------------------------------------ operação (D6: operador multi-servidor)
     def _erro_op(e: ErroOperador):

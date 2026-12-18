@@ -1006,6 +1006,10 @@ jobs:
         with:
           name: instalador-windows
           path: dist
+      - uses: actions/checkout@v4
+        with:
+          path: src
+          sparse-checkout: .github/ci
       - name: Instalar a Central (silencioso)
         shell: pwsh
         run: |
@@ -1064,10 +1068,10 @@ jobs:
           $txt = Get-Content "$d\senha-inicial.txt" -Raw
           if ($txt -notmatch 'Senha:\s*(\S+)') { throw 'Sem a senha inicial' }
           $inicial = $Matches[1]
-          $s = New-Object Microsoft.PowerShell.Commands.WebRequestSession
-          Invoke-RestMethod "$c/api/login" -Method Post -WebSession $s -SkipCertificateCheck -ContentType 'application/json' `
-            -Body (@{ usuario = 'admin'; senha = $inicial } | ConvertTo-Json) | Out-Null
+          Import-Module "$env:GITHUB_WORKSPACE\src\.github\ci\Central.psm1"   # login com verificação em duas etapas (D7)
+          $s = Enter-Central 'admin' $inicial $c
           $eu = Invoke-RestMethod "$c/api/eu" -WebSession $s -SkipCertificateCheck
+          if (-not $eu.mfa_ativo) { throw 'O administrador entrou sem a verificação em duas etapas' }
           $eu | ConvertTo-Json | Out-Host
           if (-not $eu.trocar_senha) { throw 'O primeiro acesso devia pedir a troca da senha' }
           Invoke-RestMethod "$c/api/eu/senha" -Method Post -WebSession $s -SkipCertificateCheck -ContentType 'application/json' `
@@ -1105,9 +1109,8 @@ jobs:
             throw 'O mesmo código registrou duas vezes'
           } catch { if ($_.Exception.Message -eq 'O mesmo código registrou duas vezes') { throw } ; Write-Host "Segundo uso do código recusado: $($_.ErrorDetails.Message)" }
           $c = 'https://127.0.0.1:37500'
-          $cs = New-Object Microsoft.PowerShell.Commands.WebRequestSession
-          Invoke-RestMethod "$c/api/login" -Method Post -WebSession $cs -SkipCertificateCheck -ContentType 'application/json' `
-            -Body '{"usuario":"admin","senha":"CentralCI#2026x"}' | Out-Null
+          Import-Module "$env:GITHUB_WORKSPACE\src\.github\ci\Central.psm1"   # login com verificação em duas etapas (D7)
+          $cs = Enter-Central 'admin' 'CentralCI#2026x' $c
           $srv = $null
           foreach ($i in 1..60) {
             $lista = @(Invoke-RestMethod "$c/api/servidores" -WebSession $cs -SkipCertificateCheck)
@@ -1140,9 +1143,8 @@ jobs:
           Invoke-RestMethod "$base/api/cameras" -Method Post -WebSession $s -ContentType 'application/json' `
             -Body (@{ name = 'Entrada D6'; sector = 'Portaria'; main_url = $video; record = $false } | ConvertTo-Json) | Out-Null
           $c = 'https://127.0.0.1:37500'
-          $cs = New-Object Microsoft.PowerShell.Commands.WebRequestSession
-          Invoke-RestMethod "$c/api/login" -Method Post -WebSession $cs -SkipCertificateCheck -ContentType 'application/json' `
-            -Body '{"usuario":"admin","senha":"CentralCI#2026x"}' | Out-Null
+          Import-Module "$env:GITHUB_WORKSPACE\src\.github\ci\Central.psm1"   # login com verificação em duas etapas (D7)
+          $cs = Enter-Central 'admin' 'CentralCI#2026x' $c
           # as estações deste teste chegam ao servidor por 127.0.0.1
           Invoke-RestMethod "$c/api/servidores/$env:SERVIDOR/endereco-operadores" -Method Put -WebSession $cs -SkipCertificateCheck `
             -ContentType 'application/json' -Body '{"endereco":"127.0.0.1"}' | Out-Null
@@ -1164,14 +1166,17 @@ jobs:
           # O Cliente confere e fixa o certificado da Central, entra como operador e recebe o vídeo direto do servidor
           $exe = 'C:\Program Files\Vision IA\programa\VisionIA-Cliente.exe'
           $env:VISIONIA_CLIENTE_TESTE = '1'
+          Enter-Central 'op.ci' 'OperadorCI2026x' $c | Out-Null   # primeiro acesso: cadastra a verificação
           $env:VISIONIA_TESTE_USUARIO = 'op.ci'
           $env:VISIONIA_TESTE_SENHA = 'OperadorCI2026x'
+          $env:VISIONIA_TESTE_CODIGO = Get-CodigoCentral 'op.ci'    # o "celular" do operador
           $saida = 'C:\janela-central'
           $p = Start-Process -FilePath $exe -ArgumentList '--testar-janela', 'https://127.0.0.1:37500', '--saida', $saida -PassThru
           if (-not $p.WaitForExit(180000)) { Stop-Process -Id $p.Id -Force; throw 'Janela (Central) não terminou o teste' }
           Get-Content "$saida.txt" | Out-Host
           $txt = Get-Content "$saida.txt" -Raw
           if ($txt -notmatch "conexao: central https 37500 certificado $($info.tls_sha256.Substring(0, 16))") { throw 'Cliente não fixou o certificado da Central' }
+          if ($txt -notmatch 'pediu o codigo: true') { throw 'A Central não pediu o código de verificação ao operador' }
           if ($txt -notmatch 'entrou: true') { throw 'O operador não entrou na Central pelo Cliente' }
           if ($txt -notmatch 'menu: "?Ao vivo, Busca' -or $txt -match 'Painel global') { throw 'O operador devia ver só a operação' }
           if ($txt -notmatch 'video: true') { throw 'O vídeo do servidor do local não chegou à janela do Cliente' }
@@ -1220,9 +1225,8 @@ jobs:
           $ok = $false
           foreach ($i in 1..60) { try { if ((Invoke-RestMethod "$c/api/saude" -SkipCertificateCheck).ok) { $ok = $true; break } } catch { }; Start-Sleep 2 }
           if (-not $ok) { throw 'A Central não voltou' }
-          $cs = New-Object Microsoft.PowerShell.Commands.WebRequestSession
-          Invoke-RestMethod "$c/api/login" -Method Post -WebSession $cs -SkipCertificateCheck -ContentType 'application/json' `
-            -Body '{"usuario":"admin","senha":"CentralCI#2026x"}' | Out-Null
+          Import-Module "$env:GITHUB_WORKSPACE\src\.github\ci\Central.psm1"   # login com verificação em duas etapas (D7)
+          $cs = Enter-Central 'admin' 'CentralCI#2026x' $c
           $srv = $null
           foreach ($i in 1..60) {
             $srv = Invoke-RestMethod "$c/api/servidores/$env:SERVIDOR" -WebSession $cs -SkipCertificateCheck
@@ -1248,12 +1252,62 @@ jobs:
           $nova = $Matches[1]
           $c = 'https://127.0.0.1:37500'
           if (-not (Invoke-RestMethod "$c/api/saude" -SkipCertificateCheck).ok) { throw 'A Central caiu com o comando do console' }
-          $cs = New-Object Microsoft.PowerShell.Commands.WebRequestSession
-          Invoke-RestMethod "$c/api/login" -Method Post -WebSession $cs -SkipCertificateCheck -ContentType 'application/json' `
-            -Body (@{ usuario = 'admin'; senha = $nova } | ConvertTo-Json) | Out-Null
+          Import-Module "$env:GITHUB_WORKSPACE\src\.github\ci\Central.psm1"   # login com verificação em duas etapas (D7)
+          # o console zera também a verificação em duas etapas do admin: ele cadastra o celular de novo
+          $cs = Enter-Central 'admin' $nova $c
           Invoke-RestMethod "$c/api/eu/senha" -Method Post -WebSession $cs -SkipCertificateCheck -ContentType 'application/json' `
             -Body (@{ atual = $nova; nova = 'CentralCI#2026x' } | ConvertTo-Json) | Out-Null
           Write-Host 'OK: senha redefinida pelo console sem derrubar a Central'
+      - name: Backup cifrado da Central, teste de restauração e restauração pelo console (D7)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Import-Module "$env:GITHUB_WORKSPACE\src\.github\ci\Central.psm1"   # login com verificação em duas etapas (D7)
+          $c = 'https://127.0.0.1:37500'
+          $d = 'C:\ProgramData\Vision IA Central'
+          $cs = Enter-Central 'admin' 'CentralCI#2026x' $c
+          $pasta = 'C:\backups-central'
+          Invoke-RestMethod "$c/api/seguranca/backup" -Method Put -WebSession $cs -SkipCertificateCheck -ContentType 'application/json' `
+            -Body (@{ ativo = $true; hora = '03:00'; manter = 5; pasta = $pasta; senha = 'BackupDaCI#2026x' } | ConvertTo-Json) | Out-Null
+          Invoke-RestMethod "$c/api/instalacoes" -Method Post -WebSession $cs -SkipCertificateCheck -ContentType 'application/json' `
+            -Body (@{ nome = 'Criada antes do backup' } | ConvertTo-Json) | Out-Null
+          $b = Invoke-RestMethod "$c/api/seguranca/backup" -Method Post -WebSession $cs -SkipCertificateCheck
+          $b | ConvertTo-Json | Out-Host
+          $arq = Join-Path $pasta $b.nome
+          $bruto = [IO.File]::ReadAllBytes($arq)
+          if ([Text.Encoding]::ASCII.GetString($bruto, 0, 6) -ne "VCBK1`n") { throw 'O backup não está no formato cifrado' }
+          if ([Text.Encoding]::Latin1.GetString($bruto) -match 'PGDMP|Criada antes do backup|PRIVATE KEY') { throw 'O backup tem conteúdo legível' }
+          $t = Invoke-RestMethod "$c/api/seguranca/backup/$($b.nome)/testar" -Method Post -WebSession $cs -SkipCertificateCheck -ContentType 'application/json' -Body '{}'
+          $t.etapas | Format-Table | Out-String | Out-Host
+          if (-not $t.ok) { throw 'O teste de restauração do backup falhou no Windows' }
+          # depois do backup: uma instalação a mais, que a restauração tem de desfazer
+          Invoke-RestMethod "$c/api/instalacoes" -Method Post -WebSession $cs -SkipCertificateCheck -ContentType 'application/json' `
+            -Body (@{ nome = 'Criada depois do backup' } | ConvertTo-Json) | Out-Null
+          Stop-Service 'Vision IA Central'
+          $env:VISIONIA_CENTRAL_SENHA_BACKUP = 'BackupDaCI#2026x'
+          Push-Location 'C:\Program Files\Vision IA Central'
+          $out = & '.\python\python.exe' -m central --restaurar-backup $arq 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Pop-Location
+          Remove-Item Env:\VISIONIA_CENTRAL_SENHA_BACKUP
+          $out | Out-Host
+          if ($code -ne 0 -or $out -notmatch 'Backup restaurado') { throw "A restauração pelo console falhou (código $code)" }
+          if (-not (Get-ChildItem $d -Directory -Filter 'certificados.antes-*')) { throw 'A restauração não guardou os certificados anteriores' }
+          Start-Service 'Vision IA Central'
+          $ok = $false
+          foreach ($i in 1..60) { try { if ((Invoke-RestMethod "$c/api/saude" -SkipCertificateCheck).ok) { $ok = $true; break } } catch { }; Start-Sleep 2 }
+          if (-not $ok) { throw 'A Central não voltou depois da restauração' }
+          $cs = Enter-Central 'admin' 'CentralCI#2026x' $c
+          $nomes = @(Invoke-RestMethod "$c/api/instalacoes" -WebSession $cs -SkipCertificateCheck) | ForEach-Object { $_.nome }
+          if ($nomes -notcontains 'Criada antes do backup' -or $nomes -contains 'Criada depois do backup') { throw "Restauração não voltou ao estado do backup: $($nomes -join ', ')" }
+          $online = $null
+          foreach ($i in 1..60) {
+            $online = @(Invoke-RestMethod "$c/api/servidores" -WebSession $cs -SkipCertificateCheck) | Where-Object { $_.uid -eq $env:SERVIDOR -and $_.online }
+            if ($online) { break }
+            Start-Sleep 3
+          }
+          if (-not $online) { throw 'Depois da restauração o servidor não reconectou (certificados da AC)' }
+          Write-Host 'OK: backup cifrado, teste de restauração e restauração pelo console; o servidor reconectou sozinho'
       - name: Atualizar por cima (mantém banco, certificados e servidores) e desinstalar
         shell: pwsh
         run: |
@@ -1269,9 +1323,8 @@ jobs:
           if ((Get-FileHash "$d\banco.senha").Hash -ne $senhaBanco) { throw 'A atualização trocou a senha do banco' }
           if (Test-Path "$d\senha-inicial.txt") { throw 'A atualização criou outro administrador' }
           $c = 'https://127.0.0.1:37500'
-          $cs = New-Object Microsoft.PowerShell.Commands.WebRequestSession
-          Invoke-RestMethod "$c/api/login" -Method Post -WebSession $cs -SkipCertificateCheck -ContentType 'application/json' `
-            -Body '{"usuario":"admin","senha":"CentralCI#2026x"}' | Out-Null
+          Import-Module "$env:GITHUB_WORKSPACE\src\.github\ci\Central.psm1"   # login com verificação em duas etapas (D7)
+          $cs = Enter-Central 'admin' 'CentralCI#2026x' $c
           $online = $null
           foreach ($i in 1..60) {
             $online = @(Invoke-RestMethod "$c/api/servidores" -WebSession $cs -SkipCertificateCheck) | Where-Object { $_.uid -eq $env:SERVIDOR -and $_.online }

@@ -6,7 +6,8 @@ if errorlevel 1 (
   exit /b
 )
 title Vision IA Central - nova senha do admin
-echo Gera uma senha nova para o usuário admin da Central (reativa o usuário se estiver desativado).
+echo Gera uma senha nova para o usuário admin da Central (reativa o usuário se estiver desativado)
+echo e zera a verificação em duas etapas dele (o celular é cadastrado de novo no próximo acesso).
 echo A senha deve ser trocada no próximo acesso.
 echo.
 choice /c SN /m "Continuar"

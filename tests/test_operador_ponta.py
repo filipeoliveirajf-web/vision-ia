@@ -25,7 +25,7 @@ import httpx
 import pytest
 import websockets
 
-from apoio_central import _esperar, _porta_livre, central, postgres  # noqa: F401
+from apoio_central import _esperar, _porta_livre, central, entrar, postgres  # noqa: F401
 from test_ao_vivo_direto import _video
 from test_ia_rede import _http
 
@@ -131,7 +131,7 @@ def _entrar(central, usuario, senha=SENHA):
 
     tc = TestClient(central["web"].criar_app(central["central"]), base_url="https://testserver")
     tc.__enter__()
-    r = tc.post("/api/login", json={"usuario": usuario, "senha": senha})
+    r = entrar(tc, usuario, senha)
     assert r.status_code == 200, r.text
     return tc
 

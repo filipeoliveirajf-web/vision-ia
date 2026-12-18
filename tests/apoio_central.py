@@ -146,9 +146,34 @@ def cweb(central):
     from fastapi.testclient import TestClient
 
     with TestClient(central["web"].criar_app(central["central"]), base_url="https://testserver") as tc:
-        r = tc.post("/api/login", json={"usuario": "admin", "senha": "CentralTeste2026"})
+        r = entrar(tc, "admin", "CentralTeste2026")
         assert r.status_code == 200, r.text
         yield tc
+
+
+SEGREDOS_MFA: dict[str, str] = {}   # usuário -> segredo do aplicativo autenticador (D7)
+
+
+def entrar(tc, usuario: str, senha: str):
+    """Login na Central como uma pessoa faria: com o código do celular e, no primeiro acesso, o cadastro da
+    verificação em duas etapas (obrigatória). O mesmo código não vale duas vezes; nos testes, que entram várias
+    vezes no mesmo meio minuto, o último passo usado é zerado antes."""
+    from app.protocolo import totp
+
+    seg = SEGREDOS_MFA.get(usuario)
+    if seg:
+        tc.app.state.central.banco.executar("UPDATE usuarios SET mfa_passo = 0 WHERE lower(usuario) = lower(%s)",
+                                            (usuario,))
+    r = tc.post("/api/login", json={"usuario": usuario, "senha": senha, "codigo": totp.codigo(seg) if seg else ""})
+    if r.status_code == 200 and r.json().get("mfa_codigo"):
+        raise AssertionError(f"{usuario} tem verificação em duas etapas e o teste não tem o segredo")
+    if r.status_code == 200 and r.json().get("cadastrar_mfa"):
+        ini = tc.post("/api/eu/mfa/inicio")
+        assert ini.status_code == 200, ini.text
+        SEGREDOS_MFA[usuario] = ini.json()["segredo"]
+        a = tc.post("/api/eu/mfa/ativar", json={"codigo": totp.codigo(ini.json()["segredo"])})
+        assert a.status_code == 200, a.text
+    return r
 
 
 def _csr(uid: str):
