@@ -11,6 +11,8 @@
 //     [--saida arquivo.vlic] [--chave-publica chave_publica.pem]
 //     [--face-recursos DETECTION,VERIFICATION,...] [--face-cameras 32] [--face-cadastros 5000]
 //     (Vision Face: sem --face-recursos, todos os recursos; 0 = sem limite)
+//   Licença de central (Central de Infraestrutura, divide o total entre os servidores):
+//     --central VIC1-... (no lugar de --instalacao) [--servidores 0] [--tolerancia 30]
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -107,6 +109,11 @@ namespace VisionIALicencas
             if (y >= P) throw new ArgumentException("ponto inválido");
             var x = RecoverX(y, sign);
             return new[] { x, y, BigInteger.One, Mod(x * y) };
+        }
+
+        public static bool PontoValido(byte[] s)
+        {
+            try { Decompress(s); return true; } catch (Exception) { return false; }
         }
 
         static BigInteger FromLe(byte[] b)
@@ -229,15 +236,46 @@ namespace VisionIALicencas
         public static readonly string[] RecursosFace = { "DETECTION", "VERIFICATION", "IDENTIFICATION", "TRACKING", "ALERTS", "FORENSICS", "DATABASE" };
         public List<string> FaceRecursos;
         public int FaceCameras, FaceCadastros;
+        // Licença de central (código VIC1- no lugar do código da instalação): chave pública da Central e identificador
+        public string ChaveCentral = "", Central = "";
+        public int Servidores, Tolerancia = 30;
+        public bool EhCentral { get { return (Instalacao ?? "").Trim().StartsWith("VIC1-", StringComparison.Ordinal); } }
 
         public static bool CodigoValido(string c) { return Regex.IsMatch(c ?? "", "^VIA-[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$"); }
 
-        public static string NovoId()
+        public static string NovoId(string prefixo = "LIC-")
         {
             var b = new byte[5];
             using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(b);
-            return "LIC-" + string.Concat(b.Select(x => x.ToString("X2")));
+            return prefixo + string.Concat(b.Select(x => x.ToString("X2")));
         }
+
+        // Código da Central: "VIC1-" + chave pública Ed25519 (32 bytes) em base64url, igual a app/protocolo/cadeia_licenca.py
+        public static byte[] LerCodigoCentral(string c)
+        {
+            c = (c ?? "").Trim();
+            if (!Regex.IsMatch(c, "^VIC1-[A-Za-z0-9_-]{43}$"))
+                throw new InvalidDataException("Código da Central inválido: copie o código inteiro (VIC1-...) da tela Licenciamento da Central");
+            byte[] pub;
+            try { pub = Convert.FromBase64String(c.Substring(5).Replace('-', '+').Replace('_', '/') + "="); }
+            catch (FormatException) { throw new InvalidDataException("Código da Central inválido"); }
+            if (pub.Length != 32 || !Ed25519.PontoValido(pub)) throw new InvalidDataException("Código da Central inválido");
+            return pub;
+        }
+
+        public static string B64Url(byte[] b) { return Convert.ToBase64String(b).TrimEnd('=').Replace('+', '-').Replace('/', '_'); }
+
+        public static string IdCentral(byte[] pub)
+        {
+            using (var sha = SHA256.Create())
+            {
+                var h = string.Concat(sha.ComputeHash(pub).Take(6).Select(x => x.ToString("X2")));
+                return "VIC-" + h.Substring(0, 4) + "-" + h.Substring(4, 4) + "-" + h.Substring(8, 4);
+            }
+        }
+
+        // Para o nome do arquivo e o histórico: o identificador curto da Central ou o código da instalação
+        public string Destino { get { return EhCentral ? Central : Instalacao; } }
 
         // Mesmo formato do Python: json.dumps(ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         public static string Str(string s)
@@ -267,6 +305,24 @@ namespace VisionIALicencas
         {
             var mods = Mods.OrderBy(m => m, StringComparer.Ordinal)
                 .Select(m => Str(m) + ":{" + (m == "FACE" ? Face() : "") + "\"vencimento\":" + Str(Vencimento) + "}");
+            var inv = CultureInfo.InvariantCulture;
+            if (EhCentral)   // vision-ia-licenca-central/1 (chaves em ordem alfabética, como sort_keys=True)
+                return "{\"central\":" + Str(Central)
+                    + ",\"chave_central\":" + Str(ChaveCentral)
+                    + ",\"cliente\":{\"documento\":" + Str(Documento) + ",\"nome\":" + Str(Cliente) + "}"
+                    + ",\"emitida\":" + Str(Emitida)
+                    + ",\"id\":" + Str(Id)
+                    + ",\"max_cameras\":" + Cameras.ToString(inv)
+                    + ",\"max_cameras_ia\":" + CamerasIA.ToString(inv)
+                    + ",\"max_empresas\":" + Empresas.ToString(inv)
+                    + ",\"max_servidores\":" + Servidores.ToString(inv)
+                    + ",\"max_usuarios\":" + Usuarios.ToString(inv)
+                    + ",\"modulos\":{" + string.Join(",", mods) + "}"
+                    + ",\"observacoes\":" + Str(Observacoes)
+                    + ",\"plano\":" + Str(Plano)
+                    + ",\"tipo\":\"central\""
+                    + ",\"tolerancia_dias\":" + Tolerancia.ToString(inv)
+                    + ",\"vencimento\":" + Str(Vencimento) + "}";
             // Chaves em ordem alfabética (ordinal), como sort_keys=True
             return "{\"cliente\":{\"documento\":" + Str(Documento) + ",\"nome\":" + Str(Cliente) + "}"
                 + ",\"emitida\":" + Str(Emitida)
@@ -294,8 +350,21 @@ namespace VisionIALicencas
 
         public void Validar()
         {
-            Instalacao = (Instalacao ?? "").Trim().ToUpperInvariant();
-            if (!CodigoValido(Instalacao)) throw new InvalidDataException("Código da instalação inválido (formato VIA-XXXX-XXXX-XXXX)");
+            if (EhCentral)
+            {
+                var pub = LerCodigoCentral(Instalacao);
+                ChaveCentral = B64Url(pub);
+                Central = IdCentral(pub);
+                Instalacao = "VIC1-" + ChaveCentral;
+                if (Servidores < 0) throw new InvalidDataException("Número de servidores inválido (0 = sem limite)");
+                if (Tolerancia < 1 || Tolerancia > 365) throw new InvalidDataException("Dias sem a Central: de 1 a 365");
+            }
+            else
+            {
+                Instalacao = (Instalacao ?? "").Trim().ToUpperInvariant();
+                if (!CodigoValido(Instalacao))
+                    throw new InvalidDataException("Código inválido: o da instalação é VIA-XXXX-XXXX-XXXX; o da Central começa com VIC1-");
+            }
             if (string.IsNullOrWhiteSpace(Cliente)) throw new InvalidDataException("Informe o nome do cliente");
             Cliente = Cliente.Trim();
             Documento = (Documento ?? "").Trim();
@@ -327,13 +396,14 @@ namespace VisionIALicencas
             if (chavePublicaEsperada != null && !pub.SequenceEqual(chavePublicaEsperada))
                 throw new InvalidDataException("Esta chave privada não corresponde à chave pública do Vision IA. "
                     + "As licenças geradas com ela seriam recusadas pelo sistema.");
-            if (string.IsNullOrEmpty(Id)) Id = NovoId();
+            if (string.IsNullOrEmpty(Id)) Id = NovoId(EhCentral ? "LCC-" : "LIC-");
             Emitida = DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
             var dados = Canonico();
             var msg = new UTF8Encoding(false).GetBytes(dados);
             var sig = Ed25519.Sign(seed, msg);
             if (!Ed25519.Verify(pub, msg, sig)) throw new InvalidOperationException("Falha ao conferir a assinatura gerada");
-            return "{\n \"formato\": \"vision-ia-licenca/1\",\n \"dados\": " + dados + ",\n \"assinatura\": \""
+            var formato = EhCentral ? "vision-ia-licenca-central/1" : "vision-ia-licenca/1";
+            return "{\n \"formato\": \"" + formato + "\",\n \"dados\": " + dados + ",\n \"assinatura\": \""
                 + Convert.ToBase64String(sig) + "\"\n}\n";
         }
     }
@@ -342,7 +412,8 @@ namespace VisionIALicencas
     public static class Historico
     {
         public static readonly string[] Colunas = { "emitida", "cliente", "documento", "instalacao", "plano", "modulos", "cameras",
-            "cameras_ia", "usuarios", "empresas", "vencimento", "licenca", "arquivo", "observacoes" };
+            "cameras_ia", "usuarios", "empresas", "vencimento", "licenca", "arquivo", "observacoes", "servidores", "tolerancia_dias" };
+        const int ColunasMinimas = 13;   // planilhas de versões anteriores (sem as colunas da licença de central)
 
         static string Csv(string v)
         {
@@ -355,7 +426,7 @@ namespace VisionIALicencas
             bool novo = !File.Exists(arquivoCsv);
             var linha = string.Join(";", new[] { l.Emitida, l.Cliente, l.Documento, l.Instalacao, l.Plano, string.Join(",", l.Mods),
                 l.Cameras.ToString(), l.CamerasIA.ToString(), l.Usuarios.ToString(), l.Empresas.ToString(), l.Vencimento, l.Id, vlic,
-                l.Observacoes }.Select(Csv));
+                l.Observacoes, l.EhCentral ? l.Servidores.ToString() : "", l.EhCentral ? l.Tolerancia.ToString() : "" }.Select(Csv));
             using (var w = new StreamWriter(arquivoCsv, true, new UTF8Encoding(novo)))
             {
                 if (novo) w.WriteLine(string.Join(";", Colunas));
@@ -384,7 +455,7 @@ namespace VisionIALicencas
                 else cur.Append(c);
             }
             if (cur.Length > 0 || row.Count > 0) { row.Add(cur.ToString()); rows.Add(row.ToArray()); }
-            return rows.Skip(1).Where(r => r.Length >= Colunas.Length - 1).ToList();
+            return rows.Skip(1).Where(r => r.Length >= ColunasMinimas).ToList();
         }
     }
 
@@ -405,6 +476,8 @@ namespace VisionIALicencas
         readonly NumericUpDown faceCameras = Num(0, 0), faceCadastros = Num(0, 0);
         FlowLayoutPanel linhaFace;
         readonly NumericUpDown cameras = Num(16, 1), camerasIA = Num(0, 0), usuarios = Num(20, 1), empresas = Num(1, 1);
+        readonly NumericUpDown servidores = Num(0, 0), tolerancia = Num(30, 1);
+        FlowLayoutPanel linhaCentral;
         readonly DateTimePicker venc = new DateTimePicker { Format = DateTimePickerFormat.Short, Width = 130 };
         readonly Label chaveInfo = new Label { AutoSize = true }, resultado = new Label { AutoSize = true, MaximumSize = new Size(820, 0) };
         readonly ListView lista = new ListView();
@@ -444,7 +517,7 @@ namespace VisionIALicencas
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }
             AutoScaleMode = AutoScaleMode.Dpi;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(1000, 830);
+            ClientSize = new Size(1000, 870);
             MinimumSize = new Size(900, 660);
             BackColor = Bg; ForeColor = Texto;
             Font = new Font("Segoe UI", 9.5f);
@@ -485,7 +558,9 @@ namespace VisionIALicencas
             form.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
 
-            Campo(codigo, 200); codigo.CharacterCasing = CharacterCasing.Upper; codigo.Font = new Font("Consolas", 11f);
+            // Código da instalação (VIA-...) ou da Central (VIC1-..., diferencia maiúsculas: não converter)
+            Campo(codigo, 430); codigo.Font = new Font("Consolas", 10f);
+            dica.SetToolTip(codigo, "Código da instalação (VIA-XXXX-XXXX-XXXX) ou da Central de Infraestrutura (VIC1-...)");
             var colar = Btn("Colar");
             colar.Click += (o, e) => { if (Clipboard.ContainsText()) codigo.Text = Clipboard.GetText().Trim(); };
             var linhaCod = Linha(codigo, colar);
@@ -515,18 +590,29 @@ namespace VisionIALicencas
             linhaFace.Controls.Add(faceCadastros);
             mods["FACE"].CheckedChanged += (o, e) => linhaFace.Enabled = mods["FACE"].Checked;
 
+            // Licença de central: só com código VIC1- (o total vale para todos os servidores ligados à Central)
+            tolerancia.Maximum = 365;
+            linhaCentral = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0, 4, 0, 0) };
+            linhaCentral.Controls.Add(new Label { Text = "Servidores (0 = sem limite)", AutoSize = true, ForeColor = Apagado, Margin = new Padding(0, 7, 6, 0) });
+            linhaCentral.Controls.Add(servidores);
+            linhaCentral.Controls.Add(new Label { Text = "Dias que cada servidor funciona sem falar com a Central", AutoSize = true, ForeColor = Apagado, Margin = new Padding(14, 7, 6, 0) });
+            linhaCentral.Controls.Add(tolerancia);
+            linhaCentral.Enabled = false;
+            codigo.TextChanged += (o, e) => linhaCentral.Enabled = codigo.Text.Trim().StartsWith("VIC1-", StringComparison.Ordinal);
+
             venc.Value = DateTime.Today.AddYears(1);
             var mais30 = Btn("+30 dias"); mais30.Click += (o, e) => venc.Value = DateTime.Today.AddDays(30);
             var mais1 = Btn("+1 ano"); mais1.Click += (o, e) => venc.Value = DateTime.Today.AddYears(1);
             var mais2 = Btn("+2 anos"); mais2.Click += (o, e) => venc.Value = DateTime.Today.AddYears(2);
 
             int r = 0;
-            Add(form, Rot("Código da instalação"), 0, r); Add(form, linhaCod, 1, r);
+            Add(form, Rot("Código (instalação ou Central)"), 0, r); Add(form, linhaCod, 1, r);
             Add(form, Rot("Plano"), 2, r); Add(form, plano, 3, r); r++;
             Add(form, Rot("Cliente"), 0, r); Add(form, cliente, 1, r);
             Add(form, Rot("CPF / CNPJ"), 2, r); Add(form, documento, 3, r); r++;
             Add(form, Rot("Módulos"), 0, r); Add(form, linhaMods, 1, r); form.SetColumnSpan(linhaMods, 3); r++;
             Add(form, Rot("Recursos do Face"), 0, r); Add(form, linhaFace, 1, r); form.SetColumnSpan(linhaFace, 3); r++;
+            Add(form, Rot("Licença de central"), 0, r); Add(form, linhaCentral, 1, r); form.SetColumnSpan(linhaCentral, 3); r++;
             Add(form, Rot("Câmeras"), 0, r); Add(form, cameras, 1, r);
             Add(form, Rot("Câmeras com IA (0 = todas)"), 2, r); Add(form, camerasIA, 3, r); dica.SetToolTip(camerasIA, "Quantas câmeras podem usar analíticos (0 = todas)"); r++;
             Add(form, Rot("Usuários"), 0, r); Add(form, usuarios, 1, r);
@@ -672,6 +758,7 @@ namespace VisionIALicencas
                 Vencimento = venc.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                 FaceRecursos = recFace.Values.All(c => c.Checked) ? null : recFace.Where(kv => kv.Value.Checked).Select(kv => kv.Key).ToList(),
                 FaceCameras = (int)faceCameras.Value, FaceCadastros = (int)faceCadastros.Value,
+                Servidores = (int)servidores.Value, Tolerancia = (int)tolerancia.Value,
             };
             try
             {
@@ -682,14 +769,18 @@ namespace VisionIALicencas
                 Directory.CreateDirectory(dir);
                 var nome = Regex.Replace(l.Cliente, "[^0-9A-Za-zÀ-ÿ ._-]", "").Trim();
                 if (nome.Length > 40) nome = nome.Substring(0, 40).Trim();
-                var arq = Path.Combine(dir, (nome.Length > 0 ? nome + " - " : "") + l.Instalacao + " - até " + l.Vencimento + ".vlic");
+                var arq = Path.Combine(dir, (nome.Length > 0 ? nome + " - " : "") + (l.EhCentral ? "Central " : "") + l.Destino + " - até " + l.Vencimento + ".vlic");
                 if (File.Exists(arq)) arq = Path.Combine(dir, Path.GetFileNameWithoutExtension(arq) + " (" + l.Id + ").vlic");
                 File.WriteAllText(arq, texto, new UTF8Encoding(false));
                 Historico.Adicionar(csv, l, arq);
                 resultado.ForeColor = Verde;
-                resultado.Text = "✔ Licença " + l.Id + " gerada para " + l.Cliente + " (" + string.Join(", ", l.Mods) + ", " + l.Cameras
-                    + " câmeras, até " + venc.Value.ToString("dd/MM/yyyy") + ").\nArquivo: " + arq
-                    + "\nEnvie esse arquivo ao cliente: ele instala em Gestão → Licenciamento → Instalar arquivo de licença.";
+                resultado.Text = l.EhCentral
+                    ? "✔ Licença de central " + l.Id + " gerada para " + l.Cliente + " (Central " + l.Central + ": " + l.Cameras + " câmeras no total, "
+                      + (l.Servidores > 0 ? l.Servidores + " servidores" : "servidores sem limite") + ", até " + venc.Value.ToString("dd/MM/yyyy") + ").\nArquivo: " + arq
+                      + "\nEnvie esse arquivo ao cliente: ele instala na Central de Infraestrutura em Licenciamento → Instalar licença."
+                    : "✔ Licença " + l.Id + " gerada para " + l.Cliente + " (" + string.Join(", ", l.Mods) + ", " + l.Cameras
+                      + " câmeras, até " + venc.Value.ToString("dd/MM/yyyy") + ").\nArquivo: " + arq
+                      + "\nEnvie esse arquivo ao cliente: ele instala em Gestão → Licenciamento → Instalar arquivo de licença.";
                 CarregarLista();
                 AbrirPasta(arq);
             }
@@ -715,7 +806,7 @@ namespace VisionIALicencas
         void Limpar()
         {
             codigo.Text = cliente.Text = documento.Text = obs.Text = "";
-            cameras.Value = 16; camerasIA.Value = 0; usuarios.Value = 20; empresas.Value = 1;
+            cameras.Value = 16; camerasIA.Value = 0; usuarios.Value = 20; empresas.Value = 1; servidores.Value = 0; tolerancia.Value = 30;
             venc.Value = DateTime.Today.AddYears(1);
             plano.SelectedIndex = 0; resultado.Text = "";
             codigo.Focus();
@@ -746,7 +837,10 @@ namespace VisionIALicencas
                 }
                 else sit = "";
                 var venceBr = x[10].Length == 10 ? x[10].Substring(8, 2) + "/" + x[10].Substring(5, 2) + "/" + x[10].Substring(0, 4) : x[10];
-                var it = new ListViewItem(new[] { x[0], x[1], x[3], RotuloPlano(x[4]), x[5], x[6], venceBr, sit }) { Tag = x, UseItemStyleForSubItems = false };
+                var cod = x[3];
+                if (cod.StartsWith("VIC1-", StringComparison.Ordinal))
+                    try { cod = "Central " + Licenca.IdCentral(Licenca.LerCodigoCentral(cod)); } catch (Exception) { }
+                var it = new ListViewItem(new[] { x[0], x[1], cod, RotuloPlano(x[4]), x[5], x[6], venceBr, sit }) { Tag = x, UseItemStyleForSubItems = false };
                 it.SubItems[7].ForeColor = cor;
                 lista.Items.Add(it);
             }
@@ -763,6 +857,8 @@ namespace VisionIALicencas
             if (int.TryParse(x[7], out n)) camerasIA.Value = Math.Max(0, n);
             if (int.TryParse(x[8], out n)) usuarios.Value = Math.Max(1, n);
             if (int.TryParse(x[9], out n)) empresas.Value = Math.Max(1, n);
+            if (x.Length > 14 && int.TryParse(x[14], out n)) servidores.Value = Math.Max(0, n);
+            if (x.Length > 15 && int.TryParse(x[15], out n)) tolerancia.Value = Math.Min(365, Math.Max(1, n));
             var idx = Array.IndexOf(ChavesPlanos, x[4].ToLowerInvariant());
             plano.SelectedIndex = idx >= 0 ? idx : Array.IndexOf(ChavesPlanos, "personalizado");
             mudandoPlano = true;
@@ -814,7 +910,7 @@ namespace VisionIALicencas
                 string[] ms;
                 var l = new Licenca
                 {
-                    Instalacao = Arg(a, "--instalacao"), Cliente = Arg(a, "--cliente"), Documento = Arg(a, "--documento", ""),
+                    Instalacao = Arg(a, "--central") ?? Arg(a, "--instalacao"), Cliente = Arg(a, "--cliente"), Documento = Arg(a, "--documento", ""),
                     Plano = string.IsNullOrEmpty(planoArg) ? "Personalizado" : Arg(a, "--plano"), Observacoes = Arg(a, "--obs", ""),
                     Mods = modsArg != null ? modsArg.ToUpperInvariant().Split(',').Select(s => s.Trim()).ToList()
                          : (Licenca.Planos.TryGetValue(planoArg, out ms) ? ms.ToList() : new List<string>()),
@@ -823,11 +919,12 @@ namespace VisionIALicencas
                     Vencimento = Arg(a, "--vencimento"),
                     FaceRecursos = Arg(a, "--face-recursos") != null ? Arg(a, "--face-recursos").Split(',').ToList() : null,
                     FaceCameras = int.Parse(Arg(a, "--face-cameras", "0")), FaceCadastros = int.Parse(Arg(a, "--face-cadastros", "0")),
+                    Servidores = int.Parse(Arg(a, "--servidores", "0")), Tolerancia = int.Parse(Arg(a, "--tolerancia", "30")),
                 };
                 var texto = l.Gerar(seed, pub);
-                var saida = Arg(a, "--saida", l.Instalacao + "_" + l.Id + ".vlic");
+                var saida = Arg(a, "--saida", l.Destino + "_" + l.Id + ".vlic");
                 File.WriteAllText(saida, texto, new UTF8Encoding(false));
-                Console.WriteLine("Licença " + l.Id + " gerada: " + saida);
+                Console.WriteLine((l.EhCentral ? "Licença de central " : "Licença ") + l.Id + " gerada: " + saida);
                 return 0;
             }
             catch (Exception ex)

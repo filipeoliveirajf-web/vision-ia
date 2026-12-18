@@ -12,6 +12,12 @@ Comandos:
                 [--face-recursos DETECTION,VERIFICATION,IDENTIFICATION,TRACKING,ALERTS,FORENSICS,DATABASE]
                 [--face-cameras 32] [--face-cadastros 5000]
                 (Vision Face: sem --face-recursos, todos os recursos; 0 = sem limite)
+  emitir-central --pasta PASTA --central VIC1-... --cliente "Nome" [--documento CNPJ] --plano "Nome"
+                [--modulos ...] --cameras 200 [--cameras-ia 64] [--usuarios 50] [--empresas 1]
+                [--servidores 8] [--tolerancia 30] --vencimento 2027-12-31 [--face-...] [--obs] [--saida]
+                (licença de central: o total vale para todos os servidores ligados àquela Central de
+                Infraestrutura, que divide em cotas; --servidores 0 = sem limite; --tolerancia = dias que
+                cada servidor funciona sem falar com a Central)
   ver           ARQUIVO.vlic [--pasta PASTA]      (confere a assinatura e mostra o conteúdo)
   clientes      --pasta PASTA                     (instalações, licenças vigentes e histórico)
   vencendo      --pasta PASTA [--dias 30]         (licenças que vencem nos próximos dias)
@@ -82,9 +88,8 @@ def _private(folder: Path) -> Ed25519PrivateKey:
     return serialization.load_pem_private_key((folder / "chave_privada.pem").read_bytes(), password=None)
 
 
-def cmd_issue(a):
-    folder = Path(a.pasta)
-    key = _private(folder)
+def _modulos(a) -> tuple[list[str], dict]:
+    """Módulos pedidos (plano pronto ou --modulos), com vencimentos e os limites do Vision Face."""
     plan_key = (a.plano or "").strip().lower()
     mods = [m.strip().upper() for m in a.modulos.split(",")] if a.modulos else PLANS.get(plan_key)
     if not mods:
@@ -114,6 +119,13 @@ def cmd_issue(a):
             modules["FACE"]["max_cameras"] = a.face_cameras
         if a.face_cadastros:
             modules["FACE"]["max_cadastros"] = a.face_cadastros
+    return mods, modules
+
+
+def cmd_issue(a):
+    folder = Path(a.pasta)
+    key = _private(folder)
+    mods, modules = _modulos(a)
     data = {
         "id": "LIC-" + uuid.uuid4().hex[:10].upper(),
         "instalacao": a.instalacao.strip().upper(),
@@ -142,6 +154,47 @@ def cmd_issue(a):
           f"{a.cameras} câmeras, vence {a.vencimento}.\nArquivo: {out}")
 
 
+def cmd_issue_central(a):
+    """Licença de central (D5): mesmo formato que o Gerador de Licenças emite e a Central confere."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from app.protocolo import cadeia_licenca as cadeia
+
+    folder = Path(a.pasta)
+    key = _private(folder)
+    try:
+        pub = cadeia.ler_codigo(a.central)
+    except cadeia.ErroCadeia as e:
+        sys.exit(str(e))
+    if a.servidores < 0 or not 1 <= a.tolerancia <= 365 or a.cameras < 1:
+        sys.exit("--servidores >= 0, --tolerancia de 1 a 365 e --cameras >= 1")
+    mods, modules = _modulos(a)
+    data = {
+        "tipo": "central", "id": "LCC-" + uuid.uuid4().hex[:10].upper(), "central": cadeia.id_central(pub),
+        "chave_central": cadeia.codigo_central(pub)[5:],
+        "cliente": {"nome": a.cliente, "documento": a.documento or ""},
+        "plano": a.plano or "Personalizado", "modulos": modules,
+        "max_cameras": a.cameras, "max_cameras_ia": a.cameras_ia, "max_usuarios": a.usuarios, "max_empresas": a.empresas,
+        "max_servidores": a.servidores, "tolerancia_dias": a.tolerancia, "vencimento": a.vencimento,
+        "emitida": datetime.now().strftime("%Y-%m-%d %H:%M"), "observacoes": a.obs or "",
+    }
+    doc = cadeia.assinar(data, key, cadeia.FORMATO_CENTRAL)
+    cadeia.verificar_licenca_central(doc, (folder / "chave_publica.pem").read_bytes())
+    out = Path(a.saida or folder / "emitidas" / f"central_{data['central']}_{data['id']}.vlic")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
+    reg = load_registry(folder)
+    cen = reg.setdefault("centrais", {}).setdefault(data["central"], {"cliente": a.cliente, "historico": []})
+    cen["cliente"] = a.cliente
+    cen["licenca_atual"] = data
+    cen["historico"].append({"ts": time.time(), "quando": data["emitida"], "licenca": data["id"], "plano": data["plano"],
+                             "modulos": mods, "cameras": a.cameras, "servidores": a.servidores,
+                             "vencimento": a.vencimento, "arquivo": str(out)})
+    save_registry(folder, reg)
+    print(f"Licença de central {data['id']} emitida para {a.cliente} (Central {data['central']}): {', '.join(mods)}, "
+          f"{a.cameras} câmeras no total, {a.servidores or 'sem limite de'} servidores, {a.tolerancia} dias sem a "
+          f"Central, vence {a.vencimento}.\nArquivo: {out}")
+
+
 def cmd_show(a):
     doc = json.loads(Path(a.arquivo).read_text(encoding="utf-8"))
     ok = "não conferida (informe --pasta)"
@@ -152,14 +205,19 @@ def cmd_show(a):
             ok = "válida"
         except Exception:  # noqa: BLE001
             ok = "INVÁLIDA"
-    print(f"Assinatura: {ok}")
+    print(f"Formato: {doc.get('formato')}\nAssinatura: {ok}")
     print(json.dumps(doc["dados"], ensure_ascii=False, indent=2))
 
 
 def cmd_clients(a):
     reg = load_registry(Path(a.pasta))
-    if not reg["instalacoes"]:
+    if not reg["instalacoes"] and not reg.get("centrais"):
         print("Nenhuma licença emitida ainda.")
+    for cid, info in sorted(reg.get("centrais", {}).items(), key=lambda kv: kv[1].get("cliente", "")):
+        cur = info.get("licenca_atual", {})
+        print(f"{info.get('cliente')}  [Central {cid}]  plano {cur.get('plano')}  módulos "
+              f"{','.join(cur.get('modulos', {}))}  {cur.get('max_cameras')} câmeras  "
+              f"{cur.get('max_servidores') or 'sem limite de'} servidores  vence {cur.get('vencimento')}")
     for inst, info in sorted(reg["instalacoes"].items(), key=lambda kv: kv[1].get("cliente", "")):
         cur = info.get("licenca_atual", {})
         print(f"{info.get('cliente')}  [{inst}]  plano {cur.get('plano')}  módulos "
@@ -173,7 +231,7 @@ def cmd_expiring(a):
     reg = load_registry(Path(a.pasta))
     today = date.today()
     found = False
-    for inst, info in reg["instalacoes"].items():
+    for inst, info in list(reg["instalacoes"].items()) + [(f"Central {k}", v) for k, v in reg.get("centrais", {}).items()]:
         cur = info.get("licenca_atual", {})
         for m, mi in cur.get("modulos", {}).items():
             d = (datetime.strptime(mi["vencimento"], "%Y-%m-%d").date() - today).days
@@ -198,6 +256,17 @@ def main():
     s.add_argument("--face-recursos", default=""); s.add_argument("--face-cameras", type=int, default=0)
     s.add_argument("--face-cadastros", type=int, default=0)
     s.add_argument("--obs"); s.add_argument("--saida"); s.set_defaults(fn=cmd_issue)
+    s = sub.add_parser("emitir-central")
+    s.add_argument("--pasta", required=True); s.add_argument("--central", required=True)
+    s.add_argument("--cliente", required=True); s.add_argument("--documento")
+    s.add_argument("--plano", default=""); s.add_argument("--modulos", default="")
+    s.add_argument("--cameras", type=int, required=True); s.add_argument("--usuarios", type=int, default=20)
+    s.add_argument("--empresas", type=int, default=1); s.add_argument("--cameras-ia", type=int, default=0)
+    s.add_argument("--servidores", type=int, default=0); s.add_argument("--tolerancia", type=int, default=30)
+    s.add_argument("--vencimento", required=True); s.add_argument("--modulo-vencimento", action="append")
+    s.add_argument("--face-recursos", default=""); s.add_argument("--face-cameras", type=int, default=0)
+    s.add_argument("--face-cadastros", type=int, default=0)
+    s.add_argument("--obs"); s.add_argument("--saida"); s.set_defaults(fn=cmd_issue_central)
     s = sub.add_parser("ver"); s.add_argument("arquivo"); s.add_argument("--pasta"); s.set_defaults(fn=cmd_show)
     s = sub.add_parser("clientes"); s.add_argument("--pasta", required=True); s.set_defaults(fn=cmd_clients)
     s = sub.add_parser("vencendo"); s.add_argument("--pasta", required=True); s.add_argument("--dias", type=int, default=30)

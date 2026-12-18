@@ -125,8 +125,15 @@ arquivos do programa são trocados e banco, certificados, usuários e servidores
 remove o serviço e as regras do firewall; os dados só são apagados se você confirmar (apagando, todos os servidores
 precisam ser registrados de novo numa Central nova).
 
+**Licença pela Central (opcional, a partir da 1.8.0):** em *Licenciamento* da Central, copie o **código da Central**
+(`VIC1-…`) e envie ao fornecedor. Instale o arquivo recebido na mesma tela e reparta câmeras e câmeras com IA entre
+os servidores (*Definir cota*). Cada servidor recebe a cota pelo canal e funciona sem a Central pelo número de dias
+da licença (tolerância); a Central renova as cotas sozinha. Sem licença de central, cada servidor continua com a
+licença própria.
+
 **Cópia de segurança da Central:** com o serviço parado, copie a pasta `C:\ProgramData\Vision IA Central` inteira
-(o banco e a chave da autoridade certificadora estão nela; guarde a cópia em lugar protegido).
+(o banco, a chave da autoridade certificadora e a chave que assina as cotas de licença, `licenca_central.pem`,
+estão nela; guarde a cópia em lugar protegido).
 
 ## 2. Docker
 

@@ -234,10 +234,12 @@ hardware deles; depois da D2 já recebe todos os alertas mesmo com internet inst
 | D2 — sincronização confiável | **Pronta no código e testada** (ver 7.3) |
 | D3 — funções por servidor | **Pronta no código e testada** (ver 7.4) |
 | D4 — distribuição de câmeras e tarefas de IA | **Pronta no código e testada** (ver 7.5) |
-| D5 a D8 | Não iniciadas |
+| D5 — License Manager | **Pronta no código e testada** (ver 7.6) |
+| D6 a D8 | Não iniciadas |
 
 D1 e D2 saem juntas na versão **1.5.0** (a 1.4.0 não chegou a ser publicada); a D3 entra na **1.6.0**, que inclui
-tudo da 1.5.0; a D4 entra na **1.7.0**, que inclui tudo da 1.6.0.
+tudo da 1.5.0; a D4 entra na **1.7.0**, que inclui tudo da 1.6.0; a D5 entra na **1.8.0**, que inclui tudo
+da 1.7.0.
 
 ### 7.1 O que a D1a entrega
 
@@ -509,3 +511,65 @@ cheia, servidor sem vídeo); ritmo de placas limitando as leituras.
 **Limites desta etapa:** a Central não move gravações antigas (ficam na origem); não há balanceamento contínuo por
 equilíbrio de carga (só reação a queda, falha de IA e IA acima do teto, além das transferências manuais). Não
 foi medida com centenas de câmeras: a bancada de carga é a D8.
+
+### 7.6 O que a D5 entrega
+
+**Cadeia de assinatura** (`app/protocolo/cadeia_licenca.py`, o mesmo código no servidor e na Central): a chave
+Ed25519 do fornecedor assina a **licença de central** (`vision-ia-licenca-central/1`); a Central assina com a
+própria chave Ed25519 (`certificados/licenca_central.pem`) uma **cota** (`vision-ia-cota/1`) para cada servidor.
+O servidor confere a cadeia inteira **sem internet**: assinatura do fornecedor, chave da Central dentro da
+licença, assinatura da cota, servidor e instalação de destino, número de sequência e prazo.
+
+**Código da Central:** `VIC1-` seguido da chave pública da Central (43 caracteres), mostrado em *Licenciamento* da
+Central com o identificador curto `VIC-XXXX-XXXX-XXXX`. O fornecedor emite a licença de central para esse código
+(Gerador de Licenças, no mesmo campo do código da instalação, ou `scripts/licencas.py emitir-central`). Uma
+licença emitida para outra Central é recusada na instalação.
+
+**Licença de central:** cliente, plano, módulos (com vencimento e limites por módulo), câmeras, câmeras com IA,
+usuários e empresas por servidor, **número de servidores** e **tolerância** (dias que um servidor funciona sem
+falar com a Central; padrão 30, de 1 a 365).
+
+**Cotas:** em *Licenciamento* da Central, o administrador reparte câmeras, câmeras com IA e os limites por módulo
+entre os servidores (usuários e empresas valem para cada servidor, copiados da licença). A soma nunca passa do
+total da licença. A conta é **conservadora**: enquanto uma cota antiga ainda puder valer num servidor (não
+confirmada e não vencida), o saldo considera o maior dos dois valores; só quando o servidor confirma a cota nova
+(ou a remoção) a anterior deixa de contar. Assim um servidor fora do ar não permite somar mais do que foi
+contratado.
+
+**No servidor:** a cota vale como licença enquanto estiver no prazo (`valida_ate` = emissão + tolerância). A
+Central renova as cotas sozinha (a cada 20 h, `VISIONIA_CENTRAL_RENOVAR_COTAS_H`); **com a Central fora por dias,
+o servidor segue até o fim da tolerância**. Cota mais antiga que a atual (número de sequência menor) é recusada,
+mesmo depois de trocar a licença. Cota vencida ou inválida: se o servidor tiver licença própria válida, volta a
+ela com um aviso; senão fica em "cota vencida"/"cota inválida", e o que a licença limita (como cadastrar câmeras) fica bloqueado. A tela
+*Licenciamento* do servidor mostra a Central, o número da cota e o prazo.
+
+**Transferência e expansão:** *Transferir* tira de um servidor e põe em outro. A redução sai na hora; o aumento
+no destino espera a origem confirmar (ou a cota antiga dela vencer) e é aplicado sozinho. **Expansão:** uma
+licença nova da mesma Central (mais câmeras, mais servidores, outro vencimento) substitui a anterior e todas as
+cotas são reemitidas; uma licença menor que o já repartido é recusada com o motivo. Remover a cota de um servidor
+(ou o servidor sair da Central) devolve o saldo quando ele confirma a remoção.
+
+**Alertas:** licença vencendo (30 dias; alta a 7 dias), cota de um servidor perto do fim do prazo sem renovar
+(menos de 3 dias), cota recusada por um servidor (com o motivo) e licença adulterada no banco da Central (nenhuma
+cota é emitida com ela). A distribuição de câmeras da D4 passa a respeitar a licença do destino: servidor com a
+licença cheia ou bloqueada não recebe câmeras, e câmeras transferidas para outro servidor deixam de contar na
+licença da origem.
+
+**Banco:** migração 4 da Central (aditiva): licenças instaladas, cotas por servidor e histórico das cotas emitidas.
+O banco do servidor não muda (a cota fica num arquivo ao lado da licença). Faça backup da pasta dos certificados
+da Central: a chave `licenca_central.pem` está nela e o código da Central depende dela (outra chave = outra
+Central = licença nova).
+
+**Testes** (`tests/test_licenca_central.py`, `tests/test_licenca_central_servidor.py`,
+`tests/test_licenca_ponta.py`): código e instalação (licença de outra Central, adulterada, vencida, repetida);
+**cota excedida** (soma acima da licença, servidores além do limite, módulo não contratado); **transferência**
+(pendente até a origem confirmar, aplicada depois); expansão, redução recusada e renovação; **licença offline e
+Central fora por dias** (cota válida até a tolerância, vencida bloqueia, licença própria volta com aviso);
+**cadeia de assinatura adulterada** (licença, cota, chave da Central trocada, cota para outro servidor, sequência
+antiga); licença adulterada no banco da Central; API e permissões (usuário de leitura não altera); recusa de
+destino na distribuição; script do fornecedor; e **de ponta a ponta com um servidor Vision IA de verdade** pelo
+canal gRPC (cota aplicada e confirmada, transferência aguardando e aplicada, cota de outro servidor recusada com
+alerta, remoção devolvendo o saldo).
+
+**Limites desta etapa:** um sistema que roda no computador do cliente pode, em tese, ser modificado por quem é
+administrador da máquina; a cadeia impede licenças e cotas falsas ou alteradas, não substitui o contrato.

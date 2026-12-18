@@ -53,10 +53,37 @@ Planos: `core`, `seguranca` (CORE+FACE+LPR), `varejo` (CORE+FLOW+HEATMAP), `esta
 
 3. Envie o `.vlic` ao cliente, que instala em Licenciamento → "Instalar arquivo de licença".
 
+## Licença de central (a partir da 1.8.0)
+
+Quem usa a **Central de Infraestrutura** pode ter uma licença só para a Central, repartida entre os servidores.
+
+1. O cliente abre *Licenciamento* na Central e envia o **código da Central** (`VIC1-` seguido de 43 caracteres;
+   o identificador curto `VIC-XXXX-XXXX-XXXX` serve para conferir). Copie o código inteiro, sem mudar
+   maiúsculas e minúsculas.
+2. No **Gerador de Licenças**, cole o código no mesmo campo do código da instalação: a linha *Licença de central*
+   é liberada. Preencha **Servidores** (0 = sem limite) e **Dias sem a Central** (tolerância, de 1 a 365; padrão
+   30) além de cliente, plano, câmeras e vencimento. O arquivo sai como `central_<id>_LCC-….vlic`.
+   Pela linha de comando:
+
+```bash
+python scripts/licencas.py emitir-central --pasta ../fornecedor-vision-ia \
+  --central VIC1-... --cliente "Cliente Exemplo Ltda" --plano seguranca --cameras 200 --cameras-ia 64 \
+  --usuarios 30 --empresas 1 --servidores 4 --tolerancia 30 --vencimento 2027-12-31
+```
+
+3. O cliente instala o `.vlic` em *Licenciamento* da Central e reparte as cotas entre os servidores. Os servidores
+   não precisam de licença própria; câmeras e câmeras com IA são somadas entre eles e nunca passam do total.
+   Usuários e empresas valem para cada servidor.
+
+Para **ampliar ou renovar**, emita uma licença nova para o mesmo código: ela substitui a anterior e a Central
+reemite as cotas. Uma licença menor do que o já repartido é recusada até o cliente reduzir as cotas.
+A licença só vale na Central cujo código foi informado. Se o cliente perder a pasta dos certificados da Central,
+ela ganha outro código e precisa de licença nova.
+
 ## Acompanhar
 
 ```bash
-python scripts/licencas.py clientes --pasta ../fornecedor-vision-ia     # instalações e licenças
+python scripts/licencas.py clientes --pasta ../fornecedor-vision-ia     # instalações, centrais e licenças
 python scripts/licencas.py vencendo --pasta ../fornecedor-vision-ia --dias 30
 python scripts/licencas.py ver arquivo.vlic --pasta ../fornecedor-vision-ia
 ```

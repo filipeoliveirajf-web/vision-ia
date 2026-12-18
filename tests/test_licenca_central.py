@@ -359,3 +359,40 @@ def test_distribuicao_respeita_a_licenca_do_destino():
     assert motivo_recusa(Servidor("c", "C", max_cameras=10, licenca_cameras=5, ocupadas_licenca=4,
                                   licenca_status="carencia"), cam, 0.2) is None
     assert motivo_recusa(Servidor("d", "D", max_cameras=10), cam, 0.2) is None   # sem informação: não bloqueia
+
+
+# ====================================================================== script do fornecedor
+def test_script_do_fornecedor_emite_licenca_de_central(central, lm, forn, tmp_path, monkeypatch, capsys):
+    """scripts/licencas.py emitir-central: o arquivo que sai é instalado pela Central (mesmo formato do Gerador)."""
+    import importlib.util
+
+    from cryptography.hazmat.primitives import serialization
+
+    pasta = tmp_path / "fornecedor"
+    pasta.mkdir()
+    (pasta / "chave_privada.pem").write_bytes(forn.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    (pasta / "chave_publica.pem").write_bytes(forn.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
+    spec = importlib.util.spec_from_file_location("licencas_forn", "scripts/licencas.py")
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    cod = lm.codigo()["codigo"]
+    saida = tmp_path / "central.vlic"
+    monkeypatch.setattr("sys.argv", ["x", "emitir-central", "--pasta", str(pasta), "--central", cod, "--cliente",
+                                     "Shopping Ação", "--plano", "seguranca", "--cameras", "48", "--servidores", "4",
+                                     "--tolerancia", "20", "--face-cameras", "4", "--vencimento", "2030-12-31",
+                                     "--saida", str(saida)])
+    script.main()
+    assert "Licença de central LCC-" in capsys.readouterr().out
+    r = lm.instalar(saida.read_text(encoding="utf-8"), "admin")
+    s = lm.situacao()["licenca"]
+    assert s["id"] == r["id"] and s["max_servidores"] == 4 and s["tolerancia_dias"] == 20
+    assert set(s["modulos"]) == {"CORE", "FACE", "LPR"} and s["modulos"]["FACE"]["max_cameras"] == 4
+    reg = json.loads((pasta / "registro.json").read_text(encoding="utf-8"))
+    assert lm.codigo()["id"] in reg["centrais"]
+    # código errado (truncado) é recusado antes de assinar
+    monkeypatch.setattr("sys.argv", ["x", "emitir-central", "--pasta", str(pasta), "--central", cod[:-1], "--cliente",
+                                     "X", "--plano", "core", "--cameras", "4", "--vencimento", "2030-12-31"])
+    with pytest.raises(SystemExit, match="Código da Central inválido"):
+        script.main()

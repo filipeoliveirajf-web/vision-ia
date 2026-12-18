@@ -9,7 +9,7 @@ import os
 import socket
 from pathlib import Path
 
-VERSAO = "1.7.0"
+VERSAO = "1.8.0"
 ROOT = Path(__file__).resolve().parent.parent
 
 

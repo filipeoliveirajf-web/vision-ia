@@ -21,6 +21,16 @@ PARA CADA CLIENTE
 4. Envie o .vlic ao cliente (e-mail, WhatsApp, pen drive).
    Ele instala em Gestão > Licenciamento > Instalar arquivo de licença.
 
+LICENÇA DE CENTRAL (cliente com a Central de Infraestrutura)
+1. O cliente abre a Central em Licenciamento e envia o "Código da Central"
+   (começa com VIC1- e tem 48 caracteres). Copie inteiro, sem alterar
+   maiúsculas e minúsculas.
+2. Cole no mesmo campo do código da instalação. A linha "Licença de central"
+   é liberada: informe quantos servidores (0 = sem limite) e quantos dias
+   cada servidor funciona sem falar com a Central (padrão 30).
+3. Gere e envie o .vlic. O cliente instala na Central (Licenciamento), que
+   reparte câmeras e módulos entre os servidores.
+
 RENOVAR OU AMPLIAR
 Dê dois cliques na licença na lista "Licenças emitidas": o formulário é
 preenchido com os dados dela (vencimento + 1 ano). Ajuste e gere de novo.

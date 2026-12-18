@@ -186,6 +186,15 @@ jobs:
             --face-recursos DETECTION,VERIFICATION,DATABASE --face-cameras 32 --face-cadastros 5000 --saida f.vlic
           "$GITHUB_WORKSPACE/.venv/bin/python" "$GITHUB_WORKSPACE/scripts/ci_conferir_licenca.py" f.vlic teste_pub.pem
           grep -q '"recursos":\["DETECTION","VERIFICATION","DATABASE"\]' f.vlic
+          # D5: licença de central para o código VIC1 de uma Central de teste (mesma conferência da Central)
+          COD=$("$GITHUB_WORKSPACE/.venv/bin/python" -c "import sys; sys.path.insert(0, '$GITHUB_WORKSPACE'); from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey as K; from app.protocolo import cadeia_licenca as c; print(c.codigo_central(c.chave_publica_crua(K.generate())))")
+          mono "$EXE" --emitir --chave teste.pem --chave-publica teste_pub.pem --central "$COD" --cliente 'Shopping "Ação"' \
+            --plano seguranca --cameras 48 --cameras-ia 16 --servidores 4 --tolerancia 20 --face-cameras 4 \
+            --vencimento 2030-12-31 --saida c.vlic
+          "$GITHUB_WORKSPACE/.venv/bin/python" "$GITHUB_WORKSPACE/scripts/ci_conferir_licenca.py" c.vlic teste_pub.pem "$COD"
+          "$GITHUB_WORKSPACE/.venv/bin/python" -c "import sys, json; sys.path.insert(0, '$GITHUB_WORKSPACE'); from app.protocolo import cadeia_licenca as c; d = c.verificar_licenca_central(json.load(open('c.vlic', encoding='utf-8')), open('teste_pub.pem', 'rb').read()); assert d['max_servidores'] == 4 and d['tolerancia_dias'] == 20 and d['modulos']['FACE']['max_cameras'] == 4"
+          if mono "$EXE" --emitir --chave teste.pem --chave-publica teste_pub.pem --central "${COD%?}" --cliente X \
+               --plano core --cameras 4 --vencimento 2030-01-01 --saida d.vlic; then echo 'aceitou código da Central truncado'; exit 1; fi
           if mono "$EXE" --emitir --chave teste.pem --chave-publica teste_pub.pem --instalacao VIA-AB12-CD34-EF56 \
                --cliente X --plano seguranca --cameras 4 --vencimento 2030-12-31 --face-recursos FOO --saida g.vlic; then
             echo 'aceitou recurso desconhecido'; exit 1; fi
@@ -798,6 +807,14 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "Gerador terminou com código $($p.ExitCode)" }
           python src\scripts\ci_conferir_licenca.py win.vlic teste_pub.pem
           if ($LASTEXITCODE -ne 0) { throw 'Licença gerada no Windows não confere' }
+          # D5: licença de central (código VIC1 de uma Central de teste)
+          $cod = python -c "import base64; from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey as K; from cryptography.hazmat.primitives import serialization as s; print('VIC1-' + base64.urlsafe_b64encode(K.generate().public_key().public_bytes(s.Encoding.Raw, s.PublicFormat.Raw)).decode().rstrip('='))"
+          $p = Start-Process -Wait -PassThru -FilePath $exe -ArgumentList '--emitir', '--chave', 'teste.pem', '--chave-publica', 'teste_pub.pem', `
+            '--central', $cod, '--cliente', '"Central Ação"', '--plano', 'completo', '--cameras', '100', '--servidores', '3', `
+            '--vencimento', '2030-12-31', '--saida', 'central.vlic'
+          if ($p.ExitCode -ne 0) { throw "Gerador (licença de central) terminou com código $($p.ExitCode)" }
+          python src\scripts\ci_conferir_licenca.py central.vlic teste_pub.pem $cod
+          if ($LASTEXITCODE -ne 0) { throw 'Licença de central gerada no Windows não confere' }
           # A janela abre e continua aberta (sem a chave do fornecedor ela só avisa)
           $p = Start-Process -FilePath $exe -PassThru
           Start-Sleep 8

@@ -1,5 +1,31 @@
 # Notas da versão
 
+## 1.8.0 — em preparação (ainda não publicada)
+
+Quinta etapa da arquitetura distribuída (D5): **License Manager**. Uma licença só para a Central, repartida em
+**cotas assinadas** entre os servidores. Inclui tudo da 1.7.0, que não chegou a ser publicada. Detalhes e testes em
+`docs/ARQUITETURA_DISTRIBUIDA.md` (seção 7.6).
+
+**Banco:** migração aditiva na Central (licenças, cotas por servidor e histórico das cotas emitidas). O banco do
+servidor não muda. Quem não usa Central continua com a licença própria de cada servidor, como antes.
+
+- **Licença de central:** o fornecedor emite para o **código da Central** (`VIC1-…`, em *Licenciamento* da
+  Central) com câmeras, câmeras com IA, módulos, usuários e empresas por servidor, número de servidores e
+  **tolerância** (dias que um servidor funciona sem falar com a Central; padrão 30).
+- **Cotas por servidor:** a Central reparte câmeras, câmeras com IA e limites por módulo entre os servidores, sem
+  passar do total, e assina uma cota para cada um. O servidor confere a assinatura sem internet.
+- **Central fora do ar:** os servidores seguem funcionando até o fim da tolerância; a Central renova as cotas
+  sozinha quando volta.
+- **Transferir e ampliar:** passar câmeras de um servidor para outro (o aumento espera a redução ser confirmada) e
+  instalar uma licença maior da mesma Central, que reemite todas as cotas.
+- **Alertas:** licença vencendo, cota de servidor perto do fim do prazo, cota recusada e licença adulterada.
+- **Distribuição de câmeras:** servidor com a licença cheia ou bloqueada não recebe câmeras; câmera transferida
+  deixa de contar na licença da origem.
+- **Gerador de Licenças:** aceita o código da Central no mesmo campo do código da instalação e emite a licença de
+  central (servidores e dias sem a Central). Também por `scripts/licencas.py emitir-central`.
+- A chave que assina as cotas (`licenca_central.pem`) fica na pasta dos certificados da Central: inclua essa
+  pasta no backup. Sem ela, a Central ganha outro código e precisa de licença nova.
+
 ## 1.7.0 — em preparação (ainda não publicada)
 
 Quarta etapa da arquitetura distribuída (D4): **distribuição de câmeras e tarefas de IA** entre os servidores de
