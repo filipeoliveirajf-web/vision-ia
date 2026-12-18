@@ -496,7 +496,7 @@ def snapshot(cid: int, overlay: bool = False, ctx=need_any("live.view", "playbac
 async def live(request: Request, cid: int, overlay: bool = True, fps: float = 10, ctx=need("live.view")):
     """Vídeo ao vivo em MJPEG (funciona em qualquer navegador)."""
     ctx.check_camera(cid)
-    watch = auth.SessionWatch(request.cookies.get(auth.COOKIE))
+    watch = acesso.vigia(request, ctx)
     w = manager.get(cid)
     if not w:
         raise HTTPException(404, "Câmera não encontrada")
@@ -533,13 +533,11 @@ async def live_ws(ws: WebSocket):
     feito no navegador: {"cam": 1, "meta": true} faz chegar, em mensagens de texto, as caixas, cercas e
     linhas da câmera (sem imagem nenhuma).
     """
-    user = auth.read_token(ws.cookies.get(auth.COOKIE))
-    ctx = acesso.build(None, user, ws.headers.get("x-empresa")) if user else None
-    if not user or user["must_change"] or not ctx.can("live.view"):
+    ctx, watch = acesso.ctx_ws(ws)
+    if ctx is None or not ctx.can("live.view"):
         await ws.close(code=4401)
         return
     allowed = ctx.camera_ids()
-    watch = auth.SessionWatch(ws.cookies.get(auth.COOKIE))
     await ws.accept()
     subs: dict[tuple[int, bool, bool, bool], dict] = {}
     metas: dict[int, dict] = {}  # câmeras com desenho dos analíticos feito no navegador
@@ -654,9 +652,8 @@ async def live_ts(ws: WebSocket, cid: int, hd: bool = False):
     analíticos); quem decodifica é o navegador (mpegts.js + Media Source). Nenhuma imagem JPEG é gerada,
     e uma câmera assistida em vários computadores continua com uma conexão só.
     """
-    user = auth.read_token(ws.cookies.get(auth.COOKIE))
-    ctx = acesso.build(None, user, ws.headers.get("x-empresa")) if user else None
-    if not user or user["must_change"] or not ctx.can("live.view"):
+    ctx, watch = acesso.ctx_ws(ws)
+    if ctx is None or not ctx.can("live.view"):
         await ws.close(code=4401)
         return
     allowed = ctx.camera_ids()
@@ -664,7 +661,6 @@ async def live_ts(ws: WebSocket, cid: int, hd: bool = False):
     if (allowed is not None and cid not in allowed) or not w:
         await ws.close(code=4404)
         return
-    watch = auth.SessionWatch(ws.cookies.get(auth.COOKIE))
     await ws.accept()
     stream = w.ts_source(hd)
     consumer = stream.subscribe(AsyncConsumer())
@@ -693,6 +689,8 @@ async def live_ts(ws: WebSocket, cid: int, hd: bool = False):
                 await ws.send_bytes(data)
             if None in pieces or w.stop_event.is_set():
                 break  # câmera reiniciada ou removida: o navegador reconecta
+            if not watch.alive():
+                break  # saiu do sistema ou credencial revogada (conferido a cada 30 s, também com vídeo chegando)
     except (WebSocketDisconnect, RuntimeError):
         pass
     finally:
@@ -956,7 +954,7 @@ def reports_csv(start: str, end: str, ctx=need("reports.export")):
 
 @app.get("/api/events/stream")
 async def event_stream(request: Request, ctx=need("events.view")):
-    watch = auth.SessionWatch(request.cookies.get(auth.COOKIE))
+    watch = acesso.vigia(request, ctx)
     q = events.bus.subscribe()
     allowed = ctx.camera_ids()
 
@@ -1650,9 +1648,8 @@ async def dvr_play(ws: WebSocket, cid: int, start: float):
 
     from .video import FFmpegReader
 
-    user = auth.read_token(ws.cookies.get(auth.COOKIE))
-    ctx = acesso.build(None, user) if user else None
-    if not user or user["must_change"] or not ctx.can("playback.view"):
+    ctx, _ = acesso.ctx_ws(ws)
+    if ctx is None or not ctx.can("playback.view"):
         await ws.close(code=4401)
         return
     await ws.accept()

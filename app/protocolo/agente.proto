@@ -73,6 +73,7 @@ message Camera {
   double carga = 9;                // análises/s de detector que a câmera pede (0 = sem analíticos)
   string transferida_para = 10;    // câmera desligada aqui porque foi transferida (nome do servidor de destino)
   bool sem_imagem = 11;
+  int64 id_local = 12;             // D6: número da câmera neste servidor (endereços do vídeo direto)
 }
 
 // Tarefa de IA de uma câmera (AI Task Manager da Central)
@@ -225,6 +226,7 @@ message MensagemCentral {
 message BoasVindas {
   string versao = 1;
   repeated string recursos = 2;
+  string chave_credenciais = 3;    // D6: chave pública Ed25519 (base64) das credenciais de vídeo emitidas pela Central
 }
 
 message Confirmacao {

@@ -307,7 +307,7 @@ def inventario_pb():
                 tarefas, carga = distribuicao.tarefas(w)
             except Exception:  # noqa: BLE001 — uma câmera com problema não tira as outras do inventário
                 log.exception("tarefas de IA da câmera %s", c["id"])
-        cams.append(pb.Camera(uid=c.get("uid") or "", nome=c["name"], ativa=bool(c["enabled"]),
+        cams.append(pb.Camera(uid=c.get("uid") or "", id_local=int(c["id"]), nome=c["name"], ativa=bool(c["enabled"]),
                               online=bool(w and w.online), grava=bool(c["record"]), ia=ia,
                               setor=c.get("sector") or "", carga=carga,
                               tarefas=[pb.TarefaIA(**t) for t in tarefas],
@@ -326,7 +326,14 @@ def inventario_pb():
         gpus=gpus, discos=discos, redes=redes, servicos_ativos=ativos, cameras=cams, aceleracao_ia=acel,
         json_extra=json.dumps({"ffmpeg": (hw.get("ffmpeg") or {}).get("version", ""),
                                "aceleracao_video": (hw.get("ffmpeg") or {}).get("hwaccels", []),
-                               "licenca": _licenca_resumo()}, default=str))
+                               "licenca": _licenca_resumo(), "acesso": _acesso()}, default=str))
+
+
+def _acesso() -> dict:
+    """Como as estações chegam a este servidor (D6: vídeo direto para os operadores da Central)."""
+    from . import tls
+
+    return {"porta": config.PORT, **tls.advertised()}
 
 
 def _licenca_resumo() -> dict:
@@ -480,6 +487,10 @@ def _canal_uma_vez(stop: threading.Event) -> None:
             acordar.clear()
 
     def tratar_comando(c) -> None:
+        if c.tipo.startswith(("busca.", "credenciais.")):
+            # D6: buscas do operador da Central (podem levar segundos) e revogação de credenciais
+            threading.Thread(target=comando_busca, args=(c,), daemon=True, name="agente-busca").start()
+            return
         if c.tipo.startswith("camera.") or c.tipo.startswith("licenca."):
             # Cadastro e câmera ligando podem levar segundos: fora da thread que lê o canal
             threading.Thread(target=comando_camera, args=(c,), daemon=True, name="agente-comando").start()
@@ -495,6 +506,20 @@ def _canal_uma_vez(stop: threading.Event) -> None:
             acordar.set()  # manda já, sem esperar a próxima volta
 
     trava_comandos = threading.Lock()   # um comando de câmera por vez (a Central pode reenviar o mesmo)
+
+    def comando_busca(c) -> None:
+        from . import busca_central
+
+        try:
+            dados = json.loads(c.json or "{}")
+        except ValueError:
+            dados = {}
+        ok, detalhe, res = busca_central.executar(c.tipo, dados if isinstance(dados, dict) else {})
+        try:
+            mandar(resultado=pb.ResultadoComando(comando_id=c.id, ok=ok, detalhe=detalhe[:500],
+                                                 json=json.dumps(res, default=str)))
+        except Exception:  # noqa: BLE001 — canal caiu: a busca vence na Central (o operador vê "sem resposta")
+            log.warning("resultado do comando %s não enviado", c.id)
 
     def comando_camera(c) -> None:
         from . import distribuicao
@@ -572,6 +597,10 @@ def _canal_uma_vez(stop: threading.Event) -> None:
                 tratar_comando(resp.comando)
             elif corpo == "boas_vindas":
                 recursos = set(resp.boas_vindas.recursos)
+                if resp.boas_vindas.chave_credenciais:
+                    from . import credencial_central
+
+                    credencial_central.guardar_chave(resp.boas_vindas.chave_credenciais)
                 _set(central_versao=resp.boas_vindas.versao, sincroniza="sincronizacao" in recursos,
                      distribui="distribuicao" in recursos)
                 if "distribuicao" in recursos:

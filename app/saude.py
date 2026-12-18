@@ -77,6 +77,10 @@ def install_middleware(app):
                         a[2] = max(a[2], ms)
                         if status >= 500:
                             a[3] += 1
+            if "credencial" in request.query_params:
+                # D6: tela de operação da Central (outra origem) lendo o vídeo e as imagens daqui. A credencial vai
+                # no endereço (nunca em cookie), então liberar a leitura para outra origem não expõe sessões daqui.
+                resp.headers["Access-Control-Allow-Origin"] = "*"
             resp.headers.setdefault("X-Content-Type-Options", "nosniff")
             resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
             resp.headers.setdefault("Referrer-Policy", "same-origin")

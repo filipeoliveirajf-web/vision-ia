@@ -10,12 +10,15 @@ Demais perfis: sempre presos à própria empresa e, se configurado, a câmeras/s
 from __future__ import annotations
 
 import json
+import logging
 import time
 from dataclasses import dataclass, field
 
 from fastapi import Depends, HTTPException, Request
 
 from . import db
+
+log = logging.getLogger("vms.acesso")
 
 # ------------------------------------------------------------------ permissões
 PERMISSIONS = {
@@ -197,6 +200,8 @@ class Ctx:
     ip: str = ""
     _cams: set | None = None
     _loaded: bool = False
+    credencial: dict | None = None   # D6: acesso com credencial emitida pela Central (credencial_central.py)
+    chave_central: str = ""
 
     @property
     def superadmin(self) -> bool:
@@ -325,11 +330,58 @@ def build(request: Request | None, user: dict, company_header: str | None = None
     return Ctx(user=user, perms=user_perms(user), company_id=company, scope=scope, ip=ip)
 
 
+def _ctx_credencial(token: str, ip: str) -> Ctx:
+    from . import credencial_central
+
+    try:
+        return credencial_central.contexto(token, ip)
+    except credencial_central.CredencialInvalida as e:
+        raise HTTPException(401, f"Credencial da Central recusada ({e})") from None
+
+
 def ctx_from_request(request: Request) -> Ctx:
     from . import auth
 
+    cred = request.query_params.get("credencial")
+    if cred:
+        # D6: operador da Central. Só leitura: a credencial vale para GET (vídeo, imagens, linha do tempo).
+        if request.method not in ("GET", "HEAD"):
+            raise HTTPException(403, "A credencial da Central só permite consultar")
+        return _ctx_credencial(cred, request.client.host if request.client else "")
     user = auth.current_user(request)
     return build(request, user, request.headers.get("x-empresa") or request.query_params.get("empresa"))
+
+
+def ctx_ws(ws) -> tuple[Ctx | None, object]:
+    """Contexto de uma conexão WebSocket (vídeo): sessão do próprio servidor ou credencial da Central.
+    Devolve (ctx, vigia) — ctx None = recusar (código 4401)."""
+    from . import auth
+
+    cred = ws.query_params.get("credencial")
+    ip = ws.client.host if ws.client else ""
+    if cred:
+        from . import credencial_central
+
+        try:
+            ctx = credencial_central.contexto(cred, ip)
+        except credencial_central.CredencialInvalida as e:
+            log.info("credencial da Central recusada (%s) de %s", e, ip)
+            return None, None
+        return ctx, credencial_central.Vigia(ctx)
+    token = ws.cookies.get(auth.COOKIE)
+    user = auth.read_token(token)
+    if not user or user["must_change"]:
+        return None, None
+    return build(None, user, ws.headers.get("x-empresa")), auth.SessionWatch(token)
+
+
+def vigia(request: Request, ctx: Ctx):
+    """Vigia de uma conexão longa (HTTP) já autorizada: sessão ou credencial."""
+    from . import auth, credencial_central
+
+    if ctx.credencial is not None:
+        return credencial_central.Vigia(ctx)
+    return auth.SessionWatch(request.cookies.get(auth.COOKIE))
 
 
 def need(*perms: str):

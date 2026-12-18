@@ -925,17 +925,13 @@ async def face_identify(photo: UploadFile = File(...), reason: str = Form(...), 
             "note": "Candidatas por similaridade. Nenhum resultado confirma identidade sem análise humana."}
 
 
-@router.post("/api/face/forensics")
-async def face_forensics(photo: UploadFile = File(...), reason: str = Form(...), start: str = Form(""),
-                         end: str = Form(""), camera: int | None = Form(None), ctx=need("face.forensics")):
-    """Procura a pessoa da foto nas correspondências e alertas guardados (assinaturas cifradas)."""
-    if len(reason.strip()) < 10:
-        raise HTTPException(400, "Informe a justificativa da busca (mínimo 10 caracteres)")
-    svc = _svc()
-    a, emb = await asyncio.to_thread(_probe, svc, _decode(await photo.read()))
+def buscar_no_historico(ctx, model: str, emb, start: str = "", end: str = "", camera: int | None = None,
+                        limite: int = 100) -> tuple[list[dict], list[dict]]:
+    """Busca forense nas correspondências guardadas, nas câmeras que o contexto pode ver. Devolve (analisados,
+    resultados). Usada aqui e na busca pedida pela Central (app/busca_central.py)."""
     s_, a_ = ctx.camera_sql()
     cs_, ca_ = ctx.company_sql()
-    sql, args = "SELECT * FROM face_matches WHERE template IS NOT NULL AND model = ?" + s_ + cs_, [svc.model, *a_, *ca_]
+    sql, args = "SELECT * FROM face_matches WHERE template IS NOT NULL AND model = ?" + s_ + cs_, [model, *a_, *ca_]
     if start:
         sql += " AND ts >= ?"
         args.append(_day(start))
@@ -958,11 +954,24 @@ async def face_forensics(photo: UploadFile = File(...), reason: str = Form(...),
             hits.append((sim, r))
     hits.sort(key=lambda x: -x[0])
     names = _cam_names()
-    pids = {r["person_id"] for _, r in hits[:100] if r["person_id"]}
+    pids = {r["person_id"] for _, r in hits[:limite] if r["person_id"]}
     persons = {p["id"]: p for p in db.query(
         f"SELECT id, name, code, list FROM persons WHERE id IN ({','.join('?' * len(pids)) or 'NULL'})", tuple(pids))}
     out = [{**_match_out(r, names, persons), "search_similarity": round(sim, 4), "above_threshold": sim >= thr}
-           for sim, r in hits[:100]]
+           for sim, r in hits[:limite]]
+    return rows, out
+
+
+@router.post("/api/face/forensics")
+async def face_forensics(photo: UploadFile = File(...), reason: str = Form(...), start: str = Form(""),
+                         end: str = Form(""), camera: int | None = Form(None), ctx=need("face.forensics")):
+    """Procura a pessoa da foto nas correspondências e alertas guardados (assinaturas cifradas)."""
+    if len(reason.strip()) < 10:
+        raise HTTPException(400, "Informe a justificativa da busca (mínimo 10 caracteres)")
+    svc = _svc()
+    a, emb = await asyncio.to_thread(_probe, svc, _decode(await photo.read()))
+    thr = ajustes.threshold()
+    rows, out = await asyncio.to_thread(buscar_no_historico, ctx, svc.model, emb, start, end, camera)
     auditoria.log_action(ctx, "face_busca_forense", "histórico", {"motivo": reason[:300], "analisados": len(rows),
                                                                   "resultados": len(out), "inicio": start, "fim": end,
                                                                   "camera": camera})
