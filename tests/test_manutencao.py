@@ -715,6 +715,13 @@ def test_teste_de_restauracao_ponta_a_ponta(app_client, mm):
         with zipfile.ZipFile(api_operacao.BACKUP_DIR / name) as z:
             meta = json.loads(z.read("backup.json"))
             assert "secret.key.enc" in z.namelist() and meta["tabelas"]["cameras"] >= 1
+            # D7: com senha, o banco também vai cifrado (nada do SQLite legível dentro do zip)
+            assert api_operacao.BANCO_CIFRADO in z.namelist() and "vms.db" not in z.namelist() and meta["banco_cifrado"]
+            assert z.read(api_operacao.BANCO_CIFRADO).startswith(api_operacao.BANCO_MAGICO)
+        bruto = (api_operacao.BACKUP_DIR / name).read_bytes()
+        assert b"SQLite format 3" not in bruto and b"Cam restaura" not in bruto
+        v = manutencao.verify_backup(api_operacao.BACKUP_DIR / name)
+        assert v["ok"] and v["banco_cifrado"] and v["tabelas"] >= 1, v
         antes = db.one("SELECT COUNT(*) AS n FROM cameras")["n"]
         r = app_client.post(f"/api/backups/{name}/testar-restauracao")
         assert r.status_code == 200, r.text
@@ -819,3 +826,32 @@ def test_restauracao_pelo_terminal_continua_igual(app_client, mm, tmp_path, monk
     assert (dados / "secret.key").exists() and (dados / "licenca.vlic").exists()
     assert (dados / "vms.db").read_bytes()[:15] == b"SQLite format 3"
     assert [p.read_bytes() for p in dados.glob("vms.antes-da-restauracao_*.db")] == [b"banco antigo"]
+
+
+def test_restauracao_pelo_terminal_com_banco_cifrado(app_client, mm, tmp_path, monkeypatch):
+    """D7: backup com senha leva o banco cifrado; a restauração pede a senha e recusa a errada sem tocar nos dados."""
+    from app import api_operacao, config
+
+    login(app_client, *ADMIN)
+    assert app_client.put("/api/backup/config", json={"ativo": True, "hora": "03:30", "manter": 14, "destino": "",
+                                                       "senha": "SenhaBackup2026"}).status_code == 200
+    try:
+        name = app_client.post("/api/backup/agora").json()["ultimo"]["name"]
+    finally:
+        app_client.put("/api/backup/config", json={"ativo": True, "hora": "03:30", "manter": 14, "destino": "", "senha": ""})
+    src = api_operacao.BACKUP_DIR / name
+    with zipfile.ZipFile(src) as z:
+        assert "vms.db" not in z.namelist() and api_operacao.BANCO_CIFRADO in z.namelist()
+    dados = tmp_path / "dados"
+    dados.mkdir()
+    (dados / "vms.db").write_bytes(b"banco antigo")
+    monkeypatch.setattr(config, "DATA_DIR", dados)
+    monkeypatch.setattr(config, "DB_PATH", dados / "vms.db")
+    monkeypatch.setattr(config, "FACES_DIR", dados / "faces")
+    with pytest.raises(SystemExit, match="senha"):
+        api_operacao.restore(str(src), "SenhaErrada2026")
+    assert (dados / "vms.db").read_bytes() == b"banco antigo"
+    msg = api_operacao.restore(str(src), "SenhaBackup2026")
+    assert "restaurado" in msg
+    assert (dados / "vms.db").read_bytes()[:15] == b"SQLite format 3"
+    assert (dados / "secret.key").exists()

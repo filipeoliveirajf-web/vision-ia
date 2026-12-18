@@ -774,6 +774,55 @@ def unwrap_key(blob: bytes, passphrase: str) -> bytes:
         raise ValueError("senha do backup incorreta") from None
 
 
+BANCO_MAGICO = b"VIBD1\n"
+BANCO_CIFRADO = "vms.db.cifrado"   # D7: com senha de backup, o banco também vai cifrado
+
+
+def _chave_banco(master: bytes):
+    from . import seguranca
+
+    return lambda sal: seguranca._derive(b"backup-banco:" + sal, master)   # uma chave por arquivo (sal aleatório)
+
+
+def cifrar_banco(db_file: Path, destino: Path, master: bytes) -> None:
+    """Banco do backup cifrado com uma chave derivada da chave mestra (que vai no backup protegida pela senha)."""
+    from .protocolo import arquivo_cifrado
+
+    with open(db_file, "rb") as f, open(destino, "wb") as out:
+        arquivo_cifrado.cifrar(f, out, _chave_banco(master), BANCO_MAGICO)
+
+
+def extract_db(z: zipfile.ZipFile, key: bytes | None, db_path: Path) -> None:
+    """Grava o banco do backup em db_path (cifrado: precisa da chave mestra já aberta com a senha)."""
+    import shutil
+    import tempfile
+
+    from .protocolo import arquivo_cifrado
+
+    names = z.namelist()
+    if "vms.db" in names:
+        with z.open("vms.db") as src, open(db_path, "wb") as dst:   # em partes: o banco pode ter GBs
+            shutil.copyfileobj(src, dst, 1 << 20)
+        return
+    if BANCO_CIFRADO not in names:
+        raise ValueError("falta o banco de dados (vms.db)")
+    if key is None:
+        raise ValueError("o banco do backup é cifrado e a chave não abriu (senha do backup)")
+    with tempfile.TemporaryDirectory(dir=db_path.parent) as tmp:
+        cifrado = Path(tmp) / BANCO_CIFRADO
+        with z.open(BANCO_CIFRADO) as src, open(cifrado, "wb") as dst:
+            shutil.copyfileobj(src, dst, 1 << 20)
+        try:
+            with open(cifrado, "rb") as f, open(db_path, "wb") as out:
+                arquivo_cifrado.decifrar(f, out, _chave_banco(key), BANCO_MAGICO, "chave do backup não abre o banco")
+        except arquivo_cifrado.ErroArquivoCifrado as e:
+            raise ValueError(f"banco do backup: {e}") from None
+
+
+def has_db(names: list[str]) -> bool:
+    return "vms.db" in names or BANCO_CIFRADO in names
+
+
 def table_counts(db_file: Path) -> dict[str, int]:
     """Linhas de cada tabela (manifesto do backup: o teste de restauração confere se voltou tudo)."""
     import sqlite3
@@ -808,10 +857,18 @@ def make_backup(note: str = "", keep: int = 14) -> dict:
         src.close()
     path = BACKUP_DIR / name
     manifest = table_counts(tmp_db)
+    key = config.DATA_DIR / "secret.key"
+    passphrase = manutencao.backup_passphrase()
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
-        z.write(tmp_db, "vms.db")
-        key = config.DATA_DIR / "secret.key"
-        passphrase = manutencao.backup_passphrase()
+        if passphrase and key.exists():
+            enc_db = BACKUP_DIR / f".{name}.db.cifrado"
+            try:
+                cifrar_banco(tmp_db, enc_db, key.read_bytes())
+                z.write(enc_db, BANCO_CIFRADO, compress_type=zipfile.ZIP_STORED)   # cifrado não comprime
+            finally:
+                enc_db.unlink(missing_ok=True)
+        else:
+            z.write(tmp_db, "vms.db")
         if key.exists():
             if passphrase:
                 z.writestr("secret.key.enc", wrap_key(key.read_bytes(), passphrase))
@@ -831,6 +888,7 @@ def make_backup(note: str = "", keep: int = 14) -> dict:
             z.write(f, f"faces/{f.name}")
         z.writestr("backup.json", json.dumps({"versao": config.VERSION, "criado": time.time(), "nota": note,
                                               "chave_protegida": bool(passphrase), "tabelas": manifest,
+                                              "banco_cifrado": bool(passphrase and key.exists()),
                                               "tls": tls_in_use()},
                                              ensure_ascii=False))
     tmp_db.unlink(missing_ok=True)
@@ -912,11 +970,8 @@ def company_tls_warning(meta: dict) -> str:
 
 def restore_files(z: zipfile.ZipFile, key: bytes | None, data_dir: Path, db_path: Path, faces_dir: Path):
     """Grava o conteúdo do backup nas pastas dadas: as da instalação (restauração) ou temporárias (teste)."""
-    import shutil
-
     names = z.namelist()
-    with z.open("vms.db") as src, open(db_path, "wb") as dst:
-        shutil.copyfileobj(src, dst, 1 << 20)
+    extract_db(z, key, db_path)
     if key is not None:
         (data_dir / "secret.key").write_bytes(key)
     for extra in EXTRAS:
@@ -951,7 +1006,7 @@ def restore(zip_path: str, passphrase: str | None = None) -> str:
     import shutil
 
     with zipfile.ZipFile(zip_path) as z:
-        if "vms.db" not in z.namelist():
+        if not has_db(z.namelist()):
             raise SystemExit("Arquivo não é um backup do Vision IA (falta vms.db)")
         try:
             key = open_key(z, passphrase)
@@ -963,7 +1018,10 @@ def restore(zip_path: str, passphrase: str | None = None) -> str:
         for suffix in ("-wal", "-shm"):
             p = config.DB_PATH.with_name(config.DB_PATH.name + suffix)
             p.unlink(missing_ok=True)
-        restore_files(z, key, config.DATA_DIR, config.DB_PATH, config.FACES_DIR)
+        try:
+            restore_files(z, key, config.DATA_DIR, config.DB_PATH, config.FACES_DIR)
+        except ValueError as e:
+            raise SystemExit(f"Não foi possível restaurar: {e}") from None
         meta = json.loads(z.read("backup.json")) if "backup.json" in z.namelist() else {}
     warn = company_tls_warning(meta)
     return (f"Backup restaurado. O banco anterior foi guardado como vms.antes-da-restauracao_{stamp}.db"

@@ -26,7 +26,6 @@ import os
 import re
 import secrets
 import shutil
-import struct
 import subprocess
 import tempfile
 import threading
@@ -39,14 +38,13 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from app.protocolo import totp
+from app.protocolo import arquivo_cifrado, totp
 
 from . import config
 
 log = logging.getLogger("central.seguranca")
 
 MAGICO = b"VCBK1\n"
-BLOCO = 4 * 1024 * 1024
 PADRAO_BACKUP = {"ativo": True, "hora": "02:30", "manter": 14, "pasta": ""}
 PAPEIS_SEMPRE = ("admin", "leitura")
 
@@ -61,53 +59,17 @@ def _chave_senha(senha: str, sal: bytes) -> bytes:
 
 
 def cifrar_arquivo(origem: Path, destino: Path, senha: str) -> None:
-    sal, base = os.urandom(16), os.urandom(8)
-    aes = AESGCM(_chave_senha(senha, sal))
     with open(origem, "rb") as f, open(destino, "wb") as out:
-        out.write(MAGICO + sal + base)
-        n = 0
-        bloco = f.read(BLOCO)
-        while True:
-            prox = f.read(BLOCO) if bloco else b""
-            final = not prox
-            aad = MAGICO + struct.pack(">I?", n, final)
-            ct = aes.encrypt(base + struct.pack(">I", n), bloco, aad)
-            out.write(struct.pack(">I", len(ct)) + ct)
-            if final:
-                break
-            bloco, n = prox, n + 1
+        arquivo_cifrado.cifrar(f, out, lambda sal: _chave_senha(senha, sal), MAGICO)
 
 
 def decifrar_arquivo(origem: Path, destino: Path, senha: str) -> None:
-    with open(origem, "rb") as f, open(destino, "wb") as out:
-        cab = f.read(len(MAGICO) + 24)
-        if cab[:len(MAGICO)] != MAGICO:
-            raise ErroBackup("Arquivo não é um backup da Central")
-        sal, base = cab[len(MAGICO):len(MAGICO) + 16], cab[len(MAGICO) + 16:]
-        aes = AESGCM(_chave_senha(senha, sal))
-        n = 0
-        while True:
-            tam = f.read(4)
-            if len(tam) < 4:
-                raise ErroBackup("Backup incompleto (arquivo cortado)")
-            ct = f.read(struct.unpack(">I", tam)[0])
-            final = None
-            for marca in (False, True):
-                try:
-                    pt = aes.decrypt(base + struct.pack(">I", n), ct, MAGICO + struct.pack(">I?", n, marca))
-                    final = marca
-                    break
-                except InvalidTag:
-                    continue
-            if final is None:
-                raise ErroBackup("Senha do backup incorreta ou arquivo alterado" if n == 0
-                                 else "Backup alterado ou corrompido")
-            out.write(pt)
-            if final:
-                if f.read(1):
-                    raise ErroBackup("Backup alterado (dados depois do fim)")
-                return
-            n += 1
+    try:
+        with open(origem, "rb") as f, open(destino, "wb") as out:
+            arquivo_cifrado.decifrar(f, out, lambda sal: _chave_senha(senha, sal), MAGICO,
+                                     "Senha do backup incorreta ou arquivo alterado")
+    except arquivo_cifrado.ErroArquivoCifrado as e:
+        raise ErroBackup(str(e).replace("arquivo cifrado do Vision IA", "backup da Central")) from None
 
 
 # ---------------------------------------------------------------------- ferramentas do PostgreSQL

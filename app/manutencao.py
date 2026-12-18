@@ -404,13 +404,25 @@ def verify_backup(path: Path) -> dict:
             if bad:
                 out["erro"] = f"arquivo corrompido dentro do zip: {bad}"
                 return out
-            if "vms.db" not in z.namelist():
+            from . import api_operacao
+
+            if not api_operacao.has_db(z.namelist()):
                 out["erro"] = "falta o banco de dados (vms.db)"
                 return out
+            key = None
+            if api_operacao.BANCO_CIFRADO in z.namelist():
+                try:
+                    key = api_operacao.open_key(z, backup_passphrase(), ask=False)
+                except ValueError as e:
+                    out["erro"] = f"banco cifrado: {e} (a senha do backup mudou desde que este arquivo foi feito?)"
+                    return out
             with tempfile.TemporaryDirectory() as tmp:
                 dbf = Path(tmp) / "vms.db"
-                with z.open("vms.db") as src, open(dbf, "wb") as dst:   # em partes: o banco pode ter GBs
-                    shutil.copyfileobj(src, dst, 1 << 20)
+                try:
+                    api_operacao.extract_db(z, key, dbf)
+                except ValueError as e:
+                    out["erro"] = str(e)
+                    return out
                 con = sqlite3.connect(dbf)
                 try:
                     res = con.execute("PRAGMA quick_check").fetchone()[0]
@@ -425,6 +437,7 @@ def verify_backup(path: Path) -> dict:
             out.update(ok=True, tabelas=tables, usuarios=users,
                        chave_incluida="secret.key" in names or "secret.key.enc" in names,
                        chave_protegida="secret.key.enc" in names, licenca_incluida="licenca.vlic" in names,
+                       banco_cifrado=api_operacao.BANCO_CIFRADO in names,
                        chaves_faciais="face_keys.json" in names)
             if not out["chave_incluida"]:
                 out["aviso"] = "O backup não tem a chave de cifragem: senhas de câmeras guardadas não poderiam ser lidas."
@@ -464,7 +477,7 @@ def restore_drill(path: Path, passphrase: str | None = None) -> dict:
             dbf, faces = tmp / "vms.db", tmp / "faces"
             with zipfile.ZipFile(path) as z:
                 names = z.namelist()
-                if "vms.db" not in names:
+                if not api_operacao.has_db(names):
                     raise ValueError("falta o banco de dados (vms.db)")
                 bad = z.testzip()
                 if bad:
