@@ -84,6 +84,31 @@ namespace VisionIA
             return t;
         }
 
+        // Certificados dos servidores dos locais que a Central (certificado fixado) informou à tela dela:
+        // Central → (endereço https "host:porta" → impressão digital SHA-256). Valem enquanto o programa está aberto.
+        static readonly Dictionary<string, Dictionary<string, string>> vouched = new Dictionary<string, Dictionary<string, string>>();
+
+        public static void Vouch(Server central, string authority, string pin)
+        {
+            lock (vouched)
+            {
+                Dictionary<string, string> d;
+                if (!vouched.TryGetValue(central.Key, out d)) vouched[central.Key] = d = new Dictionary<string, string>();
+                d[authority.ToLowerInvariant()] = pin;
+            }
+        }
+
+        public static bool Vouched(Server central, string authority, string pin)
+        {
+            lock (vouched)
+            {
+                Dictionary<string, string> d;
+                string known;
+                return central.Central && central.Secure && vouched.TryGetValue(central.Key, out d) &&
+                       d.TryGetValue(authority.ToLowerInvariant(), out known) && known == pin;
+            }
+        }
+
         // Abre (ou traz para a frente) a janela de monitoramento do servidor
         public static void Open(Server s, bool fullScreen)
         {
@@ -218,6 +243,7 @@ namespace VisionIA
                 string msg = null;
                 try { msg = e.TryGetWebMessageAsString(); } catch (Exception) { }
                 if (msg == "tela-cheia") SetFull(!full);
+                else if (msg != null && msg.StartsWith("certificados\n", StringComparison.Ordinal)) Certificates(msg, e.Source);
             };
             core.NavigationCompleted += (o, e) =>
             {
@@ -245,7 +271,19 @@ namespace VisionIA
                     e.Action = CoreWebView2ServerCertificateErrorAction.AlwaysAllow;
                     return;
                 }
+                // Tela da Central: vídeo e fotos vêm direto do servidor do local, com o certificado que a Central informou
+                Uri req;
+                if (Server.Central && Uri.TryCreate(e.RequestUri, UriKind.Absolute, out req) && req.Scheme == "https" &&
+                    fp != "" && AppWindow.Vouched(Server, req.Authority, fp))
+                {
+                    e.Action = CoreWebView2ServerCertificateErrorAction.AlwaysAllow;
+                    return;
+                }
                 e.Action = CoreWebView2ServerCertificateErrorAction.Cancel;
+                Uri own;
+                if (Server.Central && Uri.TryCreate(e.RequestUri, UriKind.Absolute, out req) && Uri.TryCreate(Server.Url, UriKind.Absolute, out own) &&
+                    !string.Equals(req.Authority, own.Authority, StringComparison.OrdinalIgnoreCase))
+                    return;   // servidor de um local sem certificado confirmado pela Central: só aquele vídeo fica de fora
                 certBlocked = Server.Secure
                     ? "O certificado apresentado pelo servidor " + Server.Title + " não é o confirmado neste computador.\nConexão bloqueada por segurança."
                     : "O servidor " + Server.Title + " exige conexão criptografada (HTTPS), mas o certificado dele ainda não foi confirmado neste computador.";
@@ -272,6 +310,25 @@ namespace VisionIA
                 return;
             }
             Navigate();
+        }
+
+        // A tela da Central informa os servidores dos locais ("certificados\nhttps://host:porta SHA256\n..."). Só vale
+        // vindo da própria Central (certificado fixado); responde para a tela abrir o vídeo depois de registrado.
+        void Certificates(string msg, string source)
+        {
+            Uri src, own;
+            if (!Server.Central || !Server.Secure || !Uri.TryCreate(source ?? "", UriKind.Absolute, out src) ||
+                !Uri.TryCreate(Server.Url, UriKind.Absolute, out own) || src.Scheme != "https" ||
+                !string.Equals(src.Authority, own.Authority, StringComparison.OrdinalIgnoreCase)) return;
+            foreach (var line in msg.Split('\n').Skip(1))
+            {
+                var p = line.Trim().Split(' ');
+                Uri u;
+                if (p.Length != 2 || !Uri.TryCreate(p[0], UriKind.Absolute, out u) || u.Scheme != "https") continue;
+                var pin = p[1].ToUpperInvariant();
+                if (Tls.ValidPin(pin)) AppWindow.Vouch(Server, u.Authority, pin);
+            }
+            try { web.CoreWebView2.PostWebMessageAsString("certificados-ok"); } catch (Exception) { }
         }
 
         // Bloqueio por certificado: não tenta de novo sozinho (seria repetir a conexão com quem não é o servidor)

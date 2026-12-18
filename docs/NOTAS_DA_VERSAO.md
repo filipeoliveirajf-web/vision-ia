@@ -1,5 +1,29 @@
 # Notas da versão
 
+## 1.9.0 — em preparação (ainda não publicada)
+
+Sexta etapa da arquitetura distribuída (D6): **operador multi-servidor**. O operador entra na Central e acompanha
+as câmeras de todos os locais num catálogo só, com o vídeo vindo direto do servidor de cada local. Inclui tudo da
+1.8.0, que não chegou a ser publicada. Detalhes e testes em `docs/ARQUITETURA_DISTRIBUIDA.md` (seção 7.7).
+
+**Banco:** migração aditiva na Central (papel operador, instalações e permissões do usuário, endereço para
+operadores, foto do evento). O banco do servidor não muda. Sem Central, nada muda.
+
+- **Papel Operador na Central:** instalações que acompanha (ou todas) e permissões (gravações, eventos, busca de
+  placas, busca facial). Entra na mesma página da Central e vê só *Ao vivo*, *Busca* e *Gravações*.
+- **Ao vivo:** catálogo por instalação e setor, sem saber qual servidor é qual; mosaico de 1, 4, 9 ou 16 salvo por
+  operador; câmera de local fora do ar aparece com o motivo.
+- **Vídeo direto:** a Central emite uma credencial curta, só de leitura, por servidor; o vídeo, as fotos e as
+  gravações vêm direto do servidor do local por HTTPS. A Central não repassa vídeo.
+- **Busca em todos os locais:** eventos, placas e rosto (com justificativa obrigatória, registrada na Central e
+  em cada servidor; a foto não é guardada). Local fora do ar aparece como não pesquisado.
+- **Revogação:** bloquear, alterar ou trocar a senha de um operador corta o vídeo aberto em até 30 segundos.
+- **Endereço para operadores** em *Servidores › servidor*, quando as estações chegam ao servidor por outro
+  endereço (VPN, nome).
+- **Vision IA Cliente:** aceita a Central na lista (`https://central:37500`), confirma o certificado dela uma vez e
+  aceita os servidores dos locais só com o certificado que a Central informa.
+- *Configurações* da Central mostra a impressão digital do certificado da página, para conferir no Cliente.
+
 ## 1.8.0 — em preparação (ainda não publicada)
 
 Quinta etapa da arquitetura distribuída (D5): **License Manager**. Uma licença só para a Central, repartida em

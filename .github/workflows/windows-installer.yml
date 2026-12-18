@@ -1125,6 +1125,77 @@ jobs:
           if (-not $st.registrado) { throw 'O servidor não se considera registrado' }
           "SERVIDOR=$($srv.uid)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "OK: servidor $($srv.uid) registrado, online e com inventário na Central"
+      - name: Operador pela Central no Vision IA Cliente (D6)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cfg = Get-Content 'C:\ProgramData\Vision IA\vision-ia.env'
+          $porta = ($cfg | Where-Object { $_ -match '^VMS_PORT=' }) -replace 'VMS_PORT=', ''
+          $base = "http://localhost:$porta"
+          $s = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+          Invoke-RestMethod "$base/api/login" -Method Post -WebSession $s -ContentType 'application/json' `
+            -Body '{"username":"admin","password":"TesteCI12345"}' | Out-Null
+          $video = 'C:\camera-d6.mp4'
+          & 'C:\Program Files\Vision IA\ffmpeg\ffmpeg.exe' -hide_banner -loglevel error -f lavfi -i 'testsrc=size=640x360:rate=10' -t 900 -c:v mpeg4 -q:v 5 $video
+          Invoke-RestMethod "$base/api/cameras" -Method Post -WebSession $s -ContentType 'application/json' `
+            -Body (@{ name = 'Entrada D6'; sector = 'Portaria'; main_url = $video; record = $false } | ConvertTo-Json) | Out-Null
+          $c = 'https://127.0.0.1:37500'
+          $cs = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+          Invoke-RestMethod "$c/api/login" -Method Post -WebSession $cs -SkipCertificateCheck -ContentType 'application/json' `
+            -Body '{"usuario":"admin","senha":"CentralCI#2026x"}' | Out-Null
+          # as estações deste teste chegam ao servidor por 127.0.0.1
+          Invoke-RestMethod "$c/api/servidores/$env:SERVIDOR/endereco-operadores" -Method Put -WebSession $cs -SkipCertificateCheck `
+            -ContentType 'application/json' -Body '{"endereco":"127.0.0.1"}' | Out-Null
+          Invoke-RestMethod "$c/api/servidores/$env:SERVIDOR/comandos" -Method Post -WebSession $cs -SkipCertificateCheck `
+            -ContentType 'application/json' -Body '{"tipo":"inventario"}' | Out-Null
+          $cam = $null
+          foreach ($i in 1..40) {
+            $cam = @(Invoke-RestMethod "$c/api/operador/cameras" -WebSession $cs -SkipCertificateCheck) | Where-Object { $_.nome -eq 'Entrada D6' }
+            $a = Invoke-RestMethod "$c/api/operador/acesso" -Method Post -WebSession $cs -SkipCertificateCheck
+            if ($cam -and $cam.disponivel -and $a.cameras.($cam.uid)) { break }
+            Start-Sleep 3
+          }
+          $a | ConvertTo-Json -Depth 4 | Out-Host
+          if (-not $cam -or -not $a.cameras.($cam.uid)) { throw 'A câmera não chegou ao catálogo do operador com acesso ao vídeo' }
+          $info = Invoke-RestMethod "$c/api/central/info" -SkipCertificateCheck
+          if ($info.produto -ne 'central' -or $info.tls_sha256 -notmatch '^[0-9A-F]{64}$') { throw 'A Central não anunciou o certificado dela' }
+          Invoke-RestMethod "$c/api/usuarios" -Method Post -WebSession $cs -SkipCertificateCheck -ContentType 'application/json' `
+            -Body (@{ usuario = 'op.ci'; nome = 'Operador da CI'; senha = 'OperadorCI2026x'; papel = 'operador'; instalacoes = @($env:INSTALACAO); permissoes = @('placas') } | ConvertTo-Json) | Out-Null
+          # O Cliente confere e fixa o certificado da Central, entra como operador e recebe o vídeo direto do servidor
+          $exe = 'C:\Program Files\Vision IA\programa\VisionIA-Cliente.exe'
+          $env:VISIONIA_CLIENTE_TESTE = '1'
+          $env:VISIONIA_TESTE_USUARIO = 'op.ci'
+          $env:VISIONIA_TESTE_SENHA = 'OperadorCI2026x'
+          $saida = 'C:\janela-central'
+          $p = Start-Process -FilePath $exe -ArgumentList '--testar-janela', 'https://127.0.0.1:37500', '--saida', $saida -PassThru
+          if (-not $p.WaitForExit(180000)) { Stop-Process -Id $p.Id -Force; throw 'Janela (Central) não terminou o teste' }
+          Get-Content "$saida.txt" | Out-Host
+          $txt = Get-Content "$saida.txt" -Raw
+          if ($txt -notmatch "conexao: central https 37500 certificado $($info.tls_sha256.Substring(0, 16))") { throw 'Cliente não fixou o certificado da Central' }
+          if ($txt -notmatch 'entrou: true') { throw 'O operador não entrou na Central pelo Cliente' }
+          if ($txt -notmatch 'menu: Ao vivo, Busca' -or $txt -match 'Painel global') { throw 'O operador devia ver só a operação' }
+          if ($txt -notmatch 'video: true') { throw 'O vídeo do servidor do local não chegou à janela do Cliente' }
+          # Lista salva com a Central: o Cliente reconhece e só aceita o certificado fixado
+          $dir = Join-Path $env:APPDATA 'Vision IA Cliente'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $lista = Join-Path $dir 'servidores.txt'
+          $antes = if (Test-Path $lista) { Get-Content $lista -Raw } else { $null }
+          $out = Join-Path $env:TEMP 'cliente-central.txt'
+          Set-Content -Path $lista -Encoding utf8 -Value "Central`t127.0.0.1`t37500`t0`t`t37500`t$($info.tls_sha256)`tcentral"
+          Start-Process -Wait -FilePath $exe -ArgumentList '--verificar', $out
+          Get-Content $out | Out-Host
+          if ((Get-Content $out -Raw) -notmatch 'salvo\t127\.0\.0\.1:37500\tno ar\t.*https 37500 central') { throw 'Cliente não leu a Central salva' }
+          Set-Content -Path $lista -Encoding utf8 -Value "Central`t127.0.0.1`t37500`t0`t`t37500`t$('B' * 64)`tcentral"
+          Start-Process -Wait -FilePath $exe -ArgumentList '--verificar', $out
+          if ((Get-Content $out -Raw) -notmatch 'certificado-bloqueado central') { throw 'Certificado diferente da Central não foi bloqueado' }
+          if ($null -ne $antes) { Set-Content -Path $lista -Value $antes -NoNewline } else { Remove-Item $lista }
+          Write-Host 'OK: Cliente abre a Central (certificado fixado), operador vê só a operação e o vídeo vem direto do servidor'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: janela-central
+          path: C:\janela-central*
+          if-no-files-found: ignore
       - name: Reiniciar o serviço da Central (parada controlada) e o servidor volta sozinho
         shell: pwsh
         run: |

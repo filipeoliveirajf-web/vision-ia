@@ -43,6 +43,7 @@ namespace VisionIA
         public string Id = "";
         public int HttpsPort;          // porta HTTPS confirmada (0 = conexão sem criptografia)
         public string Pin = "";        // SHA-256 do certificado confirmado (fixado) — ver Certificado.cs
+        public bool Central;           // Central Vision IA (operação de vários locais): só HTTPS, na própria porta
         // situação (não é salva)
         public bool Online;
         public string Version = "";
@@ -61,7 +62,8 @@ namespace VisionIA
         string HostPart { get { return Host.Contains(":") && !Host.StartsWith("[") ? "[" + Host + "]" : Host; } }
         public string PlainUrl { get { return "http://" + HostPart + ":" + Port + "/"; } }
         public string HttpsUrl(int port) { return "https://" + HostPart + ":" + port + "/"; }
-        public string Url { get { return Secure ? HttpsUrl(HttpsPort) : PlainUrl; } }
+        public string Url { get { return Secure ? HttpsUrl(HttpsPort) : Central ? HttpsUrl(Port) : PlainUrl; } }
+        public string InfoPath { get { return Central ? "api/central/info" : "api/info"; } }
         public string Key { get { return (Host + "_" + Port).ToLowerInvariant(); } }
         public string Title { get { return string.IsNullOrEmpty(Name) ? Host : Name; } }
     }
@@ -95,6 +97,7 @@ namespace VisionIA
                     int hp;
                     var pin = p.Length > 6 ? p[6].Trim().ToUpperInvariant() : "";
                     if (p.Length > 6 && int.TryParse(p[5], out hp) && hp > 0 && hp < 65536 && Tls.ValidPin(pin)) { srv.HttpsPort = hp; srv.Pin = pin; }
+                    srv.Central = p.Length > 7 && p[7].Trim() == "central";
                     list.Add(srv);
                 }
             }
@@ -105,11 +108,12 @@ namespace VisionIA
         public static void Save(IEnumerable<Server> servers)
         {
             Directory.CreateDirectory(Dir);
-            var sb = new StringBuilder("# nome\tendereço\tporta\tabrir ao iniciar\tcódigo do servidor\tporta HTTPS\tcertificado confirmado (SHA-256)\r\n");
+            var sb = new StringBuilder("# nome\tendereço\tporta\tabrir ao iniciar\tcódigo do servidor\tporta HTTPS\tcertificado confirmado (SHA-256)\ttipo\r\n");
             foreach (var s in servers)
                 sb.Append(Clean(s.Name)).Append('\t').Append(Clean(s.Host)).Append('\t').Append(s.Port).Append('\t')
                   .Append(s.Auto ? "1" : "0").Append('\t').Append(Clean(s.Id)).Append('\t')
-                  .Append(s.Secure ? s.HttpsPort.ToString() : "").Append('\t').Append(s.Secure ? s.Pin : "").Append("\r\n");
+                  .Append(s.Secure ? s.HttpsPort.ToString() : "").Append('\t').Append(s.Secure ? s.Pin : "").Append('\t')
+                  .Append(s.Central ? "central" : "servidor").Append("\r\n");
             var utf8 = new UTF8Encoding(false);
             File.WriteAllText(ServersFile, sb.ToString(), utf8);
             File.WriteAllText(OptionsFile, "telacheia=" + (FullScreen ? "1" : "0") + "\r\n", utf8);
@@ -127,6 +131,7 @@ namespace VisionIA
                 if (known == null) return;
                 known.HttpsPort = s.HttpsPort;
                 known.Pin = s.Pin;
+                known.Central = s.Central;
                 Save(all);
             }
             catch (Exception) { }
@@ -170,6 +175,7 @@ namespace VisionIA
         {
             s.PinMismatch = false;
             s.SeenPin = "";
+            if (s.Central) { CheckCentral(s); return; }
             try
             {
                 Tls.Reply r;
@@ -207,6 +213,10 @@ namespace VisionIA
                 {
                     r = Tls.Get(s.PlainUrl + "api/info", null, 3000);
                     if (r.Error != null) r = TryOtherPort(s, r);
+                    // Porta que não fala HTTP: pode ser uma Central (só HTTPS)
+                    var fe = r.Error as WebException;
+                    if (fe != null && fe.Status != WebExceptionStatus.ConnectFailure && fe.Status != WebExceptionStatus.Timeout &&
+                        fe.Status != WebExceptionStatus.NameResolutionFailure && IsCentral(s)) { s.Central = true; CheckCentral(s); return; }
                 }
                 if (r.Error != null) throw r.Error;
                 var info = Json.Parse(r.Body);
@@ -235,6 +245,51 @@ namespace VisionIA
                 s.Error = "resposta inválida (não é um servidor Vision IA?)";
             }
             s.Checked = DateTime.Now;
+        }
+
+        // Central Vision IA: só HTTPS na porta da interface. Com o certificado confirmado, só aceita ele; no primeiro
+        // contato anota o certificado apresentado (que tem de ser o anunciado) para o usuário confirmar (Tls.Offer).
+        static void CheckCentral(Server s)
+        {
+            try
+            {
+                var r = Tls.Get(s.HttpsUrl(s.Port) + s.InfoPath, s.Secure ? s.Pin : null, 3000, !s.Secure);
+                if (s.Secure && r.Error != null && r.Seen != "" && r.Seen != s.Pin) { Block(s, r.Seen); return; }
+                if (r.Error != null) throw r.Error;
+                var info = Json.Parse(r.Body);
+                if (Str(info, "produto") != "central") { Fail(s, "não é uma Central Vision IA"); return; }
+                var anunciado = Str(info, "tls_sha256").ToUpperInvariant();
+                s.Online = true;
+                s.Error = "";
+                s.Version = Str(info, "versao");
+                var name = Str(info, "nome");
+                if (s.Name == "" && name != "") s.Name = name;
+                if (!s.Secure)
+                {
+                    if (anunciado == "" || anunciado != r.Seen) { Fail(s, "a Central apresentou um certificado diferente do que anuncia"); return; }
+                    s.OfferPort = s.Port;
+                    s.OfferPin = anunciado;
+                }
+                s.Checked = DateTime.Now;
+            }
+            catch (WebException e)
+            {
+                Fail(s, e.Status == WebExceptionStatus.Timeout ? "sem resposta" :
+                        e.Status == WebExceptionStatus.ConnectFailure ? "fora do ar ou porta bloqueada" :
+                        e.Status == WebExceptionStatus.TrustFailure || e.Status == WebExceptionStatus.SecureChannelFailure ?
+                            "falha na conexão criptografada" : "não respondeu");
+            }
+            catch (Exception) { Fail(s, "resposta inválida (não é uma Central Vision IA?)"); }
+        }
+
+        static bool IsCentral(Server s)
+        {
+            try
+            {
+                var r = Tls.Get(s.HttpsUrl(s.Port) + "api/central/info", null, 3000, true);
+                return r.Error == null && Str(Json.Parse(r.Body), "produto") == "central";
+            }
+            catch (Exception) { return false; }
         }
 
         static void Block(Server s, string seen)
@@ -506,7 +561,7 @@ namespace VisionIA
             foreach (var c in new Control[] { name, host, port }) { c.Dock = DockStyle.Top; c.BackColor = Theme.Panel; c.ForeColor = Theme.Text; }
             t.Controls.Add(lbl("Nome (opcional, ex.: Portaria)"));
             t.Controls.Add(name);
-            t.Controls.Add(lbl("Endereço IP ou nome do computador servidor"));
+            t.Controls.Add(lbl("Endereço IP ou nome do servidor ou da Central"));
             t.Controls.Add(host);
             t.Controls.Add(lbl("Porta"));
             t.Controls.Add(port);
@@ -525,6 +580,8 @@ namespace VisionIA
             ok.Click += (o, e) =>
             {
                 var h = host.Text.Trim();
+                var https = h.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+                if (https) h = h.Substring(8);
                 if (h.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) h = h.Substring(7);
                 h = h.TrimEnd('/');
                 var colon = h.LastIndexOf(':');
@@ -538,6 +595,7 @@ namespace VisionIA
                 Result.Name = name.Text.Trim();
                 Result.Host = h;
                 Result.Port = (int)port.Value;
+                if (https) Result.Central = true;   // endereço https://: Central (o Cliente também descobre sozinho)
                 DialogResult = DialogResult.OK;
             };
         }
@@ -706,7 +764,7 @@ namespace VisionIA
             foreach (var s in servers)
             {
                 var state = s.Checked == DateTime.MinValue ? "verificando…" : s.Online ? "● no ar" : "● " + s.Error;
-                var addr = s.Host + ":" + s.Port + (s.Secure ? " · HTTPS " + s.HttpsPort : "");
+                var addr = s.Host + ":" + s.Port + (s.Central ? " · Central" + (s.Secure ? " (HTTPS)" : "") : s.Secure ? " · HTTPS " + s.HttpsPort : "");
                 var it = new ListViewItem(new[] { s.Title, addr, state, s.Version }) { Tag = s, Checked = s.Auto };
                 it.UseItemStyleForSubItems = false;
                 for (int i = 0; i < 4; i++) { it.SubItems[i].BackColor = Theme.Panel; it.SubItems[i].ForeColor = Theme.Text; }
@@ -764,6 +822,11 @@ namespace VisionIA
             {
                 Tls.Offer(this, s, Save);
                 if (s.Secure) { Net.Check(s); Fill(); }
+            }
+            if (s.Central && !s.Secure)
+            {
+                status.Text = "A Central " + s.Title + " só abre com o certificado confirmado" + (s.Online ? "." : ": " + s.Error + ".");
+                return;
             }
             if (s.Checked != DateTime.MinValue && !s.Online)
             {
@@ -929,11 +992,13 @@ namespace VisionIA
         static Server ParseServer(string hostPort, string name)
         {
             var hp = hostPort.Trim();
+            var central = hp.StartsWith("https://", StringComparison.OrdinalIgnoreCase);   // https://: Central
+            if (central) hp = hp.Substring(8).TrimEnd('/');
             int port = Net.DefaultPort;
             var i = hp.LastIndexOf(':');
             if (i > 0 && hp.IndexOf(':') == i && int.TryParse(hp.Substring(i + 1), out port)) hp = hp.Substring(0, i);
             else port = Net.DefaultPort;
-            return new Server { Host = hp, Port = port, Name = name ?? "" };
+            return new Server { Host = hp, Port = port, Name = name ?? "", Central = central };
         }
 
         static string Arg(string[] args, string name)
@@ -956,7 +1021,7 @@ namespace VisionIA
                     sb.Append("salvo\t").Append(s.Host).Append(':').Append(s.Port).Append('\t')
                       .Append(s.Online ? "no ar" : "erro: " + s.Error).Append('\t').Append(s.Title).Append('\t').Append(s.Version).Append('\t')
                       .Append(s.Secure ? "https " + s.HttpsPort : s.OfferPin != "" ? "http (https disponível)" : "http")
-                      .Append(s.PinMismatch ? " certificado-bloqueado" : "").Append("\r\n");
+                      .Append(s.PinMismatch ? " certificado-bloqueado" : "").Append(s.Central ? " central" : "").Append("\r\n");
                 }
                 foreach (var s in Net.Discover(2500))
                     sb.Append("encontrado\t").Append(s.Host).Append(':').Append(s.Port).Append('\t').Append(s.Title).Append('\t').Append(s.Version).Append("\r\n");
@@ -1028,6 +1093,7 @@ namespace VisionIA
             if (!AppWindow.Available) { finish(); return; }
             PrepareTls(s);   // nos testes, o certificado anunciado é aceito sozinho (endereço de rede; localhost fica em HTTP)
             say("conexao: " + (s.Secure ? "https " + s.HttpsPort + " certificado " + s.Pin.Substring(0, 16) : s.PinMismatch ? "bloqueada (certificado diferente)" : "http"));
+            if (s.Central) { RunCentralTest(s, output, say, finish); return; }
             var f = new ViewerForm(s, false, null, null);
             var step = 0;
             var timeout = new System.Windows.Forms.Timer { Interval = 90000 };
@@ -1056,6 +1122,52 @@ namespace VisionIA
                     await v.CapturePng(output + ".png");
                     say("foto: " + output + ".png");
                     await TestExtraWindow(v, output, say);
+                }
+                catch (Exception ex) { say("erro: " + ex.Message); }
+                finish();
+            };
+            f.Show();
+            Application.Run(AppContext.Current);
+        }
+
+        // Teste automático da Central (D6): entra como operador, abre o Ao vivo e confere se o vídeo de uma câmera chega
+        // direto do servidor do local (certificado dele aceito só por ter sido informado pela Central)
+        static void RunCentralTest(Server s, string output, Action<string> say, Action finish)
+        {
+            say("conexao: " + (s.Secure ? "central https " + s.Port + " certificado " + s.Pin.Substring(0, 16) : "central sem certificado confirmado: " + s.Error));
+            if (!s.Secure) { finish(); return; }
+            var f = new ViewerForm(s, false, null, null);
+            var step = 0;
+            var timeout = new System.Windows.Forms.Timer { Interval = 120000 };
+            timeout.Tick += (o, e) => { say("tempo esgotado"); finish(); };
+            timeout.Start();
+            f.Loaded = async (v, ok) =>
+            {
+                if (step++ > 0) return;
+                say("carregou: " + ok);
+                if (!ok) { finish(); return; }
+                try
+                {
+                    await Task.Delay(2500);
+                    var user = System.Environment.GetEnvironmentVariable("VISIONIA_TESTE_USUARIO") ?? "";
+                    var pass = System.Environment.GetEnvironmentVariable("VISIONIA_TESTE_SENHA") ?? "";
+                    await v.Run("document.querySelector('#login-form [name=usuario]').value=" + Js(user) +
+                                ";document.querySelector('#login-form [name=senha]').value=" + Js(pass) +
+                                ";document.querySelector('#login-form button').click();");
+                    await Task.Delay(6000);
+                    say("entrou: " + await v.Run("!document.querySelector('#shell').classList.contains('hidden')"));
+                    say("menu: " + await v.Run("[...document.querySelectorAll('#sidenav .nav-item')].map(x => x.textContent).join(', ')"));
+                    await v.Run("document.querySelector('.op-cam') && document.querySelector('.op-cam').click()");
+                    var video = "false";
+                    for (var i = 0; i < 30 && video != "true"; i++)
+                    {
+                        await Task.Delay(1000);
+                        video = await v.Run("!!document.querySelector('.op-quadro img[src]')");
+                    }
+                    say("video: " + video);
+                    say("quadro: " + await v.Run("[...document.querySelectorAll('.op-quadro')].map(x => x.innerText.replace(/\\n/g, ' / ')).join(' | ')"));
+                    await v.CapturePng(output + ".png");
+                    say("foto: " + output + ".png");
                 }
                 catch (Exception ex) { say("erro: " + ex.Message); }
                 finish();

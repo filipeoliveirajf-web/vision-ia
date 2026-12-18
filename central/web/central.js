@@ -1229,6 +1229,8 @@ async function telaConfig() {
     h('div', { class: 'card' }, h('h3', {}, 'Certificados'),
       h('p', { class: 'muted' }, 'A Central tem a própria autoridade certificadora. Cada servidor registrado recebe um certificado dela e só conecta com ele (TLS com certificado dos dois lados). Os códigos de registro levam esta impressão digital:'),
       h('code', { class: 'vc-codigo' }, c.ac_impressao),
+      h('p', { class: 'muted' }, 'Certificado desta página (HTTPS). O Vision IA Cliente mostra esta impressão digital ao conectar na Central pela primeira vez; o operador confere aqui e confirma uma única vez:'),
+      h('code', { class: 'vc-codigo' }, c.tls_sha256 || '—'),
       h('p', { class: 'muted' }, 'Endereços novos valem para códigos gerados depois da mudança. Servidores já registrados continuam conectando pelo endereço que usaram no registro.'))),
   h('div', { class: 'card' }, h('h3', {}, 'Minha senha'), formulario([
     { nome: 'atual', rotulo: 'Senha atual', tipo: 'password', obrigatorio: true, auto: 'current-password' },
@@ -1255,13 +1257,29 @@ const acessoOp = {
     if (!renovar && d && Date.now() / 1000 < this.em + d.validade_s * 0.6) return d;
     if (!this.pedido) {
       this.pedido = api('/api/operador/acesso', { method: 'POST' })
-        .then(r => { this.dados = r; this.em = Date.now() / 1000; return r; })
+        .then(async r => { await informarCliente(r); this.dados = r; this.em = Date.now() / 1000; return r; })
         .finally(() => { this.pedido = null; });
     }
     return this.pedido;
   },
   limpar() { this.dados = null; this.em = 0; },
 };
+
+// Dentro do Vision IA Cliente (janela do programa): a Central informa o certificado de cada servidor dos locais, e a
+// janela aceita só esses (o certificado da própria Central já foi confirmado no Cliente). Espera a confirmação.
+const noCliente = () => !!(window.chrome && window.chrome.webview);
+function informarCliente(a) {
+  if (!noCliente()) return Promise.resolve();
+  const linhas = Object.values(a.servidores).filter(x => x.sha256).map(x => `${x.url} ${x.sha256}`);
+  if (!linhas.length) return Promise.resolve();
+  return new Promise(ok => {
+    const fim = () => { clearTimeout(t); window.chrome.webview.removeEventListener('message', ouvir); ok(); };
+    const ouvir = ev => { if (ev.data === 'certificados-ok') fim(); };
+    const t = setTimeout(fim, 3000);   // Cliente antigo: segue sem a confirmação
+    window.chrome.webview.addEventListener('message', ouvir);
+    window.chrome.webview.postMessage(['certificados', ...linhas].join('\n'));
+  });
+}
 
 // Endereço de um arquivo de um servidor (foto de evento, gravação) com a credencial dele
 function urlServidor(a, s, caminho) {
@@ -1281,7 +1299,9 @@ async function diagnosticar(srv) {
 }
 
 const MOTIVO_CONEXAO = {
-  inacessivel: 'O navegador não conseguiu falar com o servidor do local. Se for a primeira vez neste computador, abra o servidor e aceite o certificado dele.',
+  inacessivel: noCliente()
+    ? 'Sem conexão com o servidor do local: confira a rede e o firewall (ou o endereço para operadores, na Central).'
+    : 'O navegador não conseguiu falar com o servidor do local. Se for a primeira vez neste computador, abra o servidor e aceite o certificado dele.',
   recusado: 'O servidor do local recusou a credencial da Central (confira o relógio do servidor e se ele está conectado à Central).',
 };
 
@@ -1432,7 +1452,10 @@ async function telaAoVivo() {
       estado(cx) {
         if (cx.estado === 'ok') { if (!ultimo) { msg.textContent = 'aguardando imagem…'; el.classList.add('op-espera'); } return; }
         el.classList.add('op-off');
-        if (cx.estado === 'inacessivel' && cx.srv) {
+        if (cx.estado === 'inacessivel' && cx.srv && noCliente()) {
+          msg.replaceChildren(h('span', {}, cx.motivo), h('span', { class: 'op-acoes' },
+            h('button', { onclick: e => { e.stopPropagation(); cx.agora(); } }, 'Tentar de novo')));
+        } else if (cx.estado === 'inacessivel' && cx.srv) {
           msg.replaceChildren(h('span', {}, cx.motivo), h('span', { class: 'op-acoes' },
             h('a', { href: cx.srv.url, target: '_blank', rel: 'noopener', onclick: e => e.stopPropagation() }, 'Abrir servidor'),
             h('button', { onclick: e => { e.stopPropagation(); cx.agora(); } }, 'Tentar de novo')),

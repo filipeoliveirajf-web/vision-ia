@@ -274,8 +274,21 @@ def criar_app(central: Central) -> FastAPI:
     # ------------------------------------------------------------------ público
     @app.get("/api/central/info")
     def info():
-        return {"nome": central.nome(), "versao": config.VERSAO, "ac_impressao": central.ac.ac_impressao,
-                "porta_grpc": config.PORTA_GRPC}
+        # tls_sha256: impressão digital do certificado desta página, que o Vision IA Cliente mostra para o operador
+        # confirmar uma vez e depois fixa (só aceita este certificado)
+        return {"produto": "central", "nome": central.nome(), "versao": config.VERSAO,
+                "ac_impressao": central.ac.ac_impressao, "porta_grpc": config.PORTA_GRPC,
+                "https_port": config.PORTA_WEB, "tls_sha256": _impressao_web()}
+
+    def _impressao_web() -> str:
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes
+
+        try:
+            cert = x509.load_pem_x509_certificate(central.ac.cert_file.read_bytes())
+        except (OSError, ValueError):
+            return ""
+        return cert.fingerprint(hashes.SHA256()).hex().upper()
 
     @app.get("/api/agente/ac.pem")
     def ac_pem():
@@ -970,7 +983,7 @@ def criar_app(central: Central) -> FastAPI:
         return {"nome": central.nome(), "endereco_publico": central.endereco_publico(), "porta_web": config.PORTA_WEB,
                 "porta_grpc": config.PORTA_GRPC, "ac_impressao": central.ac.ac_impressao,
                 "retencao_metricas_dias": config.RETENCAO_METRICAS_DIAS, "limite_silencio_s": config.LIMITE_SILENCIO_S,
-                "schema": banco.versao_schema(), "versao": config.VERSAO}
+                "schema": banco.versao_schema(), "versao": config.VERSAO, "tls_sha256": _impressao_web()}
 
     @app.put("/api/config")
     def alterar_config(body: ConfigIn, request: Request, u=Depends(admin)):

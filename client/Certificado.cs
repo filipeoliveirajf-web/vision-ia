@@ -68,7 +68,9 @@ namespace VisionIA
         }
 
         // GET simples. Em HTTPS só aceita o certificado com a impressão digital "pin" (nunca "qualquer um").
-        public static Reply Get(string url, string pin, int timeout)
+        // firstContact: primeiro contato com uma Central (só HTTPS): lê a resposta para comparar a impressão digital
+        // anunciada com a apresentada; nada é aceito sem o usuário confirmar (Offer).
+        public static Reply Get(string url, string pin, int timeout, bool firstContact = false)
         {
             var r = new Reply();
             try
@@ -82,7 +84,7 @@ namespace VisionIA
                     req.ServerCertificateValidationCallback = (o, cert, chain, errors) =>
                     {
                         r.Seen = cert == null ? "" : Sha256(cert.GetRawCertData());
-                        return pin != null && r.Seen == pin;
+                        return firstContact || (pin != null && r.Seen == pin);
                     };
                 using (var resp = (HttpWebResponse)req.GetResponse())
                 using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
@@ -95,21 +97,25 @@ namespace VisionIA
         // Primeira conexão com um servidor que oferece HTTPS: confere e pede confirmação da impressão digital
         public static void Offer(IWin32Window owner, Server s, Action save)
         {
-            if (s.Secure || s.IsLocal || s.Declined || s.OfferPort <= 0 || !ValidPin(s.OfferPin)) return;
-            var r = Get(s.HttpsUrl(s.OfferPort) + "api/info", s.OfferPin, 4000);
+            if (s.Secure || (s.IsLocal && !s.Central) || s.Declined || s.OfferPort <= 0 || !ValidPin(s.OfferPin)) return;
+            var r = Get(s.HttpsUrl(s.OfferPort) + s.InfoPath, s.OfferPin, 4000);
             if (r.Error != null)
             {
                 if (r.Seen != "" && r.Seen != s.OfferPin && !TestMode)
-                    MessageBox.Show(owner, "O servidor " + s.Title + " anunciou um certificado, mas a porta HTTPS apresentou outro.\n\n" +
+                    MessageBox.Show(owner, (s.Central ? "A Central " : "O servidor ") + s.Title + " anunciou um certificado, mas a porta HTTPS apresentou outro.\n\n" +
                         "Por segurança, a conexão criptografada não foi ativada. Avise o administrador.",
                         "Vision IA Cliente", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
-            var ok = TestMode || MessageBox.Show(owner,
-                "O servidor " + s.Title + " (" + s.Host + ") oferece conexão criptografada (HTTPS).\n\n" +
-                "Impressão digital do certificado (SHA-256):\n\n" + Pretty(s.OfferPin) + "\n\n" +
-                "Confira se é a mesma mostrada no servidor, em Manutenção → Rede. Confirmando, este computador passa a " +
-                "aceitar só este certificado (outro computador se passando pelo servidor é bloqueado).\n\nConfiar neste certificado?",
+            var ok = TestMode || MessageBox.Show(owner, (s.Central
+                ? "A Central " + s.Title + " (" + s.Host + ") reúne as câmeras de vários locais e só abre com conexão criptografada.\n\n" +
+                  "Impressão digital do certificado (SHA-256):\n\n" + Pretty(s.OfferPin) + "\n\n" +
+                  "Confira se é a mesma mostrada pelo administrador da Central (página Configurações). Confirmando, este computador " +
+                  "passa a aceitar só este certificado. Os servidores dos locais são confirmados pela própria Central.\n\nConfiar neste certificado?"
+                : "O servidor " + s.Title + " (" + s.Host + ") oferece conexão criptografada (HTTPS).\n\n" +
+                  "Impressão digital do certificado (SHA-256):\n\n" + Pretty(s.OfferPin) + "\n\n" +
+                  "Confira se é a mesma mostrada no servidor, em Manutenção → Rede. Confirmando, este computador passa a " +
+                  "aceitar só este certificado (outro computador se passando pelo servidor é bloqueado).\n\nConfiar neste certificado?"),
                 "Vision IA Cliente — conexão criptografada", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
             if (!ok) { s.Declined = true; return; }
             s.Pin = s.OfferPin;

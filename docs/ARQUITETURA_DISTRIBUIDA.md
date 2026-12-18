@@ -235,11 +235,12 @@ hardware deles; depois da D2 já recebe todos os alertas mesmo com internet inst
 | D3 — funções por servidor | **Pronta no código e testada** (ver 7.4) |
 | D4 — distribuição de câmeras e tarefas de IA | **Pronta no código e testada** (ver 7.5) |
 | D5 — License Manager | **Pronta no código e testada** (ver 7.6) |
-| D6 a D8 | Não iniciadas |
+| D6 — operador multi-servidor | **Pronta no código e testada** (ver 7.7) |
+| D7 e D8 | Não iniciadas |
 
 D1 e D2 saem juntas na versão **1.5.0** (a 1.4.0 não chegou a ser publicada); a D3 entra na **1.6.0**, que inclui
 tudo da 1.5.0; a D4 entra na **1.7.0**, que inclui tudo da 1.6.0; a D5 entra na **1.8.0**, que inclui tudo
-da 1.7.0.
+da 1.7.0; a D6 entra na **1.9.0**, que inclui tudo da 1.8.0.
 
 ### 7.1 O que a D1a entrega
 
@@ -573,3 +574,75 @@ alerta, remoção devolvendo o saldo).
 
 **Limites desta etapa:** um sistema que roda no computador do cliente pode, em tese, ser modificado por quem é
 administrador da máquina; a cadeia impede licenças e cotas falsas ou alteradas, não substitui o contrato.
+
+### 7.7 O que a D6 entrega
+
+**O operador entra na Central** (mesma página, papel **Operador**) e vê só a operação: *Ao vivo*, *Busca* e, com a
+permissão, *Gravações*. O administrador da Central vê essas telas também, abaixo das de infraestrutura. O papel
+"Só leitura" continua só com a infraestrutura.
+
+**Catálogo único:** as câmeras de todas as instalações que o operador acompanha, agrupadas por instalação e setor,
+sem nada que identifique o servidor (cada servidor aparece para a tela só como uma chave opaca). O mosaico (1, 4, 9
+ou 16) fica salvo por operador no computador. Câmera de servidor fora do ar aparece com o motivo
+("sem comunicação com o local").
+
+**Vídeo direto do servidor certo:** a Central **não repassa vídeo**. Ela assina com uma chave Ed25519 própria
+(`certificados/credenciais.pem`; a pública vai a cada servidor na abertura do canal mTLS) uma **credencial curta**
+por servidor (`VC1.…`, 15 minutos) com o operador, as câmeras daquele servidor que ele pode ver e as permissões de
+leitura. O navegador abre o vídeo (`/api/live/ws`), as fotos dos eventos, a linha do tempo e as gravações direto no
+servidor, por HTTPS, com essa credencial no endereço. O servidor (`app/credencial_central.py`) confere: assinatura
+da Central em que está registrado, destinatário (ele mesmo), validade (no máximo 1 hora, com 5 minutos de folga de
+relógio), câmeras e permissões (só leitura: ao vivo, gravações, eventos, placas e rosto; nada que altere). Vídeo já
+aberto continua enquanto a credencial não for revogada, até 12 horas. Cada credencial nova fica na auditoria do
+servidor como "nome (Central)".
+
+**Como as estações chegam ao servidor:** pelo endereço de rede que o servidor informa no inventário, ou pelo
+**Endereço para operadores** definido em *Servidores › servidor* (nome ou IP e, se preciso, a porta HTTPS). Servidor
+sem HTTPS não oferece vídeo direto (aparece indisponível com o motivo). A tela mostra a impressão digital do
+certificado do servidor, que a Central conhece pelo inventário.
+
+**Busca em todos os servidores:** *Eventos* (os já sincronizados na Central, com a foto vindo do servidor),
+*Placas* e *Rosto*. Placas e rosto vão pelo canal a cada servidor com câmeras nas instalações do operador; a Central
+espera até 20 segundos e junta as respostas. Servidor fora do ar aparece como "fora do ar" (não pesquisado), sem
+resposta a tempo como "sem resposta". A **busca por rosto exige justificativa** (mínimo 10 caracteres), fica no
+histórico da Central (quem, quando e por quê) e na auditoria de cada servidor; **a foto não é guardada** em lugar
+nenhum (o pedido é apagado do banco da Central assim que a busca termina). Os resultados de rosto são por
+similaridade, com o aviso para confirmar pela evidência.
+
+**Permissões por instalação:** em *Usuários*, o operador recebe as instalações (ou todas, inclusive as criadas
+depois) e o que pode além de assistir ao vivo: assistir gravações, ver eventos, busca de placas, busca facial por
+foto. Alterar, bloquear, trocar a senha ou mudar as instalações de um operador **revoga as credenciais já emitidas
+em todos os servidores** (vídeo aberto para em até 30 segundos; servidor fora do ar recebe a revogação quando
+voltar).
+
+**Vision IA Cliente:** a Central entra na mesma lista de servidores (endereço `https://central:37500` ou só
+`central:37500`: o Cliente reconhece). No primeiro acesso ele mostra a impressão digital do certificado da Central
+(a mesma de *Configurações* da Central) para o operador confirmar uma vez; depois só aceita esse certificado. Os
+certificados dos servidores dos locais são informados pela própria tela da Central à janela do Cliente, que aceita
+cada servidor **só com o certificado que a Central informou** (outro certificado é recusado). No navegador comum,
+na primeira vez em cada computador, o quadro mostra **Abrir servidor** para aceitar o certificado do servidor do
+local.
+
+**Banco:** migração 5 da Central (aditiva): papel "operador", instalações e permissões do usuário, endereço para
+operadores do servidor e o nome da foto do evento. No servidor, nenhuma mudança no banco (a chave pública da Central
+fica no estado do agente e as revogações num arquivo ao lado).
+
+**Testes** (`tests/test_credencial_central.py`, `tests/test_operador_central.py`, `tests/test_operador_ponta.py`):
+credencial aceita só para as câmeras listadas, com CORS para a tela da Central; recusas (outro servidor, vencida,
+prazo longo, relógio adiantado, outra Central, adulterada, formato inválido, chave trocada, servidor desligado da
+Central); permissões fora da leitura ignoradas e pedidos que alteram recusados; revogação cortando vídeo já aberto;
+catálogo, permissões por instalação, papel "Só leitura" sem operação; servidor fora do ar e busca espalhada; busca
+facial com justificativa; e **de ponta a ponta com dois servidores Vision IA de verdade** (processos separados,
+HTTPS próprio, instalações diferentes): o operador vê as câmeras dos dois sem saber qual é qual, recebe as imagens
+direto de cada um (certificado conferido com o anunciado pela Central), a linha do tempo vem com CORS, a auditoria
+de cada servidor registra o operador, a credencial de um servidor não vale no outro, o operador de uma instalação
+não recebe nada da outra, e com um servidor derrubado as câmeras dele ficam indisponíveis, a busca avisa "fora do
+ar" e o vídeo do outro continua. Na CI do Windows, o **Vision IA Cliente** abre a Central, fixa o certificado dela,
+entra como operador, vê só a operação e recebe o vídeo do servidor instalado na mesma máquina; uma Central salva com
+outro certificado é bloqueada. A tela foi conferida no Chromium (mosaico com câmeras de dois servidores, busca com
+um local fora do ar, servidor inacessível com "Abrir servidor").
+
+**Limites desta etapa:** a credencial vai no endereço (o vídeo do navegador não leva cabeçalhos): ela é curta, só
+de leitura e de um servidor; os registros de acesso do servidor a mostram. Gravações do gravador (DVR/NVR) não
+entram na tela da Central nesta etapa (só os trechos gravados pelo Vision IA). A decisão "uma empresa ou
+integrador" (seção 6) continua em aberto e não muda esta etapa.

@@ -278,7 +278,16 @@ def test_codigo_do_cliente_fixa_o_certificado():
     jan = (ROOT / "client" / "JanelaApp.cs").read_text(encoding="utf-8")
     build = (ROOT / "installer" / "build_client.sh").read_text(encoding="utf-8")
     assert '"$BUILD/Certificado.cs"' in build and "cp client/Certificado.cs" in build
-    assert "return pin != null && r.Seen == pin;" in cert          # nunca "aceita qualquer certificado"
+    # nunca "aceita qualquer certificado": só o fixado; o primeiro contato com uma Central lê a resposta para
+    # comparar a impressão anunciada com a apresentada, e nada vale sem a confirmação do usuário (Offer)
+    assert "return firstContact || (pin != null && r.Seen == pin);" in cert
+    import re
+    assert re.findall(r"Tls\.Get\([^;]*, true\)", cli) == ['Tls.Get(s.HttpsUrl(s.Port) + "api/central/info", null, 3000, true)']
+    assert "s.Secure ? s.Pin : null, 3000, !s.Secure)" in cli and "anunciado != r.Seen" in cli
+    assert "if (s.Central && !s.Secure)" in cli                       # Central só abre com o certificado confirmado
+    # servidores dos locais: só o certificado que a Central (fixada) informou, para aquele endereço
+    assert "AppWindow.Vouched(Server, req.Authority, fp)" in jan and "central.Central && central.Secure" in jan
+    assert "!string.Equals(src.Authority, own.Authority" in jan
     assert "=> true" not in cert and "return true; };" not in cert
     assert "if (TestMode || !ValidPin(s.SeenPin)) return false;" in cert   # certificado trocado nunca é aceito sozinho
     assert "o servidor não oferece mais HTTPS" in cli                  # sem volta silenciosa para HTTP

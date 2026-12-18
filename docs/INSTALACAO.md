@@ -131,6 +131,13 @@ os servidores (*Definir cota*). Cada servidor recebe a cota pelo canal e funcion
 da licença (tolerância); a Central renova as cotas sozinha. Sem licença de central, cada servidor continua com a
 licença própria.
 
+**Operadores pela Central (a partir da 1.9.0):** em *Usuários* da Central, crie o usuário com a permissão
+**Operador**, marque as instalações e o que ele pode além do ao vivo. No computador do operador, instale o **Vision
+IA Cliente** e adicione a Central com o endereço `https://<central>:37500`; na primeira vez confira a impressão
+digital mostrada com a de *Configurações › Certificados* da Central. O vídeo vem direto dos servidores dos locais
+pela porta HTTPS deles (padrão 37443): as estações dos operadores precisam alcançar essa porta (rede da empresa ou
+VPN). Se chegam por outro endereço, informe-o em *Servidores › servidor › Acesso dos operadores*.
+
 **Cópia de segurança da Central:** com o serviço parado, copie a pasta `C:\ProgramData\Vision IA Central` inteira
 (o banco, a chave da autoridade certificadora e a chave que assina as cotas de licença, `licenca_central.pem`,
 estão nela; guarde a cópia em lugar protegido).

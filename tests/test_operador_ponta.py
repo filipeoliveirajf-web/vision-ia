@@ -244,3 +244,11 @@ def test_busca_em_todos_e_servidor_fora(central, cenario):
     # o vídeo do servidor que ficou continua chegando
     srv = a["servidores"][cams["Entrada principal"]["s"]]
     assert _quadros(srv["url"], srv["credencial"], a["cameras"][cams["Entrada principal"]["uid"]], n=1)
+
+
+def test_central_anuncia_o_proprio_certificado(central):
+    """O Vision IA Cliente fixa o certificado da Central pela impressão digital anunciada em /api/central/info."""
+    porta = central["config"].PORTA_WEB
+    r = httpx.get(f"https://127.0.0.1:{porta}/api/central/info", verify=False, timeout=10).json()
+    assert r["produto"] == "central" and r["https_port"] == porta
+    assert r["tls_sha256"] == _sha_do_certificado(porta)
