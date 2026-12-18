@@ -300,3 +300,17 @@ def test_papel_operador_no_banco(central):
         c.banco.executar("INSERT INTO usuarios (usuario, senha, papel) VALUES ('x_d6', 'x', 'chefe')")
     c.banco.executar("INSERT INTO usuarios (usuario, senha, papel) VALUES ('y_d6', 'x', 'operador')")
     c.banco.executar("DELETE FROM usuarios WHERE usuario = 'y_d6'")
+
+
+def test_parada_da_central_nao_fica_presa_em_conexao_aberta():
+    """Uma conexão do Cliente que caiu sem avisar prendia a parada do serviço (a CI do Windows esperou 45 s)."""
+    import ast
+    from pathlib import Path
+
+    import central.__main__ as principal
+
+    fonte = Path(principal.__file__).read_text(encoding="utf-8")
+    chamadas = [n for n in ast.walk(ast.parse(fonte)) if isinstance(n, ast.Call)
+                and getattr(n.func, "attr", "") == "Config"]
+    assert chamadas and any(k.arg == "timeout_graceful_shutdown" for c in chamadas for k in c.keywords)
+    assert 0 < principal.PRAZO_PARADA_WEB < 45  # bem abaixo do prazo do serviço do Windows

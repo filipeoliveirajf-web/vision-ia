@@ -16,6 +16,8 @@ import threading
 
 from . import config
 
+PRAZO_PARADA_WEB = 5  # segundos para as conexões web abertas terminarem quando a Central para
+
 
 def _logs() -> None:
     config.garantir_pastas()
@@ -118,6 +120,9 @@ def main(argv: list[str] | None = None) -> int:
     app = criar_app(central)
     servidor = uvicorn.Server(uvicorn.Config(
         app, host=config.OUVIR, port=config.PORTA_WEB, log_level="warning", access_log=False,
+        # Uma conexão do navegador ou do Cliente que caiu sem avisar (comum no Windows) não pode
+        # prender a parada: depois deste prazo as que sobraram são encerradas.
+        timeout_graceful_shutdown=PRAZO_PARADA_WEB,
         ssl_certfile=str(central.ac.cert_file), ssl_keyfile=str(central.ac.key_file)))
 
     def sair(*_):
@@ -143,6 +148,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         servidor.run()
     finally:
+        log.info("servidor web parado; fechando o canal dos servidores e o banco")
         parar.set()
         grpc_srv.stop(5).wait(6)
         central.banco.fechar()
