@@ -1,6 +1,12 @@
 # Notas da versão
 
-## 2.0.0 — em preparação (ainda não publicada)
+## 2.0.0 — dezembro de 2026
+
+Primeira versão publicada da arquitetura distribuída: reúne as etapas D1 a D8 (as versões 1.5.0 a 1.9.0 não foram
+publicadas separadamente; o que cada uma trouxe está logo abaixo). Atualiza por cima da 1.3.3: instale o novo
+servidor por cima do anterior. Sem Central, o servidor continua funcionando sozinho como antes.
+
+### D7 e D8
 
 Sétima etapa da arquitetura distribuída (D7): **operação central**. A Central passa a definir a configuração, as
 atualizações e o acesso aos painéis dos servidores, com verificação em duas etapas obrigatória e backups cifrados.
@@ -31,7 +37,7 @@ implantações, perfil nos servidores). O banco do servidor não muda. Sem Centr
   sem aviso). Agora são 256 por padrão, configurável em `VISIONIA_CENTRAL_MAX_SERVIDORES`, com aviso no log perto do
   limite e o motivo mostrado no painel do servidor recusado.
 
-## 1.9.0 — em preparação (ainda não publicada)
+### Incluído da 1.9.0 (não publicada separadamente)
 
 Sexta etapa da arquitetura distribuída (D6): **operador multi-servidor**. O operador entra na Central e acompanha
 as câmeras de todos os locais num catálogo só, com o vídeo vindo direto do servidor de cada local. Inclui tudo da
@@ -55,7 +61,7 @@ operadores, foto do evento). O banco do servidor não muda. Sem Central, nada mu
   aceita os servidores dos locais só com o certificado que a Central informa.
 - *Configurações* da Central mostra a impressão digital do certificado da página, para conferir no Cliente.
 
-## 1.8.0 — em preparação (ainda não publicada)
+### Incluído da 1.8.0 (não publicada separadamente)
 
 Quinta etapa da arquitetura distribuída (D5): **License Manager**. Uma licença só para a Central, repartida em
 **cotas assinadas** entre os servidores. Inclui tudo da 1.7.0, que não chegou a ser publicada. Detalhes e testes em
@@ -81,7 +87,7 @@ servidor não muda. Quem não usa Central continua com a licença própria de ca
 - A chave que assina as cotas (`licenca_central.pem`) fica na pasta dos certificados da Central: inclua essa
   pasta no backup. Sem ela, a Central ganha outro código e precisa de licença nova.
 
-## 1.7.0 — em preparação (ainda não publicada)
+### Incluído da 1.7.0 (não publicada separadamente)
 
 Quarta etapa da arquitetura distribuída (D4): **distribuição de câmeras e tarefas de IA** entre os servidores de
 uma instalação, pela Central. Inclui tudo da 1.6.0, que não chegou a ser publicada. Detalhes e testes em
@@ -102,7 +108,7 @@ uma instalação, pela Central. Inclui tudo da 1.6.0, que não chegou a ser publ
 - A configuração das câmeras guardada na Central fica cifrada com uma chave na pasta dos certificados: inclua essa
   pasta no backup da Central.
 
-## 1.6.0 — em preparação (ainda não publicada)
+### Incluído da 1.6.0 (não publicada separadamente)
 
 Terceira etapa da arquitetura distribuída (D3): **funções por servidor**. Inclui tudo da 1.5.0, que não chegou a
 ser publicada. Detalhes e testes em `docs/ARQUITETURA_DISTRIBUIDA.md` (seção 7.4).
@@ -121,7 +127,7 @@ gravação e IA). As funções ficam na tabela de configurações e em três lin
   requisitos e porta da IA (TCP 37510) liberada no Firewall do Windows só no servidor de IA. Instalação
   silenciosa: `/FUNCOES=completo|video|ia`, `/IAREMOTA=endereço:porta`, `/IAPORTA=37510`.
 
-## 1.5.0 — em preparação (ainda não publicada)
+### Incluído da 1.5.0 (não publicada separadamente)
 
 Duas primeiras etapas da arquitetura distribuída (D1 e D2): **Central de Infraestrutura** opcional, que acompanha
 vários servidores Vision IA num só lugar, e **sincronização confiável** de eventos, alertas e auditoria dos

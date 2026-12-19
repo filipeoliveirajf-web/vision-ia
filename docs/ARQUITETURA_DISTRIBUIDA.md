@@ -243,7 +243,7 @@ hardware deles; depois da D2 já recebe todos os alertas mesmo com internet inst
 D1 e D2 saem juntas na versão **1.5.0** (a 1.4.0 não chegou a ser publicada); a D3 entra na **1.6.0**, que inclui
 tudo da 1.5.0; a D4 entra na **1.7.0**, que inclui tudo da 1.6.0; a D5 entra na **1.8.0**, que inclui tudo
 da 1.7.0; a D6 entra na **1.9.0**, que inclui tudo da 1.8.0; a D7 entra na **2.0.0**, que inclui tudo da
-1.9.0. A D8 entra também na **2.0.0** (ainda não publicada).
+1.9.0. A D8 entra também na **2.0.0**, publicada em dezembro de 2026 (a primeira versão publicada desde a 1.3.3).
 
 ### 7.1 O que a D1a entrega
 
