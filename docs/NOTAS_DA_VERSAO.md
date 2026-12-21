@@ -1,5 +1,17 @@
 # Notas da versão
 
+## 2.0.1 — dezembro de 2026
+
+Troca do par de chaves das licenças e Gerador de Licenças com a chave embutida. Atualiza por cima da 2.0.0 e da
+1.3.3, como de costume.
+
+- **Chave das licenças trocada.** A chave privada da versão anterior não estava disponível para o fornecedor;
+  a 2.0.1 confere as licenças com uma chave nova. **Licenças emitidas com a chave antiga não valem na 2.0.1**:
+  peça ao fornecedor uma licença nova (o código da instalação não muda).
+- **Gerador de Licenças com a chave embutida**: o Gerador entregue ao fornecedor abre pronto para emitir, sem
+  arquivo `chave_privada.pem`. O Gerador continua fora dos arquivos publicados.
+- O banco não muda.
+
 ## 2.0.0 — dezembro de 2026
 
 Primeira versão publicada da arquitetura distribuída: reúne as etapas D1 a D8 (as versões 1.5.0 a 1.9.0 não foram

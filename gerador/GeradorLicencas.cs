@@ -697,6 +697,22 @@ namespace VisionIALicencas
             var salvo = File.Exists(config) ? File.ReadAllText(config).Trim() : "";
             arquivoChave = File.Exists(junto) ? junto : (File.Exists(salvo) ? salvo : null);
             seed = null;
+            if (arquivoChave == null && ChaveEmbutida() != null)
+            {
+                try
+                {
+                    var e = Pem.PrivateSeed(ChaveEmbutida());
+                    if (Ed25519.PublicKey(e).SequenceEqual(chavePublica))
+                    {
+                        seed = e;
+                        MostrarChave("✔ Chave do fornecedor embutida neste Gerador (pronto para emitir)", Verde);
+                        return;
+                    }
+                    MostrarChave("A chave embutida neste Gerador não corresponde à desta versão do Vision IA", Vermelho);
+                    return;
+                }
+                catch (Exception ex) { MostrarChave("Chave embutida inválida: " + ex.Message, Vermelho); return; }
+            }
             if (arquivoChave == null)
             {
                 MostrarChave("Chave privada não encontrada. Coloque chave_privada.pem nesta pasta ou clique em \"Escolher chave…\".", Vermelho);
@@ -714,6 +730,17 @@ namespace VisionIALicencas
                 MostrarChave("✔ Chave do fornecedor carregada (" + Curto(arquivoChave) + ")", Verde);
             }
             catch (Exception ex) { MostrarChave("Chave inválida: " + ex.Message, Vermelho); }
+        }
+
+        // Chave privada embutida na montagem do fornecedor (VISIONIA_CHAVE_EMBUTIDA no build_gerador.sh).
+        // A montagem pública (CI, GitHub) não leva chave nenhuma: aí vale o arquivo chave_privada.pem.
+        public static string ChaveEmbutida()
+        {
+            using (var r = Assembly.GetExecutingAssembly().GetManifestResourceStream("chave_privada.pem"))
+            {
+                if (r == null) return null;
+                using (var t = new StreamReader(r)) return t.ReadToEnd();
+            }
         }
 
         void MostrarChave(string t, Color c) { chaveInfo.Text = t; chaveInfo.ForeColor = c; dica.SetToolTip(chaveInfo, arquivoChave ?? ""); }
@@ -902,7 +929,9 @@ namespace VisionIALicencas
         {
             try
             {
-                var seed = Pem.PrivateSeed(File.ReadAllText(Arg(a, "--chave", "chave_privada.pem")));
+                var arqChave = Arg(a, "--chave");
+                if (arqChave == null && (File.Exists("chave_privada.pem") || Principal.ChaveEmbutida() == null)) arqChave = "chave_privada.pem";
+                var seed = Pem.PrivateSeed(arqChave != null ? File.ReadAllText(arqChave) : Principal.ChaveEmbutida());
                 var pubArq = Arg(a, "--chave-publica");
                 var pub = Pem.PublicRaw(pubArq != null ? File.ReadAllText(pubArq) : Licenca.ChavePublicaPadrao);
                 var planoArg = (Arg(a, "--plano", "") ?? "").ToLowerInvariant();

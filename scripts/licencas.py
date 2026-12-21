@@ -84,6 +84,16 @@ def cmd_keys(a):
           "e gere o instalador. Guarde chave_privada.pem em local seguro, com backup.")
 
 
+def cmd_check_pair(a):
+    """Confere se a chave privada é o par de app/licenca_publica.pem (usado ao embutir a chave no Gerador)."""
+    priv = serialization.load_pem_private_key(Path(a.chave).read_bytes(), password=None)
+    pub = priv.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+    oficial = (Path(__file__).resolve().parent.parent / "app" / "licenca_publica.pem").read_bytes()
+    if pub.strip() != oficial.strip():
+        sys.exit("A chave privada não corresponde a app/licenca_publica.pem desta versão.")
+    print("Chave privada confere com app/licenca_publica.pem.")
+
+
 def _private(folder: Path) -> Ed25519PrivateKey:
     return serialization.load_pem_private_key((folder / "chave_privada.pem").read_bytes(), password=None)
 
@@ -246,6 +256,7 @@ def main():
     p = argparse.ArgumentParser(description="Licenças do Vision IA (fornecedor)")
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("gerar-chaves"); s.add_argument("--pasta", required=True); s.set_defaults(fn=cmd_keys)
+    s = sub.add_parser("conferir-par"); s.add_argument("--chave", required=True); s.set_defaults(fn=cmd_check_pair)
     s = sub.add_parser("emitir")
     s.add_argument("--pasta", required=True); s.add_argument("--instalacao", required=True)
     s.add_argument("--cliente", required=True); s.add_argument("--documento")

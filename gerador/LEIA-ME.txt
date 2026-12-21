@@ -5,11 +5,14 @@ Não precisa instalar nada: funciona em qualquer Windows 10 ou 11.
 
 PRIMEIRO USO
 1. Copie esta pasta para o SEU computador (não entregue ao cliente).
-2. Coloque o arquivo chave_privada.pem nesta mesma pasta,
-   ao lado do VisionIA-Gerador-de-Licencas.exe.
-   (Ou abra o programa e clique em "Escolher chave..." para apontar onde ele está.)
-3. Abra o VisionIA-Gerador-de-Licencas.exe.
-   No topo deve aparecer em verde: "Chave do fornecedor: ...".
+2. Abra o VisionIA-Gerador-de-Licencas.exe.
+   O Gerador entregue ao fornecedor já traz a chave embutida: no topo aparece
+   em verde "Chave do fornecedor embutida neste Gerador". Não precisa de arquivo.
+   ATENÇÃO: por isso, quem tiver este programa consegue emitir licenças.
+   Guarde-o como guardaria a chave: só no seu computador, com cópia segura.
+3. Sem chave embutida (aparece em vermelho "Chave privada não encontrada"):
+   coloque o arquivo chave_privada.pem nesta mesma pasta, ou clique em
+   "Escolher chave..." para apontar onde ele está.
 
 PARA CADA CLIENTE
 1. O cliente abre o Vision IA em Gestão > Licenciamento e envia o

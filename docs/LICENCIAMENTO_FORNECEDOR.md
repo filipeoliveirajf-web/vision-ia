@@ -25,8 +25,10 @@ nova do programa. Licenças antigas deixam de valer nessa versão.
 O jeito mais simples: o programa **VisionIA-Gerador-de-Licencas.exe** (pasta portátil, não precisa
 instalar; usa o .NET Framework que já vem no Windows 10/11).
 
-1. Coloque `chave_privada.pem` na mesma pasta do programa (ou use "Escolher chave…").
-   O programa confere se a chave é a desta versão do Vision IA antes de liberar a emissão.
+1. Abra o programa. O Gerador montado para o fornecedor já traz a chave privada **embutida** (a partir da
+   2.0.1) e abre pronto para emitir, sem arquivo. Sem chave embutida, coloque `chave_privada.pem` na mesma
+   pasta do programa (ou use "Escolher chave…"). Nos dois casos o programa confere se a chave é a desta versão
+   do Vision IA antes de liberar a emissão.
 2. Cole o código da instalação, preencha cliente, plano, câmeras e vencimento e clique em **Gerar licença**.
 3. O `.vlic` fica em `Licenças emitidas\` e o histórico em `licencas-emitidas.csv` (abre no Excel).
    Dois cliques numa licença da lista preenchem o formulário para renovar ou ampliar.
@@ -35,6 +37,12 @@ Montagem: `./installer/build_gerador.sh` (gera `dist/VisionIA-Gerador-de-Licenca
 pública de `app/licenca_publica.pem` embutida). Fonte em `gerador/GeradorLicencas.cs`; a assinatura
 Ed25519 é feita pelo próprio programa e produz exatamente o mesmo conteúdo que o `scripts/licencas.py`.
 Se trocar o par de chaves, monte o gerador de novo.
+
+**Gerador com a chave embutida** (só no computador do fornecedor):
+`VISIONIA_CHAVE_EMBUTIDA=/caminho/chave_privada.pem ./installer/build_gerador.sh`. O script confere que a chave é o
+par de `app/licenca_publica.pem` (`scripts/licencas.py conferir-par`) e recusa rodar na CI. **Quem tiver esse
+`.exe` consegue emitir licenças**: guarde-o como a própria chave, nunca no GitHub nem num instalador publicado. A
+montagem da CI continua sem chave nenhuma.
 
 ## Emitir uma licença pela linha de comando (Python)
 
