@@ -335,30 +335,30 @@ if (EXTRA_WINDOW) {
 
 // ------------------------------------------------------------------ módulos e abas
 const MODULES = {
-  painel: { title: "Dashboard", icon: "grid", fixed: true, sub: "Visão geral da operação", perm: "dashboard.view" },
+  painel: { title: "Painel geral", icon: "grid", fixed: true, sub: "Visão geral da operação", perm: "dashboard.view" },
   inicio: { title: "Atalhos", icon: "home", sub: "Todos os módulos" },
   visualizacao: { title: "Monitoramento", icon: "eye", full: true, sub: "Mosaicos, PTZ e status das câmeras", perm: "live.view" },
-  gravacoes: { title: "Reprodução", icon: "play", sub: "Gravações locais e do DVR/NVR", perm: "playback.view" },
+  gravacoes: { title: "Gravações", icon: "play", sub: "Reprodução das gravações locais e do DVR/NVR", perm: "playback.view" },
   marcadores: { title: "Marcadores", icon: "bookmark", sub: "Momentos marcados nas gravações", perm: "playback.view" },
   cameras: { title: "Câmeras", icon: "camera", sub: "Cadastro de câmeras, DVRs e NVRs", perm: "cameras.view" },
   gravadores: { title: "Gravadores", icon: "film", sub: "DVRs e NVRs importados", perm: "cameras.view" },
-  dispositivos: { title: "Dispositivos", icon: "pulse", sub: "Saúde, latência e disponibilidade", perm: "cameras.view" },
+  dispositivos: { title: "Saúde das câmeras", icon: "pulse", sub: "Latência e disponibilidade de cada câmera", perm: "cameras.view" },
   analiticos: { title: "Cercas e analíticos", icon: "zone", sub: "Áreas, linhas, placas e rostos por câmera", perm: "analytics.manage" },
   eventos: { title: "Eventos", icon: "bell", sub: "Central de atendimento e histórico", perm: "events.view" },
   pessoas: { title: "Reconhecimento Facial", short: "Faces", icon: "face", sub: "Monitoramento, revisão, cadastro, busca e LGPD", perm: "face.view", lic: "FACE" },
-  placas: { title: "Vision LPR", short: "Placas", icon: "plate", sub: "Placas, listas, regras, entradas e saídas", perm: "lpr.view", lic: "LPR" },
-  veiculos: { title: "Vision Vehicle", icon: "car", sub: "Marca, modelo, cor e categoria dos veículos", perm: "vehicles.view", lic: "LPR" },
-  veiculos_admin: { title: "Vision Vehicle: administração", icon: "car", sub: "Modelos de IA, limiares, consulta externa e desempenho", perm: "settings.manage", lic: "LPR" },
-  contagem: { title: "Vision Flow", icon: "chart", sub: "Fluxo por hora, dia, semana e mês", perm: "flow.view", lic: "FLOW" },
-  heatmap: { title: "Vision Heatmap", icon: "zone", sub: "Circulação, permanência e comparação", perm: "heatmap.view", lic: "HEATMAP" },
+  placas: { title: "Placas", short: "Placas", icon: "plate", sub: "Placas, listas, regras, entradas e saídas", perm: "lpr.view", lic: "LPR" },
+  veiculos: { title: "Veículos", icon: "car", sub: "Marca, modelo, cor e categoria dos veículos (Vision Vehicle)", perm: "vehicles.view", lic: "LPR" },
+  veiculos_admin: { title: "Ajustes de veículos", icon: "car", sub: "Modelos de IA, limiares, consulta externa e desempenho", perm: "settings.manage", lic: "LPR" },
+  contagem: { title: "Fluxo", icon: "chart", sub: "Contagem por hora, dia, semana e mês (Vision Flow)", perm: "flow.view", lic: "FLOW" },
+  heatmap: { title: "Mapa de calor", icon: "zone", sub: "Circulação, permanência e comparação (Vision Heatmap)", perm: "heatmap.view", lic: "HEATMAP" },
   analytics: { title: "Movimentação", icon: "pulse", sub: "Pessoas e veículos por hora", perm: "dashboard.view" },
   relatorios: { title: "Relatórios", icon: "report", sub: "Indicadores e exportação PDF, Excel e CSV", perm: "reports.view" },
-  servidores: { title: "Painel do servidor", icon: "server", sub: "CPU, GPU, memória, disco, fps e filas", perm: "servers.view" },
+  servidores: { title: "Servidor", icon: "server", sub: "CPU, GPU, memória, disco, fps e filas", perm: "servers.view" },
   manutencao: { title: "Manutenção", icon: "download", sub: "Atualização offline, reversão, backup e pacote de suporte", perm: "settings.manage" },
   empresas: { title: "Clientes", icon: "building", sub: "Contratos, câmeras e módulos de cada cliente", perm: "companies.manage" },
   unidades: { title: "Unidades", icon: "home", sub: "Locais e prédios das câmeras", perm: "cameras.manage" },
   usuarios: { title: "Usuários", icon: "users", sub: "Perfis, permissões e sessões", perm: "users.view" },
-  licenciamento: { title: "Licenciamento", icon: "key", sub: "Licença, módulos e limites", perm: "license.view" },
+  licenciamento: { title: "Licença", icon: "key", sub: "Licença, módulos e limites", perm: "license.view" },
   auditoria: { title: "Auditoria", icon: "list", sub: "Quem fez o quê e quando", perm: "audit.view" },
   sistema: { title: "Configurações", icon: "gear", sub: "Desempenho, armazenamento, alertas e backup", perm: "dashboard.view" },
   conta: { title: "Minha conta", icon: "lock", sub: "Senha, verificação em duas etapas e sessões" },
@@ -366,26 +366,26 @@ const MODULES = {
   sobre: { title: "Sobre o Vision IA", icon: "info", action: () => showAbout() },
 };
 const ALIASES = { "ao-vivo": "visualizacao", "reconhecimento-facial": "pessoas", reconhecimento_facial: "pessoas", cameras_ao_vivo: "visualizacao", monitoramento: "visualizacao", dashboard: "painel" };
-// Menu lateral fixo (mostra só o que o perfil pode usar; módulo sem licença aparece bloqueado)
-const NAVS = {
-  // Ambiente do cliente: operação diária (o operador só enxerga este)
-  cliente: [
-    [null, ["painel"]],
-    ["Monitoramento", ["visualizacao", "gravacoes", "marcadores", "eventos"]],
-    ["Inteligência Artificial", ["pessoas", "placas", "veiculos", "contagem", "heatmap", "analytics"]],
-    ["Gestão", ["cameras", "analiticos", "relatorios", "usuarios", "auditoria"]],
-    ["Suporte", ["conta", "ajuda", "sobre"]],
-  ],
-  // Ambiente do servidor: infraestrutura, clientes e licenças (administrador master)
-  servidor: [
-    [null, ["servidores"]],
-    ["Comercial", ["empresas", "licenciamento"]],
-    ["Infraestrutura", ["cameras", "unidades", "gravadores", "dispositivos", "analiticos", "veiculos_admin", "manutencao", "sistema"]],
-    ["Acesso e segurança", ["usuarios", "auditoria"]],
-    ["Suporte", ["conta", "ajuda", "sobre"]],
-  ],
+// Menu lateral único (mostra só o que o perfil pode usar; módulo sem licença aparece bloqueado).
+// Telas parecidas formam uma família: o menu mostra uma entrada e a tela tem abas para as outras.
+const FAMILIES = {
+  gravacoes: ["gravacoes", "marcadores"],
+  contagem: ["contagem", "heatmap", "analytics"],
+  veiculos: ["veiculos", "veiculos_admin"],
+  cameras: ["cameras", "gravadores", "dispositivos"],
+  usuarios: ["usuarios", "auditoria"],
+  servidores: ["servidores", "manutencao", "sistema"],
 };
-const ENV_DEFAULT = { cliente: "painel", servidor: "servidores" };
+const FAMILY_LABEL = { contagem: "Fluxo e circulação", cameras: "Câmeras", usuarios: "Usuários e auditoria", servidores: "Servidor" };
+const familyOf = (name) => Object.keys(FAMILIES).find((f) => FAMILIES[f].includes(name)) || null;
+const NAV = [
+  [null, ["painel"]],
+  ["Monitoramento", ["visualizacao", "gravacoes", "eventos"]],
+  ["Inteligência", ["pessoas", "placas", "veiculos", "contagem", "relatorios"]],
+  ["Câmeras", ["cameras", "analiticos"]],
+  ["Administração", ["usuarios", "unidades", "empresas", "licenciamento", "servidores"]],
+  ["Suporte", ["conta", "ajuda", "sobre"]],
+];
 // Interface simples (operador): o menu inteiro são estas telas; "Minha conta" abre pelo nome, no alto.
 // Placas e Faces só aparecem com a permissão e a licença do módulo (sem elas, somem do menu).
 const SIMPLE_NAV = [[null, ["visualizacao", "eventos", "gravacoes", "placas", "pessoas"]]];
@@ -393,47 +393,17 @@ const SIMPLE_MODULES = new Set([...SIMPLE_NAV[0][1], "conta"]);
 // Tela de entrada: na interface simples, a primeira que o perfil pode abrir
 function homeModule() {
   if (simpleUI()) return SIMPLE_NAV[0][1].find((n) => can(MODULES[n].perm)) || "conta";
-  return ENV_DEFAULT[currentEnv()];
+  return "painel";
 }
 const fallbackModule = () => (simpleUI() ? homeModule() : can("dashboard.view") ? "painel" : "conta");
-const canServerEnv = () => !simpleUI() && (can("companies.manage") || can("license.manage") || can("settings.manage"));
 // Servidor de um local só (padrão): sem a gestão de clientes; as unidades ficam numa tela própria
 const multiCompany = () => !!state.user?.multiempresa;
-function currentEnv() {
-  if (!state.env) {
-    const saved = loadLocal("vision.env");
-    state.env = saved === "servidor" ? "servidor" : "cliente";
-  }
-  if (state.env === "servidor" && !canServerEnv()) state.env = "cliente";
-  return state.env;
-}
-const navFor = (env = currentEnv()) => (simpleUI() ? SIMPLE_NAV : NAVS[env]);
-const envOf = (name) => (NAVS.servidor.some(([, i]) => i.includes(name)) && !NAVS.cliente.some(([, i]) => i.includes(name)) ? "servidor" : "cliente");
-function setEnv(env, open = true) {
-  if (env === "servidor" && !canServerEnv()) env = "cliente";
-  const changed = state.env !== env;
-  state.env = env;
-  saveLocal("vision.env", env);
-  $("#sidenav").innerHTML = "";
-  renderEnvSwitch();
-  renderNav();
-  if (changed && open) openModule(ENV_DEFAULT[env], new URLSearchParams(), true);
-}
-function renderEnvSwitch() {
-  const box = $("#env-switch");
-  if (!box) return;
-  const show = canServerEnv();
-  box.classList.toggle("hidden", !show);
-  if (!show) return;
-  // Com várias empresas o ambiente do dia a dia é "do cliente"; num local só, é a operação
-  const cli = $("button[data-env=cliente]", box);
-  if (cli) {
-    cli.textContent = multiCompany() ? "Cliente" : "Operação";
-    cli.title = multiCompany() ? "Ambiente do cliente: operação diária" : "Operação diária: monitoramento, eventos e inteligência";
-  }
-  const srv = $("button[data-env=servidor]", box);
-  if (srv) srv.title = multiCompany() ? "Ambiente do servidor: clientes, licenças e infraestrutura" : "Servidor: licença, câmeras e infraestrutura";
-  $$("button", box).forEach((b) => b.classList.toggle("on", b.dataset.env === currentEnv()));
+const navFor = () => (simpleUI() ? SIMPLE_NAV : NAV);
+// Entrada do menu de uma família: a primeira tela da família que o perfil pode abrir
+function familyEntry(name) {
+  const fam = FAMILIES[name];
+  if (!fam || simpleUI()) return name;
+  return fam.find((n) => moduleState(n) !== "hidden" && !(n === "cameras" && !can("cameras.manage"))) || name;
 }
 // Atalhos (tela inicial): os mesmos módulos do ambiente atual
 const HOME_GROUPS = [
@@ -468,6 +438,8 @@ function renderTab(tab) {
     tab.cleanup = tab.onHide = tab.onShow = null;
     tab.el.innerHTML = "";
     renderTarget = tab.el;
+    const famStrip = familyStrip(tab);
+    if (famStrip) { tab.el.append(famStrip); renderTarget = h(`<div class="fam-body"></div>`); tab.el.append(renderTarget); }
     try {
       const r = tab.locked ? lockedModule(tab.name) : await routes[tab.name](tab.params);
       if (typeof r === "function") tab.cleanup = r;
@@ -484,12 +456,34 @@ function renderTab(tab) {
   return renderChain;
 }
 
+// Abas da família (ex.: Câmeras · Gravadores · Saúde das câmeras): trocam a tela dentro da mesma aba
+function familyStrip(tab) {
+  const fam = familyOf(tab.name);
+  if (!fam || simpleUI()) return null;
+  const items = FAMILIES[fam].filter((n) => moduleState(n) !== "hidden" && !(n === "cameras" && !can("cameras.manage")));
+  if (items.length < 2) return null;
+  const nav = h(`<nav class="fc-nav fam-nav" aria-label="${esc(FAMILY_LABEL[fam] || MODULES[fam].title)}"></nav>`);
+  for (const n of items) {
+    const b = h(`<button class="${n === tab.name ? "on" : ""}" ${moduleState(n) === "locked" ? 'title="Módulo não licenciado"' : ""}>${esc(MODULES[n].title)}${moduleState(n) === "locked" ? " 🔒" : ""}</button>`);
+    b.addEventListener("click", () => { if (n !== tab.name) switchInTab(tab, n); });
+    nav.append(b);
+  }
+  return nav;
+}
+function switchInTab(tab, name) {
+  const other = state.tabs.find((t) => t.name === name);
+  if (other) { activate(other); return; }
+  tab.name = name;
+  tab.params = new URLSearchParams();
+  tab.locked = moduleState(name) === "locked";
+  renderTab(tab);
+  activate(tab);
+}
+
 function openModule(name, params = new URLSearchParams(), forceRender = false) {
   name = ALIASES[name] || name;
   if (!MODULES[name] || (!routes[name] && !MODULES[name].action)) name = "painel";
   if (moduleState(name) === "hidden") name = fallbackModule();
-  const inCurrent = navFor().some(([, i]) => i.includes(name));
-  if (!inCurrent && canServerEnv() && envOf(name) !== currentEnv()) setEnv(envOf(name), false);
   closeMenu();
   if (MODULES[name].action) { MODULES[name].action(); return; }
   let tab = state.tabs.find((t) => t.name === name);
@@ -536,25 +530,26 @@ function greeting() {
 function renderNav() {
   const nav = $("#sidenav");
   if (!nav) return;
-  renderEnvSwitch();
   if (!nav.childElementCount) {
     for (const [title, items] of navFor()) {
       // Num local só, o grupo "Comercial" fica apenas com a licença
-      const label = title === "Comercial" && !multiCompany() ? "Licença" : title;
-      if (title) nav.append(h(`<div class="nav-sec">${esc(label)}</div>`));
-      const visible = items.filter((n) => moduleState(n) !== "hidden" && !(n === "cameras" && !can("cameras.manage")));
+      if (title) nav.append(h(`<div class="nav-sec">${esc(title)}</div>`));
+      const visible = items.map(familyEntry).filter((n) => moduleState(n) !== "hidden" && !(n === "cameras" && !can("cameras.manage")));
       if (!visible.length) { nav.lastElementChild?.classList.contains("nav-sec") && title && nav.lastElementChild.remove(); continue; }
       for (const name of visible) {
         const m = MODULES[name];
+        const fam = familyOf(name);
+        const label = (!simpleUI() && fam && FAMILY_LABEL[fam]) || (simpleUI() && m.short ? m.short : m.title);
         const locked = moduleState(name) === "locked";
-        const b = h(`<button class="nav-item ${locked ? "locked" : ""}" data-mod="${name}" title="${esc(m.title)}${locked ? " (não licenciado)" : ""}"><span class="ico" data-icon="${m.icon}"></span><span>${esc(simpleUI() && m.short ? m.short : m.title)}</span>${locked ? '<span class="nav-lock" title="Módulo não licenciado">🔒</span>' : ""}${name === "eventos" ? '<span class="nav-badge hidden" id="nav-badge"></span>' : ""}</button>`);
+        const b = h(`<button class="nav-item ${locked ? "locked" : ""}" data-mod="${name}" data-fam="${fam || name}" title="${esc(label)}${locked ? " (não licenciado)" : ""}"><span class="ico" data-icon="${m.icon}"></span><span>${esc(label)}</span>${locked ? '<span class="nav-lock" title="Módulo não licenciado">🔒</span>' : ""}${name === "eventos" ? '<span class="nav-badge hidden" id="nav-badge"></span>' : ""}</button>`);
         b.addEventListener("click", () => openModule(name, new URLSearchParams(), name === "painel"));
         nav.append(b);
       }
     }
     paintIcons(nav);
   }
-  $$(".nav-item", nav).forEach((b) => b.classList.toggle("on", b.dataset.mod === state.active?.name));
+  const act = state.active ? (familyOf(state.active.name) || state.active.name) : null;
+  $$(".nav-item", nav).forEach((b) => b.classList.toggle("on", b.dataset.fam === act));
 }
 function closeMenu() { $("#shell")?.classList.remove("menu-open"); }
 function tickClock() {
@@ -642,7 +637,7 @@ async function showAbout() {
 // ------------------------------------------------------------------ Início
 routes["inicio"] = async () => {
   const el = h(`<div class="home"></div>`);
-  const inEnv = new Set(navFor().flatMap(([, i]) => i));
+  const inEnv = new Set(navFor().flatMap(([, i]) => i).flatMap((n) => FAMILIES[n] || [n]));
   for (const [title, items, style] of HOME_GROUPS) {
     const g = h(`<section class="home-group"><h3>${esc(title)}</h3><div class="home-items"></div></section>`);
     for (const name of items.filter((n) => moduleState(n) !== "hidden" && inEnv.has(n))) {
@@ -661,13 +656,13 @@ routes["ajuda"] = async () => {
   page().append(h(`<div class="help">
     <div class="toolbar"><h2>Ajuda rápida</h2></div>
     <div class="card"><h3>Adicionar uma câmera Intelbras</h3><ol>
-      <li>Abra <strong>Dispositivos</strong> → <strong>Adicionar câmera</strong>.</li>
+      <li>Abra <strong>Câmeras</strong> → <strong>Adicionar câmera</strong>.</li>
       <li>Em <em>Modelo de endereço</em>, escolha <strong>Intelbras / Dahua</strong> e troque usuário, senha e IP.</li>
       <li>Endereço principal: <code>rtsp://admin:SENHA@IP:554/cam/realmonitor?channel=1&amp;subtype=0</code></li>
       <li>Câmeras ligadas a DVR/NVR: use o IP do gravador e mude <code>channel=1</code>, <code>channel=2</code>…</li>
       <li>Clique em <strong>Testar conexão</strong> e depois em <strong>Salvar</strong>.</li></ol></div>
     <div class="card"><h3>Montar mosaicos</h3><ul>
-      <li>Em <strong>Câmeras ao vivo</strong>, escolha o formato do mosaico na barra inferior (há formatos com uma câmera grande e várias pequenas).</li>
+      <li>Em <strong>Monitoramento</strong>, escolha o formato do mosaico na barra inferior (há formatos com uma câmera grande e várias pequenas).</li>
       <li>Arraste uma câmera da lista para o quadro, ou selecione o quadro e dê duplo clique na câmera.</li>
       <li>Arraste um quadro sobre outro para trocá-los de lugar. Duplo clique no quadro amplia ou restaura.</li>
       <li>Em <strong>Favoritos</strong>, salve o mosaico montado. Na aba <strong>Tour</strong>, os favoritos se alternam sozinhos.</li></ul></div>
@@ -680,12 +675,12 @@ routes["ajuda"] = async () => {
       <li>As placas são lidas no fluxo principal (alta resolução). A placa deve ter cerca de 100 pixels de largura na imagem: use zoom óptico apontado para o portão.</li>
       <li>Câmera dedicada de portaria: escolha <em>Na área de leitura</em> e desenhe o retângulo sobre a faixa onde os carros param.</li>
       <li>Use <strong>Testar leitura agora</strong> com um veículo na frente da câmera para conferir o resultado na hora.</li></ul></div>
-    <div class="card"><h3>Painel principal</h3><ul>
+    <div class="card"><h3>Painel geral</h3><ul>
       <li>Mostra câmeras ativas, eventos do dia, alertas pendentes, tempo médio de resposta, movimentação por hora, mapa de calor e a linha do tempo.</li>
       <li>Clique em <strong>Reconhecer</strong> nos alertas para registrar o atendimento (é o que mede o tempo de resposta).</li>
       <li>Movimentação e mapa de calor vêm das câmeras com analíticos ligados.</li></ul></div>
     <div class="card"><h3>Problemas comuns</h3><ul>
-      <li><strong>Sem sinal:</strong> o motivo aparece em Dispositivos, abaixo do status da câmera.</li>
+      <li><strong>Sem sinal:</strong> o motivo aparece em <strong>Câmeras → Saúde das câmeras</strong>, abaixo do status da câmera.</li>
       <li><strong>Gravação não reproduz:</strong> configure a câmera em H.264 (a reprodução de H.265 depende do navegador).</li>
       <li><strong>O sistema não abre:</strong> use o atalho <em>Diagnóstico do Vision IA</em> no menu Iniciar do Windows.</li></ul></div>
   </div>`));
@@ -1366,7 +1361,6 @@ $("#top-stats").addEventListener("click", () => openModule("analytics"));
 $("#top-full").addEventListener("click", () => {
   if (document.fullscreenElement) document.exitFullscreen?.(); else document.documentElement.requestFullscreen?.().catch(() => {});
 });
-$$("#env-switch button").forEach((b) => b.addEventListener("click", () => setEnv(b.dataset.env)));
 $("#menu-btn").addEventListener("click", () => $("#shell").classList.toggle("menu-open"));
 $("#side-scrim").addEventListener("click", closeMenu);
 $("#side-collapse").addEventListener("click", () => {

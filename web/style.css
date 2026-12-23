@@ -600,17 +600,10 @@ legend { color: var(--muted); font-size: 12px; padding: 0 6px; }
 
 .vtile .vlabel, .vtile .vtools { z-index: 5; }
 
-/* ---- Ambientes Cliente / Servidor ---- */
-.env-switch { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; margin-right: 6px; }
-.env-switch.hidden { display: none; }
-.env-switch button { background: transparent; color: var(--muted); border: 0; padding: 5px 14px; font-size: 12px; font-weight: 600; border-radius: 0; }
-.env-switch button.on { background: var(--accent); color: #fff; }
-.env-switch button:not(.on):hover { background: var(--accent-soft); color: var(--top-text); }
+/* ---- Filtros e ações de linha ---- */
 .filters { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; }
 .filters input[type=search] { min-width: 260px; }
 .row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-.env-switch { flex: none; white-space: nowrap; }
-.env-switch button { padding: 5px 11px; }
 
 /* ---------------------------------------------------------------- Reprodução 2.0 */
 .pb { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
@@ -872,9 +865,9 @@ legend { color: var(--muted); font-size: 12px; padding: 0 6px; }
 .fc-head h2 { margin: 0; }
 .fc-lic { margin-left: auto; display: flex; gap: 8px; align-items: center; }
 .fc-nav { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--border); margin-bottom: 14px; }
-.fc-nav button { background: none; border: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 8px 12px; color: var(--muted); }
-.fc-nav button:hover { color: var(--text); background: none; }
-.fc-nav button.on { color: #fff; border-bottom-color: var(--accent); }
+.fc-nav button, .fc-nav a { display: inline-block; background: none; border: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 8px 12px; color: var(--muted); }
+.fc-nav button:hover, .fc-nav a:hover { color: var(--text); background: none; }
+.fc-nav button.on, .fc-nav a.on { color: #fff; border-bottom-color: var(--accent); }
 .fc-kv { width: 100%; border-collapse: collapse; font-size: 13px; }
 .fc-kv th { text-align: left; font-weight: 500; color: var(--muted); padding: 4px 10px 4px 0; width: 45%; vertical-align: top; }
 .fc-kv td { padding: 4px 0; }

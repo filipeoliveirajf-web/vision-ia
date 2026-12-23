@@ -29,8 +29,8 @@ function lockedModule(name) {
     <h2>🔒 ${esc(m.title)} não está licenciado</h2>
     <p>Este módulo não faz parte da licença atual${state.user.company ? " ou do contrato desta empresa" : ""}. O bloqueio vale também no servidor:
       nenhum processamento ou consulta deste módulo é feito sem licença.</p>
-    <p class="muted">Para contratar, envie o <b>código da instalação</b> (em Licenciamento) ao fornecedor e instale o arquivo de licença recebido.</p>
-    ${can("license.view") ? `<button class="primary" id="go-lic">Abrir Licenciamento</button>` : ""}</div>`));
+    <p class="muted">Para contratar, envie o <b>código da instalação</b> (em Administração → Licença) ao fornecedor e instale o arquivo de licença recebido.</p>
+    ${can("license.view") ? `<button class="primary" id="go-lic">Abrir Licença</button>` : ""}</div>`));
   $("#go-lic", page())?.addEventListener("click", () => openModule("licenciamento"));
 }
 

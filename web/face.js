@@ -18,7 +18,7 @@ const lic_has = (f) => !fcLic || (fcLic.ativo && (fcLic.recursos || []).includes
 const fcMs = (v) => (v ? `${Math.round(v)} ms` : "—");
 
 const FC_TABS = [
-  ["painel", "Dashboard", () => can("face.view")],
+  ["painel", "Visão geral", () => can("face.view")],
   ["monitor", "Monitoramento", () => can("face.view")],
   ["revisao", "Revisão", () => can("face.validate")],
   ["historico", "Histórico", () => can("face.view")],

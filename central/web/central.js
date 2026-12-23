@@ -249,17 +249,46 @@ const TELAS = {
 const telaInicial = () => (eOperador() ? 'aovivo' : 'painel');
 const telaPermitida = id => { const t = TELAS[id]; return !!t && (!t.admin || eAdmin()) && (!eOperador() || t.op) && (!t.op || !t.mostrar || t.mostrar()) && (!t.op || eOperador() || eAdmin()); };
 
+// Menu em grupos. Telas parecidas formam uma família: uma entrada no menu e abas no alto da tela.
+const FAMILIAS = {
+  servidores: { rotulo: 'Servidores', telas: ['servidores', 'recursos', 'mapa'] },
+  cameras: { rotulo: 'Câmeras', telas: ['cameras', 'distribuicao', 'analiticos'] },
+  alertas: { rotulo: 'Alertas e registros', telas: ['alertas', 'eventos', 'sincronizacao', 'auditoria'] },
+  config: { rotulo: 'Configurações', telas: ['config', 'configservidores', 'seguranca'] },
+};
+const MENU = [
+  [null, ['painel']],
+  ['Infraestrutura', ['instalacoes', 'servidores', 'cameras']],
+  ['Acompanhamento', ['alertas']],
+  ['Administração', ['licenciamento', 'usuarios', 'atualizacoes', 'config']],
+  ['Operação', ['aovivo', 'busca', 'gravacoes']],
+];
+const familiaDe = id => Object.keys(FAMILIAS).find(f => FAMILIAS[f].telas.includes(id)) || (id === 'servidor' ? 'servidores' : null);
+const telasDaFamilia = f => FAMILIAS[f].telas.filter(telaPermitida);
+
+function abasDaFamilia(ativa) {
+  const f = familiaDe(ativa);
+  if (!f || ativa === 'servidor') return null;
+  const telas = telasDaFamilia(f);
+  if (telas.length < 2) return null;
+  return h('nav', { class: 'fc-nav fam-nav', 'aria-label': FAMILIAS[f].rotulo },
+    ...telas.map(id => h('a', { class: id === ativa ? 'on' : '', href: `#/${id}`, style: 'text-decoration:none' }, TELAS[id].titulo)));
+}
+
 function menu(ativa) {
   const nav = $('#sidenav');
   nav.replaceChildren();
-  let secao = null;
-  for (const [id, t] of Object.entries(TELAS)) {
-    if (t.oculta || !telaPermitida(id)) continue;
-    const nome = t.op ? 'Operação' : 'Central';
-    if (nome !== secao) { nav.append(h('div', { class: 'nav-sec' }, nome)); secao = nome; }
-    const on = id === ativa || (ativa === 'servidor' && id === 'servidores');
-    nav.append(h('a', { class: 'nav-item' + (on ? ' on' : ''), href: `#/${id}`, style: 'text-decoration:none' },
-      h('span', {}, t.titulo), id === 'alertas' && h('span', { class: 'nav-badge hidden', id: 'badge-alertas' })));
+  const famAtiva = familiaDe(ativa) || ativa;
+  for (const [secao, ids] of MENU) {
+    const itens = ids.map(id => (FAMILIAS[id] ? telasDaFamilia(id)[0] : id)).filter(id => id && telaPermitida(id));
+    if (!itens.length) continue;
+    if (secao) nav.append(h('div', { class: 'nav-sec' }, secao));
+    for (const id of itens) {
+      const f = familiaDe(id);
+      const rotulo = f ? FAMILIAS[f].rotulo : TELAS[id].titulo;
+      nav.append(h('a', { class: 'nav-item' + ((f || id) === famAtiva ? ' on' : ''), href: `#/${id}`, style: 'text-decoration:none' },
+        h('span', {}, rotulo), f === 'alertas' && h('span', { class: 'nav-badge hidden', id: 'badge-alertas' })));
+    }
   }
   const on = nav.querySelector('.nav-item.on');   // no celular o menu é uma faixa rolável: mostra a tela atual
   if (on && nav.scrollWidth > nav.clientWidth) on.scrollIntoView({ block: 'nearest', inline: 'center' });
@@ -282,7 +311,8 @@ async function navegar() {
       const novo = await tela.render(arg ? decodeURIComponent(arg) : undefined);
       if (minha !== geracao) return;
       if (novo) {
-        alvo.replaceChildren(novo);
+        const abas = abasDaFamilia(nome);
+        if (abas) alvo.replaceChildren(abas, novo); else alvo.replaceChildren(novo);
         if (novo.dataset.titulo) { $('#page-title').textContent = novo.dataset.titulo; $('#page-sub').textContent = novo.dataset.sub || ''; }
       }
     } catch (e) {
