@@ -1,5 +1,7 @@
 # Modernização do Vision IA (a partir da 1.2.0)
 
+> **Documento histórico.** Registro de como o sistema foi planejado e construído; pode citar telas, nomes e versões que já mudaram. Para usar o sistema, veja o [índice da documentação](../README.md).
+
 Evolução do sistema existente, por etapas, sem reescrever nem remover funcionalidades. A versão estável
 anterior fica preservada no branch `backup/v1.2.0` (commit `c9169ed`).
 
@@ -65,7 +67,7 @@ Evolui, em etapas e com compatibilidade:
 - **Ferramenta de teste de carga** (`scripts/teste_carga.py`): mede o servidor com 8, 16, 32, 64 e 128
   câmeras nos cenários gravação, ao vivo JPEG, ao vivo direto, analíticos e completo (processador,
   memória, placa de vídeo e decodificador NVIDIA, quadros entregues, análises por segundo) e diz a
-  maior quantidade que cada cenário aguentou. Ver [desempenho/README.md](desempenho/README.md).
+  maior quantidade que cada cenário aguentou. Ver [desempenho/README.md](../desempenho/README.md).
 
 ### Arquivos
 
@@ -87,7 +89,7 @@ Evolui, em etapas e com compatibilidade:
 - Navegador (Chromium): mosaico 2×2 em HD e 3×3 em SD tocando vídeo direto com caixas e cerca
   desenhadas; câmera H.265 voltando sozinha para JPEG; queda da câmera ("Reconectando…") e volta
   sem trocar para JPEG; nenhum erro na página.
-- Teste de carga de 8 a 128 câmeras: ver [desempenho/README.md](desempenho/README.md).
+- Teste de carga de 8 a 128 câmeras: ver [desempenho/README.md](../desempenho/README.md).
 
 ### Pendências desta etapa (para as próximas)
 
@@ -177,7 +179,7 @@ Alterados: `app/ai/engine.py`, `app/ai/detector.py`, `app/ai/plates.py`, `app/ai
   pelo serviço (o servidor fecha em ordem e o supervisor não reinicia); compilação do serviço contra as
   definições do .NET Framework 4.8.
 - Teste de carga (8 câmeras, processador): custo do isolamento ~2,5% nas análises e ~13 MB, dentro da
-  variação. Ver [desempenho/README.md](desempenho/README.md).
+  variação. Ver [desempenho/README.md](../desempenho/README.md).
 - CI no Windows real (a cada envio): serviço registrado com início automático e recuperação; o processo
   de IA é derrubado e volta sem a câmera parar de gravar; o painel identifica o serviço; parada controlada
   sem processos sobrando; o serviço volta depois de reiniciar.
@@ -260,7 +262,7 @@ Alterados: `app/camera.py`, `app/analytics.py`, `app/desempenho.py`, `app/ai/run
   processo de IA**, recusa de modelo fora da pasta, dimensionamento, permissão, e **duas câmeras reais com
   a IA no limite** (a de prioridade alta fica com mais detector; a de baixa roda o detector só na cota e
   continua conferindo a imagem; sem economia por movimento o ritmo vira a cota).
-- Teste de carga com prioridades, antes e depois: ver [desempenho/README.md](desempenho/README.md)
+- Teste de carga com prioridades, antes e depois: ver [desempenho/README.md](../desempenho/README.md)
   (duas rodadas de cada: espera média na fila do detector de 540–634 ms para 277–299 ms; detector
   alta/baixa ~2:1, antes 1:1; análises de 2,6–2,8 para 3,8–4,0 por câmera). A primeira versão (dividir as
   análises) foi medida, saiu pior e foi trocada.
@@ -324,7 +326,7 @@ Alterados: `app/camera.py`, `app/analytics.py`, `app/desempenho.py`, `app/ai/run
   último teste falhou, se nunca houve teste ou se passou de 35 dias sem sucesso.
 - **LGPD**: marcadores de vídeo (não protegidos) e exportações passam a seguir os prazos de retenção (antes
   ficavam para sempre); cache de consultas de veículos apagado depois do prazo configurado. Novo
-  [mapa dos dados pessoais](LGPD_MAPA_DE_DADOS.md): o que é guardado, onde, por quanto tempo, quem vê e
+  [mapa dos dados pessoais](../LGPD_MAPA_DE_DADOS.md): o que é guardado, onde, por quanto tempo, quem vê e
   como é apagado.
 
 ### Arquivos
@@ -446,16 +448,16 @@ Alterados: `app/recorder.py`, `app/reproducao.py`, `app/winjob.py`, `app/main.py
   depois, **parada com 3 estações na central de eventos** (servidor real, < 15 s e sem estouro do tempo de
   parada), limite de espaço apaga as mais antigas (com e sem marcador *manter*; falha sem a correção) e erro
   da limpeza aparecendo no painel.
-- **Teste de integração** (`scripts/teste_integracao.py`, 4 câmeras, [relatório](desempenho/teste_integracao_20261216_0113.md)):
+- **Teste de integração** (`scripts/teste_integracao.py`, 4 câmeras, [relatório](../desempenho/teste_integracao_20261216_0113.md)):
   13 verificações passando. Câmera caída percebida em 14,6 s e gravando 4,6 s depois da volta; gravador
   novo em 2 s; processo de IA novo em 1,5 s sem interromper ao vivo e gravação; servidor de volta em 3,8 s,
   câmeras gravando 6,8 s depois da queda, sessão do operador mantida e um gravador por câmera; parada em
   0,7 s sem órfãos. Passa a rodar na CI.
-- **Teste de estabilidade** (`scripts/teste_estabilidade.py`, [relatório](desempenho/teste_estabilidade_20261216_0253.md)):
+- **Teste de estabilidade** (`scripts/teste_estabilidade.py`, [relatório](../desempenho/teste_estabilidade_20261216_0253.md)):
   128 câmeras por 60 minutos, todas as verificações passando: 128 no ar e gravando o tempo todo, um gravador
   por câmera, nenhum buraco na gravação, limite de espaço de 12 GB respeitado (máximo 12,3 GB), memória do
   servidor 629 → 652 MB (+27 MB/h), IA estável em 231 MB, threads e arquivos abertos estáveis, API com p95
-  entre 47 e 305 ms e nenhum erro, parada em 1 s. Detalhes em [desempenho](desempenho/README.md).
+  entre 47 e 305 ms e nenhum erro, parada em 1 s. Detalhes em [desempenho](../desempenho/README.md).
 - Computador de desenvolvimento: 4 núcleos, 15,7 GB, sem placa de vídeo; câmeras simuladas pelo mediamtx.
 
 ### Pendências desta etapa (para as próximas)
@@ -495,7 +497,7 @@ Alterados: `app/recorder.py`, `app/reproducao.py`, `app/winjob.py`, `app/main.py
   programas com hash) e `arquivos.sha256` (hash de cada um dos ~4.200 arquivos). O atalho *Diagnóstico* mostra a
   versão e lista arquivos faltando ou alterados; o pacote de suporte leva o manifesto. A CI publica `SHA256SUMS.txt`
   e os manifestos junto dos instaladores.
-- **Versão 1.3.0** e [notas da versão](NOTAS_DA_VERSAO.md).
+- **Versão 1.3.0** e [notas da versão](../NOTAS_DA_VERSAO.md).
 - **Atualização offline protegida**: `config.RUNTIME_DESDE` (1.3.0) é a primeira versão com o runtime atual. O gerador
   de `.vupd` usa essa versão como mínima e recusa uma menor (uma 1.2.x aceitaria um pacote da 1.3, que não leva o
   Python nem as bibliotecas novos, e quebraria até a reversão automática).
@@ -658,7 +660,7 @@ threads com 128 câmeras. Agora:
   analíticos ligados ou fluxo extra assistido.
 - Comportamento igual ao de antes, inclusive a explicação da queda com as últimas mensagens do FFmpeg.
 
-Detalhes em [ARQUITETURA.md](ARQUITETURA.md#threads-por-câmera).
+Detalhes em [ARQUITETURA.md](../ARQUITETURA.md#threads-por-câmera).
 
 | Medição (`scripts/teste_estabilidade.py`, mesmo computador da Etapa 8) | Threads do servidor |
 |---|---:|
@@ -666,7 +668,7 @@ Detalhes em [ARQUITETURA.md](ARQUITETURA.md#threads-por-câmera).
 | 32 câmeras, só com as threads compartilhadas | 140 |
 | 32 câmeras, também sem threads paradas | 84 |
 | 128 câmeras, 60 min, Etapa 8 | 866 |
-| **128 câmeras, 60 min, agora** ([relatório](desempenho/teste_estabilidade_20261216_1102_threads.md)) | **196** |
+| **128 câmeras, 60 min, agora** ([relatório](../desempenho/teste_estabilidade_20261216_1102_threads.md)) | **196** |
 
 Na execução de 128 câmeras por 60 minutos:
 
@@ -736,7 +738,7 @@ Conferido assim:
 - vazamento simulado de 100 MB/h: reprovado (*continua crescendo*);
 - testes curtos continuam com a regra da reta inteira.
 
-**Resultado** ([relatório](desempenho/teste_estabilidade_20261216_1255_memoria-ia.md), 128 câmeras por 60 min, mesmas
+**Resultado** ([relatório](../desempenho/teste_estabilidade_20261216_1255_memoria-ia.md), 128 câmeras por 60 min, mesmas
 condições): **todas as verificações passaram.**
 
 - processo de IA: 327 → 351 MB (+6,2 MB/h, média de 346 MB contra 506 MB), com o mesmo uso de processador (105 % de
@@ -850,7 +852,7 @@ Testes: `tests/test_https.py::test_backup_com_certificado_da_empresa_avisa_na_re
   - os desinstaladores, pelo `!uninstfinalize` do NSIS, assinados antes de entrar no instalador.
 - A assinatura leva carimbo de tempo, para continuar válida depois que o certificado vencer.
 - Para ligar: cadastrar nos segredos do repositório `ASSINATURA_PFX_BASE64` (o `.pfx` em base64) e
-  `ASSINATURA_SENHA`. O passo a passo está em [INSTALACAO.md](INSTALACAO.md#assinatura-de-código-authenticode).
+  `ASSINATURA_SENHA`. O passo a passo está em [INSTALACAO.md](../INSTALACAO.md#assinatura-de-código-authenticode).
 - Sem os segredos, a montagem segue sem assinar e com aviso.
 - A CI testa a assinatura a cada envio, com um certificado temporário. Resultado em 16/12/2026, no Linux:
   - o instalador de teste e o desinstalador dele foram assinados;

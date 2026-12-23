@@ -1,17 +1,17 @@
-# Instalação do Vision IA 1.3
+# Instalação do Vision IA
 
 Há três formas de instalar o servidor. Os dados (banco, gravações, chaves, licença) ficam sempre numa
 pasta de dados separada do programa, que é o que precisa de backup.
 
 | Forma | Para quem | Pasta de dados |
 |---|---|---|
-| Instalador Windows (`VisionIA-Servidor-Setup-1.3.0.exe`) | Uso normal, um servidor Windows 10/11 64 bits | `C:\ProgramData\Vision IA` |
+| Instalador Windows (`VisionIA-Servidor-Setup-<versão>.exe`) | Uso normal, um servidor Windows 10/11 64 bits | `C:\ProgramData\Vision IA` |
 | Docker (`docker compose`) | Servidores Linux, ambientes com Prometheus/Grafana | volume `vision-ia-dados` (`/data` no contêiner) |
 | Código-fonte (Linux/Windows com Python 3.13) | Desenvolvimento e testes | `data/` ou `VMS_DATA_DIR` |
 
 ## 1. Windows (instalador)
 
-1. Execute `VisionIA-Servidor-Setup-1.3.0.exe` como administrador.
+1. Execute `VisionIA-Servidor-Setup-<versão>.exe` como administrador.
 2. Defina a senha do usuário `admin` (mínimo 8 caracteres, letras e números). **Não existe senha
    padrão.** A senha só é usada para criar o primeiro usuário e é apagada do arquivo de configuração
    logo depois da primeira inicialização.
@@ -25,7 +25,7 @@ pasta de dados separada do programa, que é o que precisa de backup.
 Instalação silenciosa: `VisionIA-Servidor-Setup-<versão>.exe /S /PASSWORD=SenhaForte2026`. Opções:
 `/PORT=` (porta de acesso), `/HTTPSPORT=` (porta do HTTPS) e `/FIREWALL=todas|privadas|nao`.
 
-### Componentes: um servidor completo ou funções separadas (1.6.0)
+### Componentes: um servidor completo ou funções separadas
 
 Na instalação nova, a tela *Componentes* pergunta o que o computador vai fazer:
 
@@ -48,7 +48,7 @@ Instalação silenciosa: `/FUNCOES=completo|video|ia`, `/IAREMOTA=endereço:port
 `/IAPORTA=37510` (servidor de IA). **Atualizar por cima sem `/FUNCOES` mantém as funções**; com `/FUNCOES`, troca.
 As funções ficam em `VMS_FUNCOES`, `VMS_IA_REMOTA` e `VMS_IA_PORTA` no `vision-ia.env`.
 
-### Porta e Firewall do Windows (1.3.2)
+### Porta e Firewall do Windows
 
 - **Instalação nova:** o servidor usa a porta própria do Vision IA, **37080**, e **37443** para o HTTPS. Se uma
   delas já estiver em uso por outro programa naquele computador, o instalador escolhe a seguinte livre. A porta
@@ -85,7 +85,7 @@ câmeras e gravadores que estavam em texto passam a ficar cifradas.
 com o hash) e o `arquivos.sha256` (hash de cada arquivo). O atalho *Diagnóstico do Vision IA* mostra a versão e
 lista arquivos faltando ou alterados; o pacote de suporte leva o `MANIFESTO.txt`.
 
-## 1b. Central de Infraestrutura (opcional, a partir da 1.5.0)
+## 1b. Central de Infraestrutura (opcional)
 
 A Central acompanha vários servidores Vision IA num só lugar (situação, recursos, alertas, versões). **Quem tem um
 servidor só não precisa dela.** Instale num computador Windows 10/11 ou Windows Server 2016+ de 64 bits que fique
@@ -103,7 +103,7 @@ ligado e que os servidores dos outros locais alcancem pela rede (VPN, rede da em
    em `C:\ProgramData\Vision IA Central\senha-inicial.txt` (a página final do instalador mostra o arquivo); a troca
    da senha é pedida no primeiro acesso. Depois, apague o arquivo.
 4. Em *Instalações*, crie a instalação (o local) e gere o **código de registro**. No servidor do local, em
-   *Manutenção › Central de Infraestrutura*, cole o código. A conexão sai do servidor até a Central: nada precisa
+   *Administração › Servidor › Manutenção › Central de Infraestrutura*, cole o código. A conexão sai do servidor até a Central: nada precisa
    ser aberto no firewall do servidor.
 
 | O quê | Onde |
@@ -125,13 +125,13 @@ arquivos do programa são trocados e banco, certificados, usuários e servidores
 remove o serviço e as regras do firewall; os dados só são apagados se você confirmar (apagando, todos os servidores
 precisam ser registrados de novo numa Central nova).
 
-**Licença pela Central (opcional, a partir da 1.8.0):** em *Licenciamento* da Central, copie o **código da Central**
+**Licença pela Central (opcional):** em *Licenciamento* da Central, copie o **código da Central**
 (`VIC1-…`) e envie ao fornecedor. Instale o arquivo recebido na mesma tela e reparta câmeras e câmeras com IA entre
 os servidores (*Definir cota*). Cada servidor recebe a cota pelo canal e funciona sem a Central pelo número de dias
 da licença (tolerância); a Central renova as cotas sozinha. Sem licença de central, cada servidor continua com a
 licença própria.
 
-**Operadores pela Central (a partir da 1.9.0):** em *Usuários* da Central, crie o usuário com a permissão
+**Operadores pela Central:** em *Usuários* da Central, crie o usuário com a permissão
 **Operador**, marque as instalações e o que ele pode além do ao vivo. No computador do operador, instale o **Vision
 IA Cliente** e adicione a Central com o endereço `https://<central>:37500`; na primeira vez confira a impressão
 digital mostrada com a de *Configurações › Certificados* da Central. O vídeo vem direto dos servidores dos locais
@@ -190,100 +190,13 @@ VMS_ADMIN_PASSWORD='SenhaForte2026' .venv/bin/python vision_ia.py
 
 Precisa do FFmpeg no sistema (`apt install ffmpeg`).
 
-## 4. Montar os instaladores (versões fixas)
+## 4. Montar e publicar os instaladores
 
-```bash
-sudo apt install nsis unzip osslsigncode mono-mcs libmono-system-windows-forms4.0-cil   # makensis, assinatura e compilador C#
-python3.13 -m venv .venv && .venv/bin/pip install --require-hashes -r requirements-dev.lock
-./installer/build_windows.sh        # dist/VisionIA-Servidor-Setup-<versão>.exe e VisionIA-Cliente-Setup-<versão>.exe
-./installer/build_central.sh        # dist/VisionIA-Central-Setup-<versão>.exe (Central de Infraestrutura)
-./installer/build_gerador.sh        # Gerador de Licenças (uso do fornecedor)
-```
-
-Tudo o que entra no instalador tem versão exata e hash conferido; se a origem trocar um arquivo, a montagem para:
-
-| O quê | Onde fica a versão |
-|---|---|
-| Bibliotecas Python (Windows) | `installer/requirements-windows.lock` (as mesmas versões de `requirements-dev.lock`, usadas nos testes) |
-| Bibliotecas Python da Central (Windows) | `installer/requirements-central.lock` (mesmas versões testadas) |
-| PostgreSQL 17 para Windows (Central; binários oficiais da EDB) | `installer/versoes.env` (`PG_*`; o fluxo *PostgreSQL para Windows (conferir versão)* da CI procura e mostra a versão e o hash) |
-| Bibliotecas Python (Linux/Docker) | `requirements.lock` |
-| Python 3.13 embutido, FFmpeg 8.1.4, runtime do Visual C++, WebView2 SDK, .NET (referências) | `installer/versoes.env` |
-| Modelos de IA | `scripts/baixar_modelos.sh` (hash de cada modelo) |
-| Imagem base do Docker | `Dockerfile` (digest da imagem `python:3.13.17-slim`) |
-
-Para atualizar as bibliotecas: editar `requirements*.txt` (as fontes) e rodar `scripts/atualizar_versoes.sh` (mantém
-as versões atuais e só resolve o que mudou) ou `scripts/atualizar_versoes.sh --novas` (procura versões novas); depois,
-rodar todos os testes. A CI confere que as listas batem com as fontes (`--conferir`). O instalador do WebView2
-Runtime (da Microsoft) é o único item sem versão fixa: a Microsoft só publica o mais recente; o hash do que foi
-incluído fica no `MANIFESTO.txt`.
-
-A CI (`.github/workflows/windows-installer.yml`) monta tudo a cada envio, publica `SHA256SUMS.txt` e os manifestos
-junto dos instaladores e testa num Windows de verdade: instala a 1.2.0, cadastra e grava, atualiza por cima com a
-versão nova e confere dados, gravações e o hash de cada arquivo instalado; depois testa gravação, analíticos, placas,
-processo de IA, parada do serviço, Cliente, janela própria, HTTPS e desinstalação. Num segundo Windows, instala a
-Central, faz o primeiro acesso, registra um servidor instalado na mesma máquina, reinicia o serviço (parada
-controlada do banco), redefine a senha pelo console, atualiza por cima conferindo que banco e certificados ficam e
-desinstala.
-
-### Publicar uma versão (Release do GitHub)
-
-Depois de uma execução do *Instalador Windows* que passou inteira na branch `main`: **Actions > Publicar versão > Run
-workflow**, com o número dessa execução (o número na URL dela). O workflow (`.github/workflows/publicar-versao.yml`):
-
-- confere que a execução é do *Instalador Windows*, da `main`, e que passou em tudo, inclusive nos testes do Windows;
-- publica **os mesmos arquivos testados** nessa execução: nada é montado de novo;
-- cria a etiqueta `v<versão>` (de `app/config.py`) no commit testado e recusa publicar uma versão que já existe;
-- anexa os instaladores do Servidor e do Cliente, os manifestos e o `SHA256SUMS.txt`;
-- copia nas notas a seção da versão em `docs/NOTAS_DA_VERSAO.md`, com os hashes e um aviso se os instaladores
-  estiverem sem assinatura de código.
-
-Marcando **rascunho**, o workflow só prepara a versão: os mesmos arquivos ficam em *Releases* como rascunho, visível
-apenas para quem administra o repositório, sem etiqueta e sem aparecer ao público. Serve para baixar e conferir os
-instaladores antes de publicar. Rodar de novo sem marcar substitui o rascunho pela versão publicada.
-
-Publique a execução do **commit mais recente da `main`** sempre que algum arquivo de `.github/workflows` tiver mudado
-depois dela: o GitHub recusa (erro 403, "Resource not accessible by integration") criar a versão num commit cujos
-workflows são diferentes dos da `main`. Mudanças só em código ou documentação não causam isso.
-
-O Gerador de Licenças não entra na versão publicada (o repositório é público e ele é de uso do fornecedor): fica só
-nos artefatos da execução, para quem tem acesso ao repositório.
-
-### Assinatura de código (Authenticode)
-
-Sem assinatura, o Windows mostra "editor desconhecido" ao abrir os instaladores, e alguns antivírus desconfiam deles.
-Com o certificado de assinatura de código da empresa (`.pfx`, emitido por uma autoridade como DigiCert ou Sectigo,
-de preferência do tipo EV), a montagem assina:
-
-- os programas do Vision IA: Cliente, Serviço do Windows e Gerador de Licenças;
-- os instaladores e o desinstalador de cada um.
-
-Os programas de terceiros (Python, FFmpeg) vão como vieram.
-
-```bash
-export VMS_ASSINATURA_PFX=/caminho/certificado.pfx VMS_ASSINATURA_SENHA='...'
-export VMS_ASSINATURA_OBRIGATORIA=1     # versão para clientes: para a montagem se faltar o certificado
-./installer/build_windows.sh
-```
-
-Cada assinatura leva carimbo de tempo (DigiCert, ou o servidor em `VMS_ASSINATURA_CARIMBO`), então continua válida
-depois que o certificado vencer.
-
-**Na CI:** cadastre em *Settings → Secrets and variables → Actions* dois segredos:
-
-- `ASSINATURA_PFX_BASE64`: o `.pfx` em base64, gerado com `base64 -w0 certificado.pfx`;
-- `ASSINATURA_SENHA`: a senha do `.pfx`.
-
-Sem eles, os instaladores saem sem assinatura e a CI avisa. A cada envio, a CI testa o caminho inteiro com um
-certificado temporário, numa cópia que não é publicada: assina um instalador pequeno, instala no Windows e confere a
-assinatura do instalador e do desinstalador.
-
-A chave do certificado **nunca** vai para o repositório. `installer/assinar.sh` só lê o caminho e a senha das
-variáveis acima.
+Guia do fornecedor: [MONTAGEM_E_PUBLICACAO.md](MONTAGEM_E_PUBLICACAO.md).
 
 ## HTTPS
 
-Desde a Etapa 7, o servidor atende em duas portas:
+O servidor atende em duas portas:
 
 - **HTTP na `VMS_PORT`**, para estações com o Vision IA Cliente antigo e para o próprio computador do servidor.
 - **HTTPS na `VMS_HTTPS_PORT`**, que o Vision IA Cliente novo passa a usar sozinho.
@@ -394,6 +307,9 @@ Tudo o que o script cria é **fictício** e marcado (`DEMO · ` nos nomes, `[DEM
 
 ## Requisitos de hardware
 
-Veja a tabela de dimensionamento no README (CPU/GPU por número de câmeras com analíticos). Para
-100 câmeras com todos os analíticos, a recomendação é GPU NVIDIA (RTX 4070 ou superior), 32 GB de RAM
-e disco dedicado às gravações.
+Os números de capacidade que valem são só os **medidos**, no computador em que foram medidos:
+[desempenho/CAPACIDADE.md](desempenho/CAPACIDADE.md). Até agora as medições foram feitas num servidor de 4 núcleos
+sem placa de vídeo e com câmeras simuladas; ainda **não há medição com placa de vídeo nem com câmeras reais**. Para
+dimensionar um cliente com analíticos, meça no hardware dele com `scripts/teste_carga.py` (veja
+[desempenho/README.md](desempenho/README.md)) antes de prometer um número. Gravação sem analíticos quase não usa
+processador (o vídeo é copiado, sem recodificar), e o disco das gravações deve ser separado do disco do sistema.

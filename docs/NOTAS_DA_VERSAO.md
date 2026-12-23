@@ -1,5 +1,25 @@
 # Notas da versão
 
+## Em preparação (próxima versão)
+
+Menus e documentação mais simples. Nenhuma função foi removida e o banco de dados não muda.
+
+- **Painel do servidor com um menu só.** Sai a troca entre os ambientes *Operação* e *Servidor*. Telas parecidas
+  ficam juntas, com abas no alto: *Gravações · Marcadores*; *Fluxo · Mapa de calor · Movimentação*;
+  *Veículos · Ajustes de veículos*; *Câmeras · Gravadores · Saúde das câmeras*; *Usuários · Auditoria*;
+  *Servidor · Manutenção · Configurações*. Nomes em português (*Painel geral*, *Placas*, *Veículos*, *Fluxo*,
+  *Mapa de calor*, *Licença*). Os endereços das telas (`#/cameras`, `#/servidores`…) continuam os mesmos.
+  A interface simples do operador não muda.
+- **Central com o menu em grupos** (*Infraestrutura*, *Acompanhamento*, *Administração*, *Operação*): de 18 entradas
+  para 12, com *Servidores · Recursos · Mapa*, *Câmeras · Distribuição · Analíticos*,
+  *Alertas · Eventos · Sincronização · Auditoria* e as três telas de configuração em abas.
+- **Documentação por público**: índice em `docs/README.md`; guia de operação (uso diário, na ordem do menu) separado
+  do guia de administração (configuração). Planos, pareceres e o diário de construção foram para `docs/historico`.
+- **Instalador e pacotes de atualização sem os documentos internos** (histórico, guias do fornecedor e registros
+  brutos dos testes de carga).
+- **Sem promessa de capacidade não medida**: o guia de instalação e o README deixam de citar números com placa de
+  vídeo que nunca foram medidos e apontam para `docs/desempenho/CAPACIDADE.md`.
+
 ## 2.0.1 — dezembro de 2026
 
 Troca do par de chaves das licenças e Gerador de Licenças com a chave embutida. Atualiza por cima da 2.0.0 e da
@@ -22,7 +42,7 @@ servidor por cima do anterior. Sem Central, o servidor continua funcionando sozi
 
 Sétima etapa da arquitetura distribuída (D7): **operação central**. A Central passa a definir a configuração, as
 atualizações e o acesso aos painéis dos servidores, com verificação em duas etapas obrigatória e backups cifrados.
-Inclui tudo da 1.9.0, que não chegou a ser publicada. Detalhes e testes em `docs/ARQUITETURA_DISTRIBUIDA.md`
+Inclui tudo da 1.9.0, que não chegou a ser publicada. Detalhes e testes em `docs/historico/ARQUITETURA_DISTRIBUIDA.md`
 (seção 7.8).
 
 **Banco:** migrações aditivas na Central (verificação em duas etapas, configuração dos servidores, pacotes e
@@ -53,7 +73,7 @@ implantações, perfil nos servidores). O banco do servidor não muda. Sem Centr
 
 Sexta etapa da arquitetura distribuída (D6): **operador multi-servidor**. O operador entra na Central e acompanha
 as câmeras de todos os locais num catálogo só, com o vídeo vindo direto do servidor de cada local. Inclui tudo da
-1.8.0, que não chegou a ser publicada. Detalhes e testes em `docs/ARQUITETURA_DISTRIBUIDA.md` (seção 7.7).
+1.8.0, que não chegou a ser publicada. Detalhes e testes em `docs/historico/ARQUITETURA_DISTRIBUIDA.md` (seção 7.7).
 
 **Banco:** migração aditiva na Central (papel operador, instalações e permissões do usuário, endereço para
 operadores, foto do evento). O banco do servidor não muda. Sem Central, nada muda.
@@ -77,7 +97,7 @@ operadores, foto do evento). O banco do servidor não muda. Sem Central, nada mu
 
 Quinta etapa da arquitetura distribuída (D5): **License Manager**. Uma licença só para a Central, repartida em
 **cotas assinadas** entre os servidores. Inclui tudo da 1.7.0, que não chegou a ser publicada. Detalhes e testes em
-`docs/ARQUITETURA_DISTRIBUIDA.md` (seção 7.6).
+`docs/historico/ARQUITETURA_DISTRIBUIDA.md` (seção 7.6).
 
 **Banco:** migração aditiva na Central (licenças, cotas por servidor e histórico das cotas emitidas). O banco do
 servidor não muda. Quem não usa Central continua com a licença própria de cada servidor, como antes.
@@ -103,7 +123,7 @@ servidor não muda. Quem não usa Central continua com a licença própria de ca
 
 Quarta etapa da arquitetura distribuída (D4): **distribuição de câmeras e tarefas de IA** entre os servidores de
 uma instalação, pela Central. Inclui tudo da 1.6.0, que não chegou a ser publicada. Detalhes e testes em
-`docs/ARQUITETURA_DISTRIBUIDA.md` (seção 7.5).
+`docs/historico/ARQUITETURA_DISTRIBUIDA.md` (seção 7.5).
 
 **Banco:** migração aditiva no servidor (duas colunas em câmeras: para onde foi transferida e quando) e na Central
 (catálogo de câmeras, distribuição, transferências e sugestões). Sem Central, nada muda.
@@ -123,7 +143,7 @@ uma instalação, pela Central. Inclui tudo da 1.6.0, que não chegou a ser publ
 ### Incluído da 1.6.0 (não publicada separadamente)
 
 Terceira etapa da arquitetura distribuída (D3): **funções por servidor**. Inclui tudo da 1.5.0, que não chegou a
-ser publicada. Detalhes e testes em `docs/ARQUITETURA_DISTRIBUIDA.md` (seção 7.4).
+ser publicada. Detalhes e testes em `docs/historico/ARQUITETURA_DISTRIBUIDA.md` (seção 7.4).
 
 **Banco e configuração:** nada muda para quem atualiza — sem escolher nada, o servidor continua completo (vídeo,
 gravação e IA). As funções ficam na tabela de configurações e em três linhas novas do `vision-ia.env`.
@@ -143,7 +163,7 @@ gravação e IA). As funções ficam na tabela de configurações e em três lin
 
 Duas primeiras etapas da arquitetura distribuída (D1 e D2): **Central de Infraestrutura** opcional, que acompanha
 vários servidores Vision IA num só lugar, e **sincronização confiável** de eventos, alertas e auditoria dos
-servidores para ela. Detalhes e testes em `docs/ARQUITETURA_DISTRIBUIDA.md` (seção 7). A 1.4.0 não foi publicada:
+servidores para ela. Detalhes e testes em `docs/historico/ARQUITETURA_DISTRIBUIDA.md` (seção 7). A 1.4.0 não foi publicada:
 tudo o que ela trazia está aqui.
 
 **Banco:** migrações aditivas no servidor (identificador global em câmeras, eventos e auditoria; fila de saída) e
@@ -292,7 +312,7 @@ abrir direto o monitoramento.
 
 ## 1.3.0 — dezembro de 2026
 
-Versão da modernização (detalhes técnicos e testes de cada parte em [MODERNIZACAO.md](MODERNIZACAO.md)).
+Versão da modernização (detalhes técnicos e testes de cada parte em [historico/MODERNIZACAO.md](historico/MODERNIZACAO.md)).
 Mesma interface, mesmo banco e mesma configuração: câmeras, usuários, gravações e licença continuam.
 
 **Como atualizar:** execute o instalador completo `VisionIA-Servidor-Setup-1.3.0.exe` por cima da instalação

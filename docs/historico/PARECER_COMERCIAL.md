@@ -1,5 +1,7 @@
 # Parecer técnico e comercial — Vision IA 1.1.1
 
+> **Documento histórico.** Registro de como o sistema foi planejado e construído; pode citar telas, nomes e versões que já mudaram. Para usar o sistema, veja o [índice da documentação](../README.md).
+
 Data: 12/12/2026. Revisão geral do código, da segurança, do desempenho e das funções, feita como
 revisão de engenharia antes da venda.
 

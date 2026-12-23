@@ -1,4 +1,6 @@
-# Arquitetura e diferenças em relação ao prompt mestre
+# Arquitetura técnica
+
+Como o servidor é montado por dentro. Para instalar e usar, veja o [índice da documentação](README.md).
 
 ## Como o Vision IA é montado
 
@@ -39,7 +41,7 @@ Módulos principais (`app/`):
 | `licenca.py` | Licença assinada (Ed25519), avaliação, carência, módulos e limites |
 | `contratos.py` | Contratos por empresa (assinados com a chave da instalação) e distribuição da licença entre os clientes: câmeras, câmeras com IA e módulos |
 | `tls.py` | HTTPS: modo (duplo, só HTTPS, só HTTP), certificado próprio, impressão digital SHA-256 anunciada ao Cliente, "Exigir HTTPS" (middleware) |
-| `manutencao.py` | Painel do servidor, backup verificado, teste de restauração, atualização, pacote de suporte, HTTPS no painel de rede |
+| `manutencao.py` | Telas Servidor e Manutenção, backup verificado, teste de restauração, atualização, pacote de suporte, HTTPS no painel de rede |
 | `seguranca.py` | Cifra AES-GCM das senhas das câmeras/gravadores, política de senha, TOTP, bloqueio por tentativas, limite de requisições |
 | `saude.py` | Métricas do servidor e das câmeras, latência, disponibilidade, alertas de infraestrutura, retenção LGPD |
 | `lpr_regras.py` | Listas, regras, sentido, entradas/saídas, correções |
@@ -54,7 +56,7 @@ Módulos principais (`app/`):
 
 API documentada em `/api/docs` (Swagger), `/api/redoc` e `/api/openapi.json` (gerada a partir do código).
 
-## Diferenças em relação ao prompt mestre (e por quê)
+## Decisões de projeto (e por quê)
 
 O documento pede uma pilha específica. A 0.12 estendeu o sistema que já existia e funciona (testado com
 100 câmeras simuladas) em vez de reescrevê-lo. O que mudou e o que continua diferente:
@@ -137,7 +139,7 @@ câmeras); o resultado medido está em [desempenho](desempenho/README.md).
 - Docker/Linux: CUDA/TensorRT em NVIDIA, com `CUDA_DEVICE_ORDER=PCI_BUS_ID` (mesma numeração do `nvidia-smi`).
 - Sem lista do DXGI (falha ou outro sistema), volta ao comportamento anterior (lista NVIDIA, placa 0).
 
-## Versões fixas e montagem (Etapa 9)
+## Versões fixas e montagem
 
 - Uma só lista de versões para tudo: `requirements.txt` / `requirements-dev.txt` / `installer/requirements-windows.txt`
   são as fontes; `scripts/atualizar_versoes.sh` (uv) gera `requirements.lock`, `requirements-dev.lock` e
@@ -167,7 +169,7 @@ câmeras); o resultado medido está em [desempenho](desempenho/README.md).
 - `auto_rollback` (em `vision_ia.py`) restaura a versão anterior depois de 2 quedas seguidas de uma atualização ainda não
   confirmada (confirmação = 2 minutos no ar).
 
-## Licença, HTTPS e backups (Etapa 7)
+## Licença, HTTPS e backups
 
 - **Distribuição da licença**: a soma das câmeras (e das câmeras com IA) contratadas pelos clientes não passa
   do que a licença libera; só aumentos que estourariam a soma são recusados (contratos antigos continuam

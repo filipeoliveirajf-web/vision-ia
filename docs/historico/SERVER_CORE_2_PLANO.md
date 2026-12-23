@@ -1,5 +1,7 @@
 # Vision IA Server Core 2.0 — análise da arquitetura atual e plano de migração
 
+> **Documento histórico.** Registro de como o sistema foi planejado e construído; pode citar telas, nomes e versões que já mudaram. Para usar o sistema, veja o [índice da documentação](../README.md).
+
 Documento de planejamento. Nenhum código do Core 2.0 foi alterado ainda.
 
 ## 1. Como o servidor funciona hoje (versão 0.13.0)

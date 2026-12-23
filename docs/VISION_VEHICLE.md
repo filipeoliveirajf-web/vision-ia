@@ -42,7 +42,7 @@ Cada atributo (marca, modelo, geração, cor, categoria) tem pontuação própri
 - A **geração** só aparece como confirmada acima de um limiar próprio, mais alto.
 - A pontuação é a do modelo, **não é probabilidade calibrada** — a tela e a API dizem isso. A taxa de acerto do painel do servidor só usa registros **conferidos por operadores**.
 
-Limiares ficam em *Servidor → Vision Vehicle: administração*.
+Limiares ficam em *Inteligência → Veículos → Ajustes de veículos*.
 
 ## Pacote de modelo
 

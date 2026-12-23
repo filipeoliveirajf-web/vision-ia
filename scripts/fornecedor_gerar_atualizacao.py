@@ -30,14 +30,15 @@ sys.path.insert(0, str(ROOT))
 
 from app import atualizacao, config  # noqa: E402
 
-EXCLUDE_NAMES = {"licenca_publica.pem", "LICENCIAMENTO_FORNECEDOR.md", "licencas.py", "fornecedor_gerar_atualizacao.py", "ci_conferir_licenca.py"}
+EXCLUDE_NAMES = {"licenca_publica.pem", "LICENCIAMENTO_FORNECEDOR.md", "MONTAGEM_E_PUBLICACAO.md", "licencas.py", "fornecedor_gerar_atualizacao.py", "ci_conferir_licenca.py"}
 
 
 def collect(with_models: bool) -> list[str]:
     out = []
     for top in ("app", "web", "docs", "scripts"):
         for f in sorted((ROOT / top).rglob("*")):
-            if not f.is_file() or "__pycache__" in f.parts or f.name in EXCLUDE_NAMES or f.suffix == ".pyc":
+            if (not f.is_file() or "__pycache__" in f.parts or f.name in EXCLUDE_NAMES or f.suffix in (".pyc", ".log")
+                    or f.relative_to(ROOT).parts[:2] == ("docs", "historico")):   # histórico de construção: só no repositório
                 continue
             out.append(f.relative_to(ROOT).as_posix())
     for name in atualizacao.ALLOWED_ROOT:

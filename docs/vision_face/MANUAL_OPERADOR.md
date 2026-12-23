@@ -1,6 +1,6 @@
 # Manual do operador — Reconhecimento Facial
 
-Menu: **Inteligência Artificial → Reconhecimento Facial**. Você só vê as abas e câmeras liberadas para o
+Menu: **Inteligência → Reconhecimento Facial**. Você só vê as abas e câmeras liberadas para o
 seu perfil.
 
 > Toda ocorrência é uma **correspondência candidata**: indica semelhança, não confirma identidade.

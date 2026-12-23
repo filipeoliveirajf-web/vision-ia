@@ -21,11 +21,11 @@ genéricas ONVIF…), mesmo câmeras simples sem inteligência embarcada.
 | Cerca virtual | Áreas desenhadas na imagem: **intrusão**, **permanência** (tempo parado) e **lotação**; com horário de funcionamento |
 | Linha virtual | Alerta de cruzamento e **contagem de fluxo** (entradas/saídas) por pessoa e tipo de veículo |
 | Leitura de placas | Detector de placas + OCR, com correção para placas brasileiras (antiga e Mercosul); listas permitida/monitorada/bloqueada |
-| Reconhecimento facial (1.2) | Detecção, qualidade (nitidez, luz, pose, oclusão), alinhamento, assinatura cifrada (AES-256-GCM), verificação 1:1, identificação 1:N, busca forense, revisão humana, coleções, histórico do titular; NVIDIA, Intel ou processador; menu Inteligência Artificial → Reconhecimento Facial |
+| Reconhecimento facial | Detecção, qualidade (nitidez, luz, pose, oclusão), alinhamento, assinatura cifrada (AES-256-GCM), verificação 1:1, identificação 1:N, busca forense, revisão humana, coleções, histórico do titular; NVIDIA, Intel ou processador; menu Inteligência → Reconhecimento Facial |
 | Eventos | Tudo com foto, com filtros e busca (placa, nome…) |
 | Alertas | Pop-up com foto (e botão "Ver ao vivo") para rostos e cercas virtuais, notificações no canto inferior direito, som e notificação do Windows; configurável em Sistema |
 | Câmeras | Busca automática na rede (ONVIF e portas típicas) e cadastro só com IP, usuário e senha: o endereço RTSP é **detectado direto na câmera, sem precisar de ONVIF** (testa os caminhos de ~30 fabricantes: Intelbras/Dahua, Hikvision, Ezviz, Uniview, TP-Link Tapo/VIGI, Reolink, Xiongmai/iCSee, genéricas chinesas, V380/Yoosee, Hanwha, Axis, Foscam, Vivotek, Milesight, Bosch, Panasonic, Grandstream…), montado pela marca escolhida, detectado pelo ONVIF ou digitado |
-| Plataforma (0.12) | **Multiempresa** (empresas, unidades, prédio/pavimento/setor), **7 perfis** com permissões por módulo e acesso limitado por câmera, setor ou unidade, **MFA** (TOTP), política de senha, bloqueio por tentativas, sessões revogáveis e **auditoria** |
+| Plataforma | **Multiempresa** (empresas, unidades, prédio/pavimento/setor), **7 perfis** com permissões por módulo e acesso limitado por câmera, setor ou unidade, **MFA** (TOTP), política de senha, bloqueio por tentativas, sessões revogáveis e **auditoria** |
 | Licenciamento | Licença assinada por instalação, sem internet, com módulos **CORE, FACE, LPR, FLOW e HEATMAP**, limites de câmeras/usuários/empresas e avaliação de 30 dias |
 | Central de eventos | Categoria, prioridade, situação (novo, em atendimento, encaminhado, resolvido, falso positivo, encerrado), responsável, comentários e histórico |
 | Vision LPR | Listas com validade, regras de alerta por câmera/setor/sentido, entradas e saídas com permanência, veículos no local, revisão e correção humana |
@@ -169,7 +169,7 @@ menor, e a gravação usa o principal. Isso economiza muito processamento.
 A IA usa ONNX Runtime e aproveita automaticamente placa de vídeo NVIDIA (CUDA/TensorRT), DirectML no
 Windows (NVIDIA, AMD ou Intel), OpenVINO (Intel) ou CoreML (Mac). Sem placa de vídeo, roda no processador.
 
-Como o servidor aguenta muitas câmeras (versão 0.10):
+Como o servidor aguenta muitas câmeras:
 
 - **Fila única com lotes**: as câmeras entregam as imagens numa fila; cada sessão da IA pega tudo o que
   estiver esperando (até 8 imagens na placa de vídeo) e roda de uma vez. Várias sessões rodam em paralelo
@@ -178,7 +178,7 @@ Como o servidor aguenta muitas câmeras (versão 0.10):
   processador se a placa de vídeo falhar).
 - **Economia por movimento**: imagem parada não passa pelo detector (confere de novo a cada 2 s).
 - **Vídeo decodificado só no ritmo necessário**: sem ninguém assistindo, só os quadros que a IA usa.
-- **No limite, nada trava e nada atrasa** (Etapa 6): a capacidade do detector é medida ao vivo e só 85%
+- **No limite, nada trava e nada atrasa**: a capacidade do detector é medida ao vivo e só 85%
   dela é dividida entre as câmeras, por **prioridade** (alta, normal, baixa, nas regras da câmera). Cada
   câmera tem uma cota do detector; a conferência de movimento continua no ritmo pedido e o detector roda na
   hora quando a imagem muda e há cota. A fila fica curta e as análises saem sem atraso.
@@ -199,9 +199,10 @@ principal 1080p H.264 3 Mbps e extra 640x360):
 | Detector no processador (YOLOX-S, 640 px) | ~10 imagens/s em 2 núcleos, ~18/s em 4 núcleos; YOLOX-Tiny rende 3 a 4 vezes mais |
 | Custo do servidor por análise (fora a IA) | ~0,8 ms de processador |
 
-Para dimensionar: cerca de 35 a 50 câmeras com todos os analíticos por servidor, com uma placa de vídeo
-dedicada; para 100 câmeras, 2 a 3 servidores (o Vision IA Cliente abre vários ao mesmo tempo).
-Gravação sem analíticos quase não usa processador (só copia o vídeo).
+Esses números são de um computador sem placa de vídeo e com câmeras simuladas. A capacidade com placa de vídeo e
+câmeras reais **ainda não foi medida**: meça no hardware do cliente antes de prometer um número (todas as medições,
+por hardware, em [docs/desempenho/CAPACIDADE.md](docs/desempenho/CAPACIDADE.md)). Gravação sem analíticos quase não
+usa processador (só copia o vídeo).
 
 ## Licenças dos modelos de IA (verificar antes de vender)
 
@@ -227,17 +228,14 @@ exportar e excluir os dados de cada titular. Detalhes em [docs/SEGURANCA_LGPD.md
 
 ## Documentação
 
-| Documento | Conteúdo |
+Comece pelo [índice da documentação](docs/README.md), organizado por público:
+
+| Para quem | Documento |
 |---|---|
-| [docs/NOTAS_DA_VERSAO.md](docs/NOTAS_DA_VERSAO.md) | O que mudou em cada versão e como atualizar |
-| [docs/INSTALACAO.md](docs/INSTALACAO.md) | Windows, Docker, código-fonte, HTTPS, variáveis, dados de demonstração |
-| [docs/ADMINISTRACAO.md](docs/ADMINISTRACAO.md) | Empresas, usuários e perfis, senhas e MFA, licença, backup/restauração, monitoramento, auditoria |
-| [docs/OPERACAO.md](docs/OPERACAO.md) | Dashboard, monitoramento, central de eventos, LPR, Face, Flow, Heatmap, relatórios |
-| [docs/SEGURANCA_LGPD.md](docs/SEGURANCA_LGPD.md) | Controles de segurança e LGPD |
-| [docs/ARQUITETURA.md](docs/ARQUITETURA.md) | Arquitetura, API e diferenças em relação ao prompt mestre |
-| [docs/LICENCIAMENTO_FORNECEDOR.md](docs/LICENCIAMENTO_FORNECEDOR.md) | Emissão e controle de licenças (fornecedor) |
-| [docs/PARECER_COMERCIAL.md](docs/PARECER_COMERCIAL.md) | Revisão geral 1.1.1 e prontidão para venda |
-| [docs/vision_face/](docs/vision_face/README.md) | Reconhecimento facial 1.2: arquitetura, API, manuais, GPU, segurança, licenças, benchmark e avaliação |
+| Quem instala | [docs/INSTALACAO.md](docs/INSTALACAO.md) |
+| Operador | [docs/OPERACAO.md](docs/OPERACAO.md) |
+| Administrador | [docs/ADMINISTRACAO.md](docs/ADMINISTRACAO.md) e [docs/SEGURANCA_LGPD.md](docs/SEGURANCA_LGPD.md) |
+| Todos | [docs/NOTAS_DA_VERSAO.md](docs/NOTAS_DA_VERSAO.md) (o que mudou em cada versão) |
 
 Testes: `pip install --require-hashes -r requirements-dev.lock && python -m pytest`.
 Versões: as listas `*.lock` (versão exata e hash de cada pacote) valem para os testes, o Docker e o instalador do
@@ -269,7 +267,7 @@ docs/              manuais
 ## Próximos passos sugeridos
 
 - Ao vivo em WebRTC (menor atraso e menos banda).
-- PostgreSQL e vários servidores com failover para instalações muito grandes.
+- Failover automático entre servidores (a Central já reúne vários servidores, mas não assume as câmeras de um que caiu sozinha).
 - Recuperação de senha por e-mail; notificações (WhatsApp, Telegram, e-mail) e integração com cancelas/portões.
 - Gravação por evento e pré-alarme.
 - Aplicativo para celular.

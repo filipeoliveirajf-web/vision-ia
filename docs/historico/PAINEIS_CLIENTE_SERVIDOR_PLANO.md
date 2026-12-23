@@ -1,5 +1,7 @@
 # Painel Cliente (Operador) e Painel Servidor (Administrador) — análise e plano
 
+> **Documento histórico.** Registro de como o sistema foi planejado e construído; pode citar telas, nomes e versões que já mudaram. Para usar o sistema, veja o [índice da documentação](../README.md).
+
 Planejamento. Nenhum código destes painéis foi alterado ainda.
 
 ## 1. Base que já existe (0.13.0)

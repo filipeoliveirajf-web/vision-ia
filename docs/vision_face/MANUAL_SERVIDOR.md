@@ -15,10 +15,10 @@ pip install -r requirements.txt
 
 ## 2. Primeiros passos (ordem obrigatória)
 
-1. **Licença** com o módulo FACE (Gestão → Licenciamento). Veja [LICENCIAMENTO.md](LICENCIAMENTO.md).
-2. **Política LGPD** da empresa: Inteligência Artificial → Reconhecimento Facial → **LGPD**. Finalidade,
+1. **Licença** com o módulo FACE (Administração → Licença). Veja [LICENCIAMENTO.md](LICENCIAMENTO.md).
+2. **Política LGPD** da empresa: Inteligência → Reconhecimento Facial → **LGPD**. Finalidade,
    base legal, encarregado (DPO), contato do titular e retenção. Sem isso nada é processado.
-3. **Perfis**: dê as permissões `face.*` só a quem precisa (Gestão → Perfis). Veja [SEGURANCA.md](SEGURANCA.md).
+3. **Perfis**: dê as permissões `face.*` só a quem precisa (Administração → Usuários e auditoria → Perfis de acesso). Veja [SEGURANCA.md](SEGURANCA.md).
 4. **Câmeras**: Cercas e Analíticos → câmera → *Reconhecimento facial*: ligar, modo (*pessoas* ou
    *direto*), análises por segundo, menor rosto em pixels, limiar próprio, coleções e alerta de
    desconhecido.
@@ -51,7 +51,7 @@ use **Reprocessar cadastros** (as assinaturas são recalculadas a partir das fot
 
 - **Rotação de chave** (Configurações → Chaves): cria uma chave nova, recifra todas as assinaturas e
   fotos e só então descarta a antiga. Faça periodicamente ou após troca de equipe.
-- **Backup** (Gestão → Manutenção): inclui o banco, `face_keys.json` e a chave mestra. Defina uma
+- **Backup** (Administração → Servidor → Manutenção): inclui o banco, `face_keys.json` e a chave mestra. Defina uma
   **senha do backup**: com ela a chave mestra vai cifrada (`secret.key.enc`, scrypt + AES-GCM); sem ela,
   quem tiver o arquivo do backup consegue ler a biometria. A restauração pede a senha
   (`VISION_BACKUP_SENHA` ou digitação).

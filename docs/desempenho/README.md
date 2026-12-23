@@ -236,7 +236,7 @@ Resultado de 16/12/2026 ([relatório](teste_integracao_20261216_0113.md)), mesmo
 
 O teste encontrou três defeitos, corrigidos nesta etapa (o servidor que caía deixava os gravadores rodando
 e cada câmera passava a ter dois; o supervisor esperava 5 a 10 s para subir de novo; a parada esperava as
-estações fecharem a central de eventos) — ver [MODERNIZACAO.md](../MODERNIZACAO.md#etapa-8--testes-de-integração-e-desempenho-concluída).
+estações fecharem a central de eventos) — ver [MODERNIZACAO.md](../historico/MODERNIZACAO.md#etapa-8--testes-de-integração-e-desempenho-concluída).
 
 ## Teste de estabilidade (Etapa 8)
 
@@ -306,7 +306,7 @@ A verificação da memória do **processo de IA** falhou nessa execução, e a c
   - 196 threads;
   - nenhum buraco na gravação.
 
-Detalhes em [MODERNIZACAO.md](../MODERNIZACAO.md), no fim.
+Detalhes em [MODERNIZACAO.md](../historico/MODERNIZACAO.md), no fim.
 
 Este computador não tem placa de vídeo, e a IA rodou no processador. Com placa de vídeo (de qualquer fabricante)
 e as câmeras do cliente, a medição é feita em cada instalação (ver *Dimensionar cada servidor*, acima).

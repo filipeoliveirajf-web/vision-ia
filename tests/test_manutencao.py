@@ -414,6 +414,7 @@ def test_ferramenta_do_fornecedor_gera_pacote_que_o_servidor_aceita(inst, licens
     assert not any(n.endswith((".pyc", ".pem")) or "LICENCIAMENTO_FORNECEDOR" in n or "licencas.py" in n or "fornecedor_gerar" in n
                    for n in names)
     assert not any("chave_privada" in n or "secret.key" in n for n in names)
+    assert not any("docs/historico/" in n or "MONTAGEM_E_PUBLICACAO" in n for n in names)   # guias internos ficam fora
     # Sem --minima: só instalações com o runtime atual (Python e bibliotecas) aceitam o pacote
     assert json.loads(zipfile.ZipFile(out).read("manifest.json"))["versao_minima"] == config.RUNTIME_DESDE
     # --minima anterior ao runtime atual é recusada (essas instalações precisam do instalador completo)

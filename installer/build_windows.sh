@@ -83,7 +83,10 @@ done
 for f in installer/cmd/*.cmd; do sed 's/$/\r/' "$f" > "$STAGE/scripts/$(basename "$f")"; done
 # Dados de demonstração (fictícios) e manuais
 cp scripts/dados_demonstracao.py "$STAGE/scripts/"
-cp -r docs "$STAGE/docs" && rm -f "$STAGE/docs/LICENCIAMENTO_FORNECEDOR.md"  # guia interno do fornecedor
+cp -r docs "$STAGE/docs"
+# guias internos do fornecedor e o histórico de construção não vão para o cliente
+rm -rf "$STAGE/docs/LICENCIAMENTO_FORNECEDOR.md" "$STAGE/docs/MONTAGEM_E_PUBLICACAO.md" "$STAGE/docs/historico"
+find "$STAGE/docs" -name '*.log' -delete
 
 # 5) Ícone, licenças e avisos
 "$ROOT/.venv/bin/python" installer/make_icon.py "$STAGE/vision-ia.ico"

@@ -1,7 +1,7 @@
 # Vision Face 1.2 — Reconhecimento facial do Vision IA
 
 Módulo de reconhecimento facial local (sem nuvem), integrado ao Vision IA em
-**Inteligência Artificial → Reconhecimento Facial**. Funciona com placa NVIDIA, Intel ou só com o
+**Inteligência → Reconhecimento Facial**. Funciona com placa NVIDIA, Intel ou só com o
 processador, é licenciado por recursos e segue a LGPD (rosto é dado pessoal sensível).
 
 | Documento | Para quem | Conteúdo |

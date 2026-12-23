@@ -1,5 +1,7 @@
 # Vision IA Distributed Enterprise — auditoria do sistema atual e plano de migração
 
+> **Documento histórico.** Registro de como o sistema foi planejado e construído; pode citar telas, nomes e versões que já mudaram. Para usar o sistema, veja o [índice da documentação](../README.md).
+
 Documento de partida do projeto de evolução arquitetural (dezembro de 2026, versão base **1.3.2**). Regra do
 projeto: **evoluir o Vision IA existente**, sem recriar, sem apagar funções e sem trocar tecnologia sem motivo
 técnico. Cada etapa abaixo é uma versão instalável por cima da anterior, com migração do banco, testes
