@@ -7,7 +7,7 @@ const MT_STATE = {
   reiniciando: ["warn", "Religando"], parado: ["", "Parado"],
 };
 const mtBadge = (s) => { const [c, t] = MT_STATE[s] || ["", s]; return `<span class="badge ${c}">${t}</span>`; };
-const mtWhen = (ts) => (ts ? new Date(ts * 1000).toLocaleString("pt-BR") : "—");
+const mtWhen = (ts) => (ts ? new Date(ts * 1000).toLocaleString(LOCALE) : "—");
 function mtDur(s) {
   if (s == null) return "—";
   const d = Math.floor(s / 86400), hh = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
@@ -86,7 +86,7 @@ routes["manutencao"] = async () => {
       <div class="mt-box">Estado: ${est}${c.registrado ? ` · Central <b>${esc(c.central || "—")}</b> em <code>${esc(c.endereco)}:${esc(String(c.porta || ""))}</code> · instalação <b>${esc(c.instalacao || "—")}</b> · registrado em ${mtWhen(c.registrado_em)}` : ""}
         ${c.registrado && c.conectado ? ` · conectado desde ${mtWhen(c.desde)}` : ""}
         ${c.registrado && !c.conectado && c.erro ? `<div style="color:var(--warn);font-size:12px;margin-top:4px">${esc(c.erro)}${c.tentativas ? ` (tentativa ${c.tentativas}; tenta de novo sozinho)` : ""}</div>` : ""}
-        ${c.registrado && c.fila ? `<div style="font-size:12px;margin-top:4px">Eventos e auditoria para a Central: ${c.fila.pendentes ? `<b>${c.fila.pendentes.toLocaleString("pt-BR")}</b> na fila (o mais antigo de ${mtWhen(c.fila.mais_antigo)})` : "tudo enviado"}${c.conectado && !c.sincroniza ? ' · <span style="color:var(--warn)">a Central é de uma versão anterior e ainda não recebe eventos (atualize a Central)</span>' : ""}${c.fila.descartados ? ` · <span style="color:var(--danger)">${c.fila.descartados.toLocaleString("pt-BR")} descartado(s) por tempo demais sem conexão</span>` : ""}</div>` : ""}
+        ${c.registrado && c.fila ? `<div style="font-size:12px;margin-top:4px">Eventos e auditoria para a Central: ${c.fila.pendentes ? `<b>${c.fila.pendentes.toLocaleString(LOCALE)}</b> na fila (o mais antigo de ${mtWhen(c.fila.mais_antigo)})` : "tudo enviado"}${c.conectado && !c.sincroniza ? ' · <span style="color:var(--warn)">a Central é de uma versão anterior e ainda não recebe eventos (atualize a Central)</span>' : ""}${c.fila.descartados ? ` · <span style="color:var(--danger)">${c.fila.descartados.toLocaleString(LOCALE)} descartado(s) por tempo demais sem conexão</span>` : ""}</div>` : ""}
         <div class="muted" style="font-size:11px;margin-top:4px">Identificador deste servidor: <code>${esc(c.servidor_uid)}</code></div></div>
       <form id="mt-cf" class="mt-form" style="margin-top:10px">
         <label style="flex:1;min-width:320px">Código de registro (gerado na Central, em Instalações) <input name="codigo" required placeholder="VIAC1-…" autocomplete="off"></label>

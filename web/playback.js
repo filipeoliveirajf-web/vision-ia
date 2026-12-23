@@ -9,8 +9,8 @@ const PB_TYPES = [
 ];
 const PB_COLOR = { movimento: "#3fb950", pessoa: "#22c3e6", veiculo: "#a371f7", face: "#e879f9", placa: "#e3a21a", analitico: "#5b9dff", alarme: "#f85149" };
 const PB_SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16];
-const pbHms = (ts) => new Date(ts * 1000).toLocaleTimeString("pt-BR", { hour12: false });
-const pbDt = (ts) => new Date(ts * 1000).toLocaleDateString("pt-BR") + " " + pbHms(ts);
+const pbHms = (ts) => new Date(ts * 1000).toLocaleTimeString(LOCALE, { hour12: false });
+const pbDt = (ts) => new Date(ts * 1000).toLocaleDateString(LOCALE) + " " + pbHms(ts);
 const pbDay = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d).getTime() / 1000; };
 const pbDayEnd = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d + 1).getTime() / 1000; };
 const pbTime = (day, v) => { const [hh, mm, ss] = (v || "0:0:0").split(":").map(Number); return day + hh * 3600 + mm * 60 + (ss || 0); };
@@ -479,7 +479,7 @@ routes["gravacoes"] = async (params) => {
     const rec = (c) => (app.sources.local.includes(c.id) ? "" : ` <small class="muted">· sem gravação no servidor</small>`);
     pop.innerHTML = `<input type="search" placeholder="Buscar câmera…" id="pb-q" value="${esc(filter)}">
       <div class="pb-pop-act"><button class="small" id="pb-all">Todas (até 16)</button><button class="small" id="pb-none">Limpar</button></div>
-      <div class="pb-pop-list">${Object.keys(groups).sort((x, y) => x.localeCompare(y, "pt-BR")).map((g) => `<div class="pb-grp">${esc(g)}</div>` +
+      <div class="pb-pop-list">${Object.keys(groups).sort((x, y) => x.localeCompare(y, LOCALE)).map((g) => `<div class="pb-grp">${esc(g)}</div>` +
       groups[g].map((c) => `<label class="pb-opt"><input type="checkbox" value="${c.id}" ${app.camIds.includes(c.id) ? "checked" : ""}> <span>${esc(c.name)}${rec(c)}</span>
         <button class="small only" data-only="${c.id}" title="Somente esta câmera">só</button></label>`).join("")).join("") || `<p class="muted">Nenhuma câmera.</p>`}</div>`;
     const q = $("#pb-q", pop);
@@ -628,8 +628,8 @@ routes["gravacoes"] = async (params) => {
     $e("#pb-info").textContent = errs.length ? `Não foi possível consultar: ${errs.join(" · ")}`
       : !app.camIds.length ? ""
       : warn ? `O gravador não listou as gravações (${warn}). Mesmo assim, é possível clicar na linha do tempo para tentar assistir.`
-      : tot ? `${tot} trecho(s) gravado(s) em ${new Date(app.dayStart * 1000).toLocaleDateString("pt-BR")} · ${app.src === "dvr" ? "origem: DVR/NVR" : "origem: servidor Vision IA"}.`
-      : `Não há gravações ${app.src === "dvr" ? "no DVR/NVR" : "no servidor"} para ${app.camIds.length > 1 ? "estas câmeras" : "esta câmera"} em ${new Date(app.dayStart * 1000).toLocaleDateString("pt-BR")}.`;
+      : tot ? `${tot} trecho(s) gravado(s) em ${new Date(app.dayStart * 1000).toLocaleDateString(LOCALE)} · ${app.src === "dvr" ? "origem: DVR/NVR" : "origem: servidor Vision IA"}.`
+      : `Não há gravações ${app.src === "dvr" ? "no DVR/NVR" : "no servidor"} para ${app.camIds.length > 1 ? "estas câmeras" : "esta câmera"} em ${new Date(app.dayStart * 1000).toLocaleDateString(LOCALE)}.`;
     if (!quiet) tick();
   }
   async function loadSources() {

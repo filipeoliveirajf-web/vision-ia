@@ -98,7 +98,7 @@ def test_central_so_usa_o_protocolo_do_servidor():
 
 
 def test_interface_da_central_tem_os_arquivos_que_o_instalador_leva():
-    levados = {"style.css", "favicon.png", "img"}
+    levados = {"style.css", "favicon.png", "img", "i18n.js", "i18n"}
     build = _read("installer/build_central.sh")
     assert "web/style.css web/favicon.png web/img" in build
     for f in (ROOT / "central/web").iterdir():

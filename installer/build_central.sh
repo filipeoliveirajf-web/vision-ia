@@ -75,7 +75,7 @@ cp -r central "$STAGE/central"
 mkdir -p "$STAGE/app" "$STAGE/web"
 cp -r app/protocolo "$STAGE/app/protocolo"   # "app" sem __init__.py: só o protocolo, não o servidor
 cp app/licenca_publica.pem "$STAGE/app/"      # D5: a Central confere a assinatura do fornecedor na licença de central
-cp -r web/style.css web/favicon.png web/img "$STAGE/web/"
+cp -r web/style.css web/favicon.png web/img web/i18n.js web/i18n "$STAGE/web/"
 find "$STAGE/central" "$STAGE/app" -name "__pycache__" -type d -prune -exec rm -rf {} +
 mkdir -p "$STAGE/scripts"
 # Scripts PowerShell com BOM (o Windows PowerShell 5 lê arquivos sem BOM como ANSI)

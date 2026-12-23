@@ -21,7 +21,7 @@ function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 function h(html) { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstElementChild; }
-function fmtTime(ts) { return new Date(ts * 1000).toLocaleString("pt-BR"); }
+function fmtTime(ts) { return new Date(ts * 1000).toLocaleString(LOCALE); }
 function dayStr(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
 // Roda fn no máximo uma vez a cada `ms` e nunca em paralelo; chamadas no meio viram uma só no fim.
 // Usado para recarregar telas quando chegam eventos em rajada (evita tempestade de requisições).
@@ -39,7 +39,7 @@ function throttled(fn, ms) {
   call.cancel = () => { clearTimeout(timer); timer = null; again = false; };
   return call;
 }
-function fmtHour(ts) { return new Date(ts * 1000).toLocaleTimeString("pt-BR"); }
+function fmtHour(ts) { return new Date(ts * 1000).toLocaleTimeString(LOCALE); }
 function fmtBytes(n) { const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; } return `${n.toFixed(1)} ${u[i]}`; }
 function camName(id) { if (id == null) return "Sistema"; return state.cameras.find((c) => c.id === id)?.name ?? `Câmera ${id}`; }
 function uid() { return Math.random().toString(36).slice(2, 8); }
@@ -316,7 +316,7 @@ routes["contagem"] = async () => {
       const max = Math.max(1, ...starts.map((t) => (r.buckets[t]?.entrada || 0) + (r.buckets[t]?.saida || 0)));
       const bars = starts.map((t) => {
         const b = r.buckets[t] || { entrada: 0, saida: 0 };
-        const label = conf[1] === "day" ? new Date(t * 1000).toLocaleDateString("pt-BR") : fmtHour(t).slice(0, 5);
+        const label = conf[1] === "day" ? new Date(t * 1000).toLocaleDateString(LOCALE) : fmtHour(t).slice(0, 5);
         return `<div class="b" title="${label}: ${b.entrada} entradas, ${b.saida} saídas">
           <div class="in" style="height:${(b.entrada / max) * 160}px"></div><div class="out" style="height:${(b.saida / max) * 160}px"></div></div>`;
       }).join("");
@@ -412,7 +412,7 @@ routes["sistema"] = async () => {
     </div></div>`);
   $("#go-users", el).addEventListener("click", () => openModule("usuarios"));
   page().append(el);
-  const fmtTime = (t) => new Date(t * 1000).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const fmtTime = (t) => new Date(t * 1000).toLocaleString(LOCALE, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
   const loadServer = async (first) => {
     if (!el.isConnected) return false;
     const sv = await api("/api/server");
@@ -512,7 +512,7 @@ routes["sistema"] = async () => {
       loadCap();
     } catch (err) { showError(err); }
   });
-  const fmtWhen = (t) => new Date(t * 1000).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  const fmtWhen = (t) => new Date(t * 1000).toLocaleString(LOCALE, { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
   const capHtml = (c) => {
     const m = c.medicao;
     const sizing = c.dimensionamento.some((x) => x.cameras) ? `<div class="table-wrap"><table><thead><tr><th>Análises/s por câmera</th><th>Câmeras sem economia</th><th>Câmeras com a economia por movimento atual (${Math.round((1 - c.razao_detector) * 100)}% sem detector)</th></tr></thead><tbody>

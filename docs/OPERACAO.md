@@ -9,6 +9,10 @@ Uso diário do Vision IA, na ordem do menu. Cadastro de câmeras, regras, usuár
 | **Monitoramento** | *Monitoramento* (mosaicos ao vivo), *Gravações* (abas Gravações e Marcadores) e *Eventos* |
 | **Inteligência** | *Reconhecimento Facial*, *Placas*, *Veículos*, *Fluxo e circulação* (abas Fluxo, Mapa de calor e Movimentação) e *Relatórios* |
 
+**Idioma.** A interface existe em **português, inglês e espanhol**. Escolha na tela de entrada (caixa abaixo de
+*Esqueci minha senha*) ou em *Minha conta → Idioma*; a escolha fica guardada no computador. Datas e números seguem o
+idioma escolhido. Nomes cadastrados (câmeras, pessoas, placas) não são traduzidos.
+
 Telas com várias abas no alto (por exemplo *Gravações · Marcadores*) reúnem assuntos parecidos: a aba troca a tela
 sem abrir outra.
 

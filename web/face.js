@@ -309,7 +309,7 @@ FC_VIEWS.pessoas = async (body) => {
       const card = h(`<div class="card person">
         <div class="toolbar" style="margin:0"><strong>${esc(p.display)}</strong>${fcList(p.list)}${p.status === "inativo" ? `<span class="badge">Inativo</span>` : ""}${expired ? `<span class="badge danger">Vencido</span>` : ""}</div>
         <div class="photos">${p.photos.slice(0, 5).map((f) => `<img src="/api/face/photos/${f.id}" loading="lazy" alt="">`).join("")}</div>
-        <small class="muted">${esc(p.purpose || "")}${p.expires_at ? ` · válido até ${new Date(p.expires_at * 1000).toLocaleDateString("pt-BR")}` : ""}</small>
+        <small class="muted">${esc(p.purpose || "")}${p.expires_at ? ` · válido até ${new Date(p.expires_at * 1000).toLocaleDateString(LOCALE)}` : ""}</small>
         <div class="toolbar" style="margin:6px 0 0"><button data-open>Abrir</button></div></div>`);
       $("[data-open]", card).addEventListener("click", () => fcPersonModal(p.id, colls, pol, load));
       list.append(card);
@@ -373,14 +373,14 @@ async function fcPersonModal(pid, colls, pol, done) {
   const isAdmin = can("face.manage");
   const collNames = colls.filter((c) => p.collections.includes(c.id)).map((c) => c.name);
   const body = openModal(`<h3>${esc(p.display)} ${fcList(p.list)} ${p.status === "inativo" ? `<span class="badge">Inativo</span>` : ""}</h3>
-    <div class="fc-photos">${p.photos.map((f) => `<figure><img src="/api/face/photos/${f.id}" alt=""><figcaption>${new Date(f.created_at * 1000).toLocaleDateString("pt-BR")}
+    <div class="fc-photos">${p.photos.map((f) => `<figure><img src="/api/face/photos/${f.id}" alt=""><figcaption>${new Date(f.created_at * 1000).toLocaleDateString(LOCALE)}
       ${isAdmin ? `<button class="link" data-rm="${f.id}" title="Remover foto">remover</button> <label class="link">trocar<input type="file" accept="image/*" class="hidden" data-rep="${f.id}"></label>` : ""}</figcaption></figure>`).join("")}
       ${isAdmin ? `<label class="fc-addph">+ Foto<input type="file" accept="image/*" class="hidden" id="fc-ph"></label>` : ""}</div>
     <table class="fc-kv">
       <tr><th>Finalidade</th><td>${esc(p.purpose || "—")}</td></tr><tr><th>Base legal</th><td>${esc(p.legal_basis || "—")}</td></tr>
       <tr><th>Consentimento</th><td>${p.consent ? `sim${p.consent_ref ? ` (${esc(p.consent_ref)})` : ""}` : "não registrado"}</td></tr>
       <tr><th>Responsável</th><td>${esc(p.responsible || "—")}</td></tr>
-      <tr><th>Validade</th><td>${p.expires_at ? new Date(p.expires_at * 1000).toLocaleDateString("pt-BR") : "sem prazo"}</td></tr>
+      <tr><th>Validade</th><td>${p.expires_at ? new Date(p.expires_at * 1000).toLocaleDateString(LOCALE) : "sem prazo"}</td></tr>
       <tr><th>Coleções</th><td>${collNames.map(esc).join(", ") || "—"}</td></tr>
       <tr><th>Criado</th><td>${fmtTime(p.created_at)}${p.created_by ? ` por ${esc(p.created_by)}` : ""}</td></tr>
       ${p.notes ? `<tr><th>Observações</th><td>${esc(p.notes)}</td></tr>` : ""}</table>

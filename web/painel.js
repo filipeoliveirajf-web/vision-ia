@@ -85,7 +85,7 @@ routes["painel"] = async () => {
       <div class="pn-meta">${lat.ms != null ? `<span title="Tempo de resposta entre esta estação e o servidor">Latência <b>${Math.round(lat.ms)} ms</b></span>` : `<span class="down">Sem resposta do servidor</span>`}
         ${lat.skew != null && Math.abs(lat.skew) > 2 ? `<span class="warnt" title="Diferença entre o relógio desta estação e o do servidor">Relógio ${lat.skew > 0 ? "atrasado" : "adiantado"} ${Math.round(Math.abs(lat.skew))} s</span>` : ""}
         ${SERVER_NAME ? `<span>Servidor <b>${esc(SERVER_NAME)}</b></span>` : ""}<span>v${esc(hl.version)}</span>
-        <span class="muted">${new Date(d.now * 1000).toLocaleTimeString("pt-BR")}${ago != null && ago > 30 ? ` · medições de ${ago}s atrás` : ""}</span>
+        <span class="muted">${new Date(d.now * 1000).toLocaleTimeString(LOCALE)}${ago != null && ago > 30 ? ` · medições de ${ago}s atrás` : ""}</span>
         <button id="pn-refresh" title="Atualizar agora">↻</button>
         ${d.config && state.painelCanEdit ? `<button id="pn-custom">Personalizar</button>` : ""}</div>`;
     $("#pn-refresh", el)?.addEventListener("click", () => load());
@@ -173,7 +173,7 @@ routes["painel"] = async () => {
         ${ev.snapshot ? `<img src="/media/snapshots/${ev.snapshot}" alt="" loading="lazy">` : `<span class="noimg"><span class="ico" data-icon="${ev.category === "lpr" ? "plate" : ev.category === "face" ? "face" : "alert"}"></span></span>`}
         <div class="pn-evt"><b>${esc(ev.title)}</b><small>${esc(ev.type_name)}</small></div>
         <div class="pn-evc">${esc(ev.camera || "—")}</div>
-        <div class="pn-evh"><time>${new Date(ev.ts * 1000).toLocaleTimeString("pt-BR")}</time><small>${new Date(ev.ts * 1000).toLocaleDateString("pt-BR")}</small></div>
+        <div class="pn-evh"><time>${new Date(ev.ts * 1000).toLocaleTimeString(LOCALE)}</time><small>${new Date(ev.ts * 1000).toLocaleDateString(LOCALE)}</small></div>
         <span class="badge ${pr === "alta" || pr === "critica" ? "danger" : pr === "media" ? "warn" : ""}">${esc({ alta: "Alta", media: "Média", baixa: "Baixa", critica: "Crítica" }[pr] || pr)}</span>
         <div class="pn-eva"><button data-a="det" title="Ver detalhes do evento">Detalhes</button>${ev.camera_id ? `<button data-a="rec" ${ev.recorded ? "" : "disabled"} title="${ev.recorded ? "Abrir a gravação deste momento" : "Sem gravação neste momento"}">▶</button>` : ""}</div></div>`);
       $("[data-a=det]", row).addEventListener("click", () => showEvent({ ...ev, data: ev.data || {} }));

@@ -13,6 +13,11 @@ Menus e documentação mais simples. Nenhuma função foi removida e o banco de 
 - **Central com o menu em grupos** (*Infraestrutura*, *Acompanhamento*, *Administração*, *Operação*): de 18 entradas
   para 12, com *Servidores · Recursos · Mapa*, *Câmeras · Distribuição · Analíticos*,
   *Alertas · Eventos · Sincronização · Auditoria* e as três telas de configuração em abas.
+- **Interface em português, inglês e espanhol** (servidor e Central). O idioma é escolhido na tela de entrada ou em
+  *Minha conta* e fica guardado em cada computador; datas e números seguem o idioma. Os nomes cadastrados não mudam.
+  O reconhecimento facial foi conferido aba por aba nos dois idiomas novos. Ainda ficam em português: os documentos,
+  o relatório de impacto (RIPD) gerado pelo módulo facial, as janelas próprias do Vision IA Cliente (lista de
+  servidores e tela de espera) e o Gerador de Licenças.
 - **Documentação por público**: índice em `docs/README.md`; guia de operação (uso diário, na ordem do menu) separado
   do guia de administração (configuração). Planos, pareceres e o diário de construção foram para `docs/historico`.
 - **Instalador e pacotes de atualização sem os documentos internos** (histórico, guias do fornecedor e registros

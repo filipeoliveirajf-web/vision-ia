@@ -141,7 +141,7 @@ async function vvDetail(id, changed) {
       <h3>${vvTitle(d)}${d.generation?.value && d.generation.tier === "alta" ? ` <small>${esc(d.generation.value)}</small>` : ""}</h3>
       <div class="vv-line">${d.plate ? `<span class="vv-plate big">${esc(d.plate)}</span> <small class="muted">leitura ${vvPct(d.plate_conf)}</small>` : '<span class="muted">Placa não lida</span>'}
         ${m ? `<span class="badge ${m[0]}">${esc(m[1])}</span>` : ""}</div>
-      <div class="muted">${esc(d.camera_name || camName(d.camera_id))} · ${fmtTime(d.ts_first)}${d.ts_last - d.ts_first > 2 ? ` a ${new Date(d.ts_last * 1000).toLocaleTimeString("pt-BR")}` : ""}</div>
+      <div class="muted">${esc(d.camera_name || camName(d.camera_id))} · ${fmtTime(d.ts_first)}${d.ts_last - d.ts_first > 2 ? ` a ${new Date(d.ts_last * 1000).toLocaleTimeString(LOCALE)}` : ""}</div>
       <table class="data vv-attr-table"><thead><tr><th></th><th>Resultado</th><th>Pontuação</th><th>Confiança</th><th>Origem</th></tr></thead><tbody>
         ${row("Marca", d.make)}${row("Modelo", d.model)}${row("Geração", d.generation)}
         ${row("Cor", d.color, d.low_light ? ' <small class="muted">(pouca luz: menos confiável)</small>' : "")}${row("Categoria", { ...d.category, value: VV_CAT[d.category.value] || d.category.value })}

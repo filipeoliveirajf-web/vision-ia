@@ -46,7 +46,7 @@ function aviso(texto, nivel) {
 
 function quando(ts) {
   if (!ts) return '—';
-  return new Date(ts * 1000).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'medium' });
+  return new Date(ts * 1000).toLocaleString(LOCALE, { dateStyle: 'short', timeStyle: 'medium' });
 }
 
 function ha(ts) {
@@ -68,7 +68,7 @@ function duracao(s) {
 const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 const valido = v => typeof v === 'number' && isFinite(v) && v >= 0;
 const pct = v => valido(v) ? `${Math.round(v)}%` : '—';
-const num = (v, casas = 0) => valido(v) ? v.toLocaleString('pt-BR', { maximumFractionDigits: casas }) : '—';
+const num = (v, casas = 0) => valido(v) ? v.toLocaleString(LOCALE, { maximumFractionDigits: casas }) : '—';
 
 function barra(v) {
   if (!valido(v)) return h('span', { class: 'muted' }, '—');
@@ -167,7 +167,7 @@ function grafico(titulo, pontos, campo, opcoes = {}) {
     }
     for (const [tt, ancora] of [[t0, 'start'], [t1, 'end']]) {
       const tx = s('text', { x: x(tt), y: H - 5, 'text-anchor': ancora });
-      tx.textContent = new Date(tt * 1000).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+      tx.textContent = new Date(tt * 1000).toLocaleString(LOCALE, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
       svg.append(tx);
     }
     // trechos sem dado (servidor desligado) ficam em branco: não se liga um ponto ao outro por cima do buraco
@@ -744,7 +744,7 @@ async function telaAuditoria() {
 function dispTexto(d) {
   if (!d || d.pct === null || d.pct === undefined) return h('span', { class: 'muted' }, 'sem histórico');
   const cls = d.pct >= 99.5 ? '' : d.pct >= 95 ? 'vc-nivel-media' : 'vc-nivel-alta';
-  return h('span', { class: cls, title: `medido desde ${quando(d.desde)}` }, `${d.pct.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`);
+  return h('span', { class: cls, title: `medido desde ${quando(d.desde)}` }, `${d.pct.toLocaleString(LOCALE, { maximumFractionDigits: 2 })}%`);
 }
 
 async function telaSincronizacao() {
@@ -1572,7 +1572,7 @@ async function telaLicenciamento() {
         h('dt', {}, 'Cliente'), h('dd', {}, (lic.cliente && lic.cliente.nome) || '—'),
         h('dt', {}, 'Plano'), h('dd', {}, lic.plano || '—'),
         h('dt', {}, 'Vencimento'), h('dd', { class: dias !== null && dias <= 30 ? 'vc-nivel-' + (dias <= 7 ? 'alta' : 'media') : '' },
-          new Date(lic.vencimento + 'T12:00:00').toLocaleDateString('pt-BR'), dias !== null && (dias < 0 ? ' · vencida' : ` · faltam ${plural(dias, 'dia', 'dias')}`)),
+          new Date(lic.vencimento + 'T12:00:00').toLocaleDateString(LOCALE), dias !== null && (dias < 0 ? ' · vencida' : ` · faltam ${plural(dias, 'dia', 'dias')}`)),
         h('dt', {}, 'Servidores'), h('dd', {}, lic.max_servidores || SEM_LIMITE),
         h('dt', {}, 'Sem a Central por até'), h('dd', {}, plural(lic.tolerancia_dias || 30, 'dia', 'dias')),
         h('dt', {}, 'Módulos'), h('dd', {}, Object.keys(lic.modulos).map(m => MODULO_NOME[m] || m).join(', ')),
@@ -2111,8 +2111,8 @@ async function telaGravacoes() {
     // trechos seguidos viram um bloco na lista (a reprodução passa de um para o outro sozinha)
     let bloco = null;
     segs.forEach((s, i) => {
-      if (bloco && s.start - bloco.fim < 5) { bloco.fim = s.end; bloco.el.dataset.ate = i; bloco.el.lastChild.textContent = new Date(s.end * 1000).toLocaleTimeString('pt-BR', { timeStyle: 'short' }); return; }
-      const el = h('button', { 'data-de': i, 'data-ate': i, onclick: () => tocar(i) }, new Date(s.start * 1000).toLocaleTimeString('pt-BR', { timeStyle: 'short' }), ' – ', h('span', {}, new Date(s.end * 1000).toLocaleTimeString('pt-BR', { timeStyle: 'short' })));
+      if (bloco && s.start - bloco.fim < 5) { bloco.fim = s.end; bloco.el.dataset.ate = i; bloco.el.lastChild.textContent = new Date(s.end * 1000).toLocaleTimeString(LOCALE, { timeStyle: 'short' }); return; }
+      const el = h('button', { 'data-de': i, 'data-ate': i, onclick: () => tocar(i) }, new Date(s.start * 1000).toLocaleTimeString(LOCALE, { timeStyle: 'short' }), ' – ', h('span', {}, new Date(s.end * 1000).toLocaleTimeString(LOCALE, { timeStyle: 'short' })));
       bloco = { fim: s.end, el };
       trechos.append(el);
     });

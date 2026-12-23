@@ -525,7 +525,7 @@ function activate(tab) {
 function greeting() {
   const hr = new Date().getHours();
   const g = hr < 12 ? "Bom dia" : hr < 18 ? "Boa tarde" : "Boa noite";
-  return `${g}, ${state.user?.username || ""} · ${new Date().toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" })}`;
+  return `${g}, ${state.user?.username || ""} · ${new Date().toLocaleDateString(LOCALE, { weekday: "long", day: "numeric", month: "long" })}`;
 }
 function renderNav() {
   const nav = $("#sidenav");
@@ -556,7 +556,7 @@ function tickClock() {
   const c = $("#top-clock");
   if (!c) return;
   const d = new Date();
-  c.innerHTML = `<b>${d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</b>${d.toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" })}`;
+  c.innerHTML = `<b>${d.toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" })}</b>${d.toLocaleDateString(LOCALE, { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" })}`;
 }
 
 function closeTab(tab) {
@@ -853,13 +853,13 @@ routes["visualizacao"] = async (params) => {
       tree.append(h(`<p class="muted" style="font-size:12px;margin:0">Nenhuma câmera${can("cameras.manage") && !simple ? `. <a href="#/cameras">Adicionar</a>` : " liberada para o seu usuário."}</p>`));
       return;
     }
-    for (const g of Object.keys(groups).sort((a, b) => a.localeCompare(b, "pt-BR"))) {
+    for (const g of Object.keys(groups).sort((a, b) => a.localeCompare(b, LOCALE))) {
       const ge = h(`<div><div class="tree-group"><span class="ico" data-icon="folder"></span>${esc(g)} <span class="muted">(${groups[g].length})</span></div><div class="tree-items"></div></div>`);
       $(".tree-group", ge).addEventListener("click", () => $(".tree-items", ge).classList.toggle("hidden"));
       for (const c of groups[g]) {
         const on = c.enabled && c.status?.online;
         const it = h(`<div class="tree-cam ${v.cells.includes(c.id) ? "in-use" : ""}" draggable="true" title="${esc(c.name)}${c.status?.live_error ? " — " + esc(c.status.live_error) : ""}">
-          <span class="ico" data-icon="camera"></span><span>${esc(c.name)}</span><span class="st ${on ? "on" : ""}"></span></div>`);
+          <span class="ico" data-icon="camera"></span><span translate="no">${esc(c.name)}</span><span class="st ${on ? "on" : ""}"></span></div>`);
         it.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/vision-cam", String(c.id)); e.dataTransfer.effectAllowed = "copyMove"; });
         it.addEventListener("dblclick", () => placeCam(c.id));
         $(".tree-items", ge).append(it);
@@ -943,7 +943,7 @@ routes["visualizacao"] = async (params) => {
       tile.style.gridRow = `${y + 1} / span ${hh}`;
       if (cam) {
         const fps = w > 1 || L.t.length <= 4 ? 12 : L.t.length > 9 ? 5 : 8;
-        tile.innerHTML = `<img alt=""><span class="vlabel">${esc(cam.name)}</span>
+        tile.innerHTML = `<img alt=""><span class="vlabel" translate="no">${esc(cam.name)}</span>
           <div class="vtools">${can("playback.view") ? `<button data-a="tl" title="Linha do tempo: reproduzir gravações neste quadro">Linha do tempo</button>` : ""}<button data-a="hd">SD</button><button data-a="snap" title="Salvar foto">Foto</button><button data-a="max" title="Ampliar ou restaurar (duplo clique)">⤢</button><button data-a="close" title="Fechar câmera neste quadro">✕</button></div>
           ${!cam.enabled ? `<div class="voff">Câmera desativada</div>` : !cam.status?.online ? `<div class="voff">Sem sinal${cam.status?.live_error ? ": " + esc(cam.status.live_error) : ""}<small>tentando reconectar…</small></div>` : `<div class="voff wait">Conectando…</div>`}`;
         tile.draggable = true;
@@ -1170,7 +1170,7 @@ routes["visualizacao"] = async (params) => {
     if (camId === ptzCamId && ptzBox.childElementCount) return;
     ptzCamId = camId;
     const cam = state.cameras.find((c) => c.id === camId);
-    ptzBox.innerHTML = `<div class="ptz-title">${cam ? esc(cam.name) : "Selecione um quadro com câmera"}</div>
+    ptzBox.innerHTML = `<div class="ptz-title">${cam ? `<span translate="no">${esc(cam.name)}</span>` : "Selecione um quadro com câmera"}</div>
       <div class="ptz-pad">
         <button data-d="-1,1" style="left:17px;top:17px" title="Cima e esquerda">◤</button>
         <button data-d="0,1" style="left:58px;top:5px" title="Cima">▲</button>

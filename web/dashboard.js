@@ -13,8 +13,8 @@ function fmtDur(s) {
   if (s < 3600) return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
   return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m`;
 }
-function fmtNum(n) { return (n ?? 0).toLocaleString("pt-BR"); }
-function hm(ts) { return new Date(ts * 1000).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }); }
+function fmtNum(n) { return (n ?? 0).toLocaleString(LOCALE); }
+function hm(ts) { return new Date(ts * 1000).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" }); }
 function niceMax(v) {
   if (v <= 4) return 4;
   const p = 10 ** Math.floor(Math.log10(v));
@@ -205,7 +205,7 @@ routes["analytics"] = async () => {
     $("#a-hour", el).replaceChildren(c1);
     const vt = VEHICLE_LABELS.map((lb) => ({ label: CLASS_NAMES[lb], value: (d.by_hour[lb] || zero).reduce((a, b) => a + b, 0) })).filter((x) => x.value).sort((a, b) => b.value - a.value);
     $("#a-veh", el).replaceChildren(hBars(vt, SERIES.veiculos));
-    const wl = d.week.map((w) => new Date(`${w.day}T12:00:00`).toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit" }));
+    const wl = d.week.map((w) => new Date(`${w.day}T12:00:00`).toLocaleDateString(LOCALE, { weekday: "short", day: "2-digit" }));
     const c2 = lineChart([
       { name: "Pessoas", color: SERIES.pessoas, values: d.week.map((w) => w.labels.pessoa || 0) },
       { name: "Veículos", color: SERIES.veiculos, values: d.week.map((w) => VEHICLE_LABELS.reduce((a, lb) => a + (w.labels[lb] || 0), 0)) },
@@ -283,7 +283,7 @@ routes["relatorios"] = async () => {
     paintIcons(box);
     const fmtCell = (k, v) => (k === "tempo_resposta_s" ? fmtDur(v) : fmtNum(v));
     $("#r-table", el).innerHTML = `<thead><tr><th>Dia</th>${COLS.map(([, n]) => `<th>${n}</th>`).join("")}</tr></thead>
-      <tbody>${[...r.rows].reverse().map((row) => `<tr><td>${new Date(`${row.dia}T12:00:00`).toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" })}</td>
+      <tbody>${[...r.rows].reverse().map((row) => `<tr><td>${new Date(`${row.dia}T12:00:00`).toLocaleDateString(LOCALE, { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" })}</td>
         ${COLS.map(([k]) => `<td>${fmtCell(k, row[k])}</td>`).join("")}</tr>`).join("")}</tbody>
       <tfoot><tr><td>Total</td>${COLS.map(([k]) => `<td>${fmtCell(k, t[k])}</td>`).join("")}</tr></tfoot>`;
     $("#r-plates", el).replaceChildren(hBars(r.top_plates.map((p) => ({ label: `${p.plate} (${p.dias} dia${p.dias > 1 ? "s" : ""})`, value: p.n })), SERIES.pessoas));

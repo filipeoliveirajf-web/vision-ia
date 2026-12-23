@@ -46,7 +46,7 @@ function licenseBanner() {
   if (lic.status === "carencia") msgs.unshift(`Licença vencida — período de carência (${Math.abs(lic.dias || 0)} dia(s)). Renove para não bloquear.`);
   if (!msgs.length || !can("license.view")) { el.classList.add("hidden"); return; }
   el.className = `license-banner ${["vencida", "invalida", "avaliacao_encerrada", "cota_vencida", "cota_invalida"].includes(lic.status) ? "bad" : ""}`;
-  el.innerHTML = `<span>${msgs.map(esc).join(" · ")}</span><button>Licenciamento</button>`;
+  el.innerHTML = `<span>${msgs.map((m) => esc(t(m))).join(" · ")}</span><button>Licença</button>`;
   $("button", el).addEventListener("click", () => openModule("licenciamento"));
 }
 
@@ -106,8 +106,10 @@ routes["conta"] = async () => {
   const ses = panel("Sessões abertas", "users", `<div id="ses"></div>`);
   const info = panel("Meu acesso", "user", `<p><b>${esc(me.full_name || me.username)}</b> · ${esc(me.role_name)}${me.company ? ` · ${esc(me.company.name)}` : ""}</p>
     <p class="muted" style="font-size:12px">Permissões: ${me.perms.length}. ${me.perms_unlicensed.length ? `${me.perms_unlicensed.length} dependem de módulos não licenciados.` : ""}</p>`);
-  el.append(pw, mfa, ses, info);
+  const idioma = panel("Idioma", "info", `<p class="muted" style="font-size:12px">Idioma da interface neste computador.</p><div data-lang-select></div>`);
+  el.append(pw, mfa, ses, info, idioma);
   page().append(el);
+  i18nFillSelects(el);
   $("#pw", el).addEventListener("submit", async (e) => {
     e.preventDefault();
     try { await api("/api/me/password", { method: "POST", body: Object.fromEntries(new FormData(e.target)) }); toast("Senha alterada. As outras sessões foram encerradas."); e.target.reset(); } catch (err) { showError(err); }
@@ -277,7 +279,7 @@ routes["usuarios"] = async () => {
 // ------------------------------------------------------------------ Empresas e unidades
 const CONTRACT_STATE = { ativo: ["ok", "Ativo"], carencia: ["warn", "Em carência"], vencido: ["warn", "Vencido"], suspenso: ["warn", "Suspenso"], cancelado: ["", "Cancelado"], violacao: ["warn", "Inconsistente"] };
 const CONTRACT_ACTION = { criacao: "Criação", contrato: "Dados", ampliacao: "Ampliação", reducao: "Redução", renovacao: "Renovação", modulos: "Módulos de IA", suspensao: "Suspensão", reativacao: "Reativação", cancelamento: "Cancelamento" };
-const fmtDay = (d) => (d ? new Date(d + "T12:00").toLocaleDateString("pt-BR") : "—");
+const fmtDay = (d) => (d ? new Date(d + "T12:00").toLocaleDateString(LOCALE) : "—");
 const stateBadge = (st) => { const [c, t] = CONTRACT_STATE[st.state] || ["", st.state]; return `<span class="badge ${c}">${esc(t)}</span>${st.days != null && st.state === "ativo" && st.days <= 30 ? `<br><small class="muted">vence em ${st.days} dia(s)</small>` : ""}`; };
 
 routes["unidades"] = async () => {
@@ -421,7 +423,7 @@ routes["licenciamento"] = async () => {
   const [lic, hist] = await Promise.all([api("/api/license"), api("/api/license/history")]);
   const STN = { ativa: "Ativa", carencia: "Em carência", vencida: "Vencida", invalida: "Inválida", avaliacao: "Avaliação", avaliacao_encerrada: "Avaliação encerrada",
     cota_vencida: "Sem renovação da Central", cota_invalida: "Licença da Central inválida" };
-  const dataHora = (t) => new Date(t * 1000).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+  const dataHora = (t) => new Date(t * 1000).toLocaleString(LOCALE, { dateStyle: "short", timeStyle: "short" });
   const central = lic.origem === "central" ? `<div class="lic-central"><div class="muted">Licença pela Central de Infraestrutura</div>
       <p style="margin:4px 0">Central <code>${esc(lic.central)}</code> · licença <code>${esc(lic.licenca || lic.id)}</code> · cota nº ${esc(lic.cota_seq)}</p>
       <p class="muted" style="font-size:12px;margin:0">Os limites deste servidor são uma parte da licença da Central, renovada todo dia pela conexão com ela.
@@ -434,7 +436,7 @@ routes["licenciamento"] = async () => {
       <div><div class="muted">Código da instalação</div><div class="lic-code"><code id="inst">${esc(lic.instalacao)}</code> <button id="copy">Copiar</button></div>
         <p class="muted" style="font-size:12px">Envie este código ao fornecedor para receber o arquivo de licença (.vlic). A licença funciona sem internet.</p></div>
       <div><div class="muted">Situação</div><div class="stat"><span class="badge ${good ? "ok" : "warn"}" style="font-size:15px">${esc(STN[lic.status] || lic.status)}</span></div>
-        <p>${esc(lic.plano || "")}${lic.cliente ? ` · ${esc(lic.cliente.nome)}` : ""}${lic.vencimento ? ` · vence em ${new Date(lic.vencimento + "T12:00").toLocaleDateString("pt-BR")}` : ""}${lic.dias != null ? ` (${lic.dias} dia(s))` : ""}</p>
+        <p>${esc(lic.plano || "")}${lic.cliente ? ` · ${esc(lic.cliente.nome)}` : ""}${lic.vencimento ? ` · vence em ${new Date(lic.vencimento + "T12:00").toLocaleDateString(LOCALE)}` : ""}${lic.dias != null ? ` (${lic.dias} dia(s))` : ""}</p>
         ${lic.erro ? `<p class="error">${esc(lic.erro)}</p>` : ""}</div></div>
     ${central}
     ${(lic.avisos || []).map((a) => `<p class="warn-text">⚠ ${esc(a)}</p>`).join("")}
@@ -449,7 +451,7 @@ routes["licenciamento"] = async () => {
   const modules = panel("Módulos", "grid", table([
     ["m", "Módulo", (v) => `<b>${esc(MOD_NAMES[v] || v)}</b><br><small class="muted">${esc((lic.modulos_disponiveis || {})[v] || "")}</small>`],
     ["ativo", "Situação", (v, r) => (v ? `<span class="badge ok">${r.status === "carencia" ? "carência" : "liberado"}</span>` : `<span class="badge">${r.status ? "vencido" : "não contratado"}</span>`)],
-    ["vencimento", "Vencimento", (v) => (v ? new Date(v + "T12:00").toLocaleDateString("pt-BR") : "—")],
+    ["vencimento", "Vencimento", (v) => (v ? new Date(v + "T12:00").toLocaleDateString(LOCALE) : "—")],
     ["uso", "Câmeras usando", (v) => esc(v ?? "—")],
   ], Object.keys(lic.modulos_disponiveis || MOD_NAMES).map((m) => ({ m, ...(lic.modulos[m] || { ativo: false }), uso: m === "CORE" ? uso.cameras : uso.por_modulo?.[m] }))));
   let dist = null;
@@ -571,7 +573,7 @@ routes["servidores"] = async () => {
       </div>
       ${t ? `<h4 style="margin:14px 0 6px">Testes reais de decodificação</h4><table class="data"><tbody>${dec}</tbody></table>
         ${enc ? `<h4 style="margin:14px 0 6px">Testes de codificação</h4><table class="data"><tbody>${enc}</tbody></table>` : ""}
-        <p class="muted" style="font-size:12px;margin-top:8px">Testado em ${new Date(t.testado_em * 1000).toLocaleString("pt-BR")}. A aceleração só é ligada no modo automático quando passa neste teste; sem aprovação, o servidor usa o processador.</p>`
+        <p class="muted" style="font-size:12px;margin-top:8px">Testado em ${new Date(t.testado_em * 1000).toLocaleString(LOCALE)}. A aceleração só é ligada no modo automático quando passa neste teste; sem aprovação, o servidor usa o processador.</p>`
         : `<div class="empty">A aceleração ainda não foi testada. Enquanto isso, o servidor usa o processador.</div>`}
       <h4 style="margin:14px 0 6px">Discos</h4><table class="data"><tbody>${disks}</tbody></table>
       ${alerta ? `<p style="color:var(--amber,#e8a317);font-size:12px;margin-top:6px">${esc(alerta)}</p>` : ""}
@@ -660,7 +662,7 @@ async function healthModal(cid) {
     kpi({ label: "Quedas", value: r.drops, icon: "alert", color: "red", foot: `${fmtDur(r.offline_seconds)} sem sinal` }),
     kpi({ label: "Latência média", value: r.latency_avg_ms != null ? `${r.latency_avg_ms} ms` : "—", icon: "clock", color: "cyan", foot: r.latency_max_ms != null ? `máx. ${r.latency_max_ms} ms` : "" }),
   );
-  $("#hd", body).append(hBars(r.daily.map((d) => ({ label: new Date(d.day + "T12:00").toLocaleDateString("pt-BR"), value: d.availability ?? 0 })), "#00a888"));
+  $("#hd", body).append(hBars(r.daily.map((d) => ({ label: new Date(d.day + "T12:00").toLocaleDateString(LOCALE), value: d.availability ?? 0 })), "#00a888"));
   $("#ho", body).innerHTML = table([["start", "Início", fmtTime], ["end", "Volta", (v) => (v ? fmtTime(v) : "sem sinal ainda")], ["seconds", "Duração", fmtDur]], [...r.outages].reverse(), "Nenhuma queda no período.");
   paintIcons(body);
 }
