@@ -46,6 +46,21 @@ ACTIONS = {
     "central_desligado": "Servidor desligado da Central", "funcoes_alteradas": "Funções do servidor alteradas",
     "ia_rede_autorizado": "Servidor autorizado a usar a IA deste", "ia_rede_recusado": "Pedido de uso da IA recusado",
     "ia_rede_revogado": "Acesso à IA deste servidor revogado", "suporte_pacote": "Pacote de suporte gerado", "retencao": "Limpeza por retenção",
+    "retencao_lgpd": "Apagamento por prazo (LGPD)",
+    "face_busca_forense": "Busca facial no histórico", "face_busca_1n": "Busca facial no cadastro", "face_revisao": "Revisão de correspondência facial",
+    "face_verificacao": "Comparação facial 1:1", "face_relatorio": "Relatório de tratamento (LGPD) consultado",
+    "face_foto_vista": "Foto do cadastro facial vista", "face_titular_solicitacao": "Solicitação de titular (LGPD)",
+    "face_configuracao": "Configuração do reconhecimento facial alterada",
+    "face_servico_recarregado": "Serviço de reconhecimento facial recarregado",
+    "face_modelo_registrado": "Modelo de reconhecimento facial registrado",
+    "face_reprocessamento": "Fotos do cadastro facial reprocessadas",
+    "face_chave_rotacionada": "Chave de cifragem biométrica trocada",
+    "face_colecao_criada": "Coleção facial criada", "face_colecao_alterada": "Coleção facial alterada",
+    "face_colecao_excluida": "Coleção facial excluída",
+    "central_busca_placas": "Busca de placas pela Central", "central_credencial": "Acesso a vídeo pela Central",
+    "login_central": "Entrada pela Central", "configuracao_central": "Configuração recebida da Central",
+    "atualizacao_central": "Atualização enviada pela Central",
+    "atualizacao_revertida_central": "Atualização revertida pela Central",
 }
 
 

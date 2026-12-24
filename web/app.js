@@ -179,8 +179,26 @@ function onEvent(ev) {
   document.dispatchEvent(new CustomEvent("vms-event", { detail: ev }));
 }
 
+// Dados do evento com nome de gente; o que só serve ao programa (identificadores, versões) não aparece
+const EVENT_FIELDS = {
+  plate: "Placa", list: "Lista", owner: "Responsável", direction: "Sentido", confidence: "Confiança da leitura", rule: "Regra", observacao: "Observação",
+  name: "Pessoa", similarity: "Similaridade", threshold: "Limiar", collection: "Coleção", quality: "Qualidade da imagem", validation: "Validação",
+  zone_name: "Área", line_name: "Linha", label: "Objeto", count: "Quantidade", limit: "Limite", seconds: "Tempo na área", color: "Cor", model: "Modelo",
+  cpu: "Processador", percent: "Uso", cameras: "Câmeras", servico: "Serviço", reinicios: "Reinícios", erro: "Erro", detalhe: "Detalhe", divergencias: "Divergências",
+  versao_restaurada: "Versão restaurada", versao_com_problema: "Versão com problema", aviso: "Aviso",
+};
+function eventDataRows(data) {
+  const pct = new Set(["confidence", "similarity", "threshold", "quality"]);
+  return Object.entries(data || {}).filter(([k, v]) => EVENT_FIELDS[k] && v !== null && v !== "" && (Array.isArray(v) || typeof v !== "object") && !(k === "model" && data.similarity != null))
+    .map(([k, v]) => {
+      const val = pct.has(k) && typeof v === "number" && v <= 1 ? `${Math.round(v * 100)}%` : k === "label" ? CLASS_NAMES[v] || v : k === "seconds" ? `${Math.round(v)} s`
+        : k === "cpu" || k === "percent" ? `${Math.round(v)}%` : k === "direction" ? { in: "entrada", out: "saída" }[v] || v : Array.isArray(v) ? v.join(", ") : v;
+      return `<tr><th>${EVENT_FIELDS[k]}</th><td>${esc(val)}</td></tr>`;
+    }).join("");
+}
+
 function showEvent(ev) {
-  const data = Object.entries(ev.data || {}).map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join("");
+  const data = eventDataRows(ev.data);
   const faceTypes = ["rosto_desconhecido", "rosto_conhecido", "rosto_bloqueado"];
   const body = openModal(`
     <h3>${esc(ev.title)}</h3>
@@ -233,7 +251,6 @@ routes["eventos"] = async () => {
   const typeOpts = Object.entries(state.eventTypes).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("");
   const camOpts = state.cameras.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("");
   const el = h(`<div>
-    <div class="toolbar"><h2>Eventos</h2></div>
     <form id="f" class="card row" style="margin-bottom:14px">
       <label>Câmera<select name="camera_id"><option value="">Todas</option>${camOpts}</select></label>
       <label>Tipo<select name="type"><option value="">Todos</option>${typeOpts}</select></label>
@@ -306,7 +323,7 @@ routes["contagem"] = async () => {
     out.innerHTML = "";
     const keys = Object.keys(byRule);
     if (!keys.length) {
-      out.append(h(`<div class="card muted">Nenhuma contagem no período. Crie uma linha de contagem em <a href="#/analiticos">Analíticos</a>.</div>`));
+      out.append(h(`<div class="card muted">Nenhuma contagem no período. Crie uma linha de contagem em <a href="#/analiticos">Cercas e analíticos</a>.</div>`));
       return;
     }
     for (const k of keys) {
@@ -322,7 +339,7 @@ routes["contagem"] = async () => {
       }).join("");
       const labels = Object.entries(r.labels).map(([l, n]) => `${CLASS_NAMES[l] || l}: ${n}`).join(" · ");
       out.append(h(`<div class="card" style="margin-bottom:14px">
-        <h3>${esc(ruleNames[k] || k)}</h3>
+        <h3>${esc(ruleNames[k] || `${camName(+k.split(":")[0])} — linha removida`)}</h3>
         <div class="stats">
           <div><div class="muted">Entradas</div><div class="stat" style="color:var(--ok)">${r.entrada}</div></div>
           <div><div class="muted">Saídas</div><div class="stat" style="color:var(--warn)">${r.saida}</div></div>
@@ -375,17 +392,14 @@ routes["sistema"] = async () => {
   const s = await api("/api/system");
   const isAdmin = can("settings.manage");
   const st = s.storage;
-  const el = h(`<div>
-    <div class="toolbar"><h2>Configurações do sistema</h2><button class="auto" id="go-users">Usuários e senha</button></div>
-    <div class="card stack" id="srv-card"><h3>Servidor e estações (Vision IA Cliente)</h3>
-      <p class="muted" style="margin:0">Este computador é o <b>Vision IA Servidor</b>: grava, analisa e guarda tudo. Nos computadores dos operadores, instale o <b>Vision IA Cliente</b> e conecte por um destes endereços (ou clique em "Procurar na rede" no Cliente).</p>
+  const el = h(`<div class="page-stack">
+    <div class="card stack" id="srv-card"><h3>Identificação do servidor</h3>
+      <p class="muted" style="margin:0">Nos computadores dos operadores, instale o <b>Vision IA Cliente</b> e conecte por um destes endereços (ou clique em "Procurar na rede").</p>
       <div class="toolbar" style="margin:0;gap:8px;flex-wrap:wrap"><label style="min-width:240px">Nome do servidor<input id="srv-name" maxlength="60"></label><button id="srv-save" class="auto">Salvar nome</button><span class="muted" id="srv-msg"></span></div>
       <div><div class="muted" style="font-size:12px;margin-bottom:6px">Endereço para o Cliente</div><div class="srv-addr" id="srv-addr"></div></div>
-      <div class="table-wrap"><table><thead><tr><th>Estação</th><th>Usuário</th><th>Endereço IP</th><th>Programa</th><th>Conectado desde</th><th>Situação</th></tr></thead><tbody id="srv-st"></tbody></table></div>
     </div>
     <div class="card stack" id="ai-card"><h3>Desempenho da IA</h3>
-      <div class="ai-head"><div class="ai-load"><div class="ai-load-top"><span>Carga da IA</span><b id="ai-pct">—</b></div><div class="ai-meter"><i id="ai-bar"></i></div><div class="muted" id="ai-state"></div></div>
-        <div class="ai-facts" id="ai-facts"></div></div>
+      <div class="ai-head"><div class="ai-load"><div class="ai-load-top"><span>Carga da IA</span><b id="ai-pct">—</b></div><div class="ai-meter"><i id="ai-bar"></i></div><div class="muted" id="ai-state"></div></div></div>
       <div class="toolbar ai-opts" style="margin:0;gap:14px;flex-wrap:wrap">
         <label style="min-width:260px">Modelo de detecção<select id="ai-model"><option value="preciso">Preciso (YOLOX-S): melhor alcance</option><option value="rapido">Rápido (YOLOX-Tiny): 3 a 4x mais câmeras</option></select></label>
         <label class="inline" title="Quando a imagem não muda, a IA reaproveita o último resultado e confere de novo a cada 2 segundos"><input type="checkbox" id="ai-motion"> Economia por movimento (só analisa quando algo muda)</label>
@@ -395,8 +409,10 @@ routes["sistema"] = async () => {
       <div class="ai-cap stack" id="ai-cap"><div class="toolbar" style="margin:0;gap:10px;flex-wrap:wrap"><b>Capacidade medida neste servidor</b>
         <button id="ai-medir" class="auto" title="Roda o detector como está configurado (modelo, placas, sessões) por alguns segundos e mede quantas imagens por segundo ele aguenta">Medir capacidade</button><span class="muted" id="ai-cap-msg"></span></div>
         <div id="ai-cap-body" class="muted">Carregando…</div></div>
+      <details class="tech"><summary>Detalhes técnicos da IA<small>acelerador, filas e ritmo de cada câmera</small></summary><div class="tech-body stack">
+      <div class="ai-facts" id="ai-facts"></div>
       <div class="table-wrap"><table><thead><tr><th>Câmera</th><th>Vídeo</th><th>FPS do vídeo</th><th>Prioridade</th><th title="Feitas / ritmo efetivo dado pelo distribuidor / pedidas na câmera">Análises/s (feitas / efetivas / pedidas)</th><th title="Execuções do detector por segundo e, com a IA no limite, a cota desta câmera">Detector/s (cota)</th><th>Análise (ms)</th></tr></thead><tbody id="ai-cams"></tbody></table></div>
-      <p class="muted" style="font-size:12px;margin:0" id="ai-foot"></p>
+      <p class="muted" style="font-size:12px;margin:0" id="ai-foot"></p></div></details>
     </div>
     <div class="grid-2">
       <div class="card stack"><h3>Armazenamento</h3>
@@ -410,19 +426,12 @@ routes["sistema"] = async () => {
         <label class="inline"><input type="checkbox" id="as-full"> Em tela cheia (monitor de vigilância)</label>
         <div class="toolbar" style="margin:0"><button class="primary" id="as-save">Salvar</button><span class="muted" id="as-msg"></span></div></div>
     </div></div>`);
-  $("#go-users", el).addEventListener("click", () => openModule("usuarios"));
   page().append(el);
-  const fmtTime = (t) => new Date(t * 1000).toLocaleString(LOCALE, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
   const loadServer = async (first) => {
     if (!el.isConnected) return false;
     const sv = await api("/api/server");
     if (first) $("#srv-name", el).value = sv.server_name;
     $("#srv-addr", el).innerHTML = (sv.addresses.length ? sv.addresses : ["(sem rede)"]).map((ip) => `<code>${esc(ip)}:${sv.port}</code>`).join("");
-    $("#srv-st", el).innerHTML = sv.stations.length ? sv.stations.map((st) => `<tr>
-      <td>${esc(st.station || (st.local ? "Este computador" : "—"))}${st.window ? ` <span class="muted">(${esc(st.window)})</span>` : ""}</td>
-      <td>${esc(st.user)}</td><td>${esc(st.ip)}</td><td>${esc(st.client)}</td><td>${fmtTime(st.since)}</td>
-      <td>${st.online ? '<span class="st-on">● conectado</span>' : `<span class="st-off">desconectado às ${fmtTime(st.last).split(" ").pop()}</span>`}</td></tr>`).join("")
-      : `<tr><td colspan="6" class="muted">Nenhuma estação conectada ainda.</td></tr>`;
     return true;
   };
   await loadServer(true);
@@ -565,11 +574,12 @@ routes["sistema"] = async () => {
   const as = await api("/api/system/autostart");
   $("#as-on", el).checked = as.enabled;
   $("#as-full", el).checked = as.fullscreen;
-  if (!as.supported || !isAdmin) {
+  if (!as.supported) $("#autostart", el).remove();       // só existe no Windows
+  else if (!isAdmin) {
     $$("#autostart input, #autostart button", el).forEach((i) => (i.disabled = true));
-    $("#as-msg", el).textContent = !as.supported ? "Disponível apenas no Windows." : "Apenas administradores podem alterar.";
+    $("#as-msg", el).textContent = "Apenas administradores podem alterar.";
   }
-  $("#as-save", el).addEventListener("click", async () => {
+  $("#as-save", el)?.addEventListener("click", async () => {
     try {
       const r = await api("/api/system/autostart", { method: "PUT", body: { enabled: $("#as-on", el).checked, fullscreen: $("#as-full", el).checked } });
       $("#as-msg", el).textContent = r.enabled ? `Ativado${r.fullscreen ? " (tela cheia)" : ""}. Vale a partir do próximo login no Windows.` : "Desativado.";

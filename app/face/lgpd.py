@@ -82,14 +82,19 @@ def delete_person(pid: int, with_occurrences: bool = False) -> dict:
     return {"fotos": len(photos), "ocorrencias": len(matches), "ocorrencias_apagadas": with_occurrences}
 
 
+def retention_days(company_id: int) -> int:
+    """Prazo que vale de verdade para as ocorrências: o menor entre a política da empresa e o ajuste do servidor."""
+    srv = int(ajustes.get()["match_retention_days"])
+    return min(int(empresas.face_policy(company_id).get("retencao_eventos_dias") or srv), srv)
+
+
 def retention(now: float | None = None) -> dict:
     """Limpeza diária: eventos/correspondências vencidos, cadastros vencidos e limite de armazenamento."""
     now = now or time.time()
     s = ajustes.get()
     out = {"correspondencias": 0, "eventos": 0, "cadastros": 0, "evidencias_limite": 0}
     for comp in db.query("SELECT id FROM companies"):
-        pol = empresas.face_policy(comp["id"])
-        days = min(int(pol.get("retencao_eventos_dias") or s["match_retention_days"]), int(s["match_retention_days"]))
+        days = retention_days(comp["id"])
         cut = now - days * 86400
         old = db.query("SELECT id, snapshot FROM events WHERE company_id = ? AND type LIKE 'rosto%' AND ts < ?",
                        (comp["id"], cut))
@@ -176,8 +181,9 @@ def report(company_id: int | None) -> dict:
                           "com_validade": sum(1 for p in persons if p["expires_at"])},
             "por_finalidade": [{"finalidade": k[0], "base_legal": k[1], "pessoas": v} for k, v in by_purpose.items()],
             "colecoes": colls, "correspondencias_30d": {r["status"]: r["n"] for r in matches},
-            "operacoes_30d": {r["action"]: r["n"] for r in audit}, "solicitacoes": reqs,
-            "licenca": face_lic.usage(), "configuracao": _config_summary()}
+            "operacoes_30d": {auditoria.ACTIONS.get(r["action"], r["action"]): r["n"] for r in audit}, "solicitacoes": reqs,
+            "licenca": face_lic.usage(), "configuracao": _config_summary(),
+            "retencao_eventos_dias": retention_days(company_id or empresas.default_company_id())}
 
 
 def _config_summary() -> dict:
@@ -228,7 +234,7 @@ def ripd(company_id: int | None, author: str) -> str:
         "com finalidade registrada.",
         "",
         "## 3. Retenção e eliminação",
-        f"- Eventos e correspondências faciais: {pol.get('retencao_eventos_dias') or cfg['retencao_correspondencias_dias']} dias "
+        f"- Eventos e correspondências faciais: {r['retencao_eventos_dias']} dias "
         f"(limite do servidor: {cfg['retencao_correspondencias_dias']} dias).",
         f"- Cadastros: {('vencem após ' + str(pol.get('retencao_cadastro_dias')) + ' dias') if pol.get('retencao_cadastro_dias') else 'sem prazo geral (definir por cadastro)'}.",
         f"- Limite de espaço das evidências: {cfg['limite_evidencias_mb']} MB.",

@@ -212,19 +212,16 @@ routes["veiculos_admin"] = async () => {
   const statusPanel = panel("Estado do módulo", "pulse", `<div id="va-st"></div>`, `<button id="va-toggle" style="margin-left:auto" class="${c.enabled ? "danger" : "primary"}">${c.enabled ? "Desligar reconhecimento visual" : "Ligar reconhecimento visual"}</button>`);
   el.append(statusPanel);
   const paintStatus = (s) => {
-    const sv = s.service, hw = s.hardware, lat = sv.latency_ms;
-    const gpu = (hw.gpus || []).map((g) => `${esc(g.name)}: ${g.util ?? "—"}% · VRAM ${g.vram_used_mb ?? "—"}/${g.vram_total_mb ?? "—"} MB`).join("<br>") || "Sem GPU detectada (processador)";
+    const sv = s.service;
     const k = (l, v, tone = "") => `<div class="vv-kpi ${tone}"><b>${v}</b><span>${l}</span></div>`;
     $("#va-st", el).innerHTML = `<div class="vv-kpis">
       ${k("Situação", s.enabled ? "Ligado" : "Desligado", s.enabled ? "" : "warn")}
-      ${k("Fila de análise", sv.queue)}${k("Análises por minuto", sv.per_minute)}
-      ${k("Latência (mediana / p95)", `${lat.p50 ?? "—"} / ${lat.p95 ?? "—"} ms`)}
-      ${k("Descartadas por limite", sv.dropped, sv.dropped ? "warn" : "")}${k("Falhas de inferência", sv.failures, sv.failures ? "warn" : "")}
-      ${k("Veículos em rastreio", sv.tracking)}${k("Registros (24 h / total)", `${s.counts.last_24h} / ${s.counts.total}`)}
+      ${k("Análises por minuto", sv.per_minute)}
+      ${sv.dropped ? k("Descartadas por limite", sv.dropped, "warn") : ""}${sv.failures ? k("Falhas de análise", sv.failures, "warn") : ""}
+      ${k("Registros (24 h / total)", `${s.counts.last_24h} / ${s.counts.total}`)}
       ${k("Identificados (24 h)", s.counts.identified_24h)}${k("Divergências (24 h)", s.counts.divergences_24h)}</div>
-      <div class="vv-two"><div><h4>Equipamento</h4><p>CPU ${hw.cpu ?? "—"}% · RAM ${hw.ram_percent ?? "—"}%${hw.temp != null ? ` · ${hw.temp} °C` : ""}<br>${gpu}<br><small class="muted">Aceleração: ${esc(hw.provider)}</small></p></div>
       <div><h4>Taxa de identificação correta</h4><p>${s.accuracy.rate == null ? "Ainda não medida." : `<b>${Math.round(s.accuracy.rate * 100)}%</b> de ${s.accuracy.reviewed} conferidas`}<br><small class="muted">${esc(s.accuracy.note)}</small></p>
-        <small class="muted">Imagens guardadas: ${s.storage.images_mb} MB (cifradas)</small></div></div>`;
+        <small class="muted">Imagens guardadas: ${s.storage.images_mb} MB (cifradas)</small></div>`;
   };
   paintStatus(stat);
   $("#va-toggle", el).addEventListener("click", async () => {
@@ -292,6 +289,13 @@ routes["veiculos_admin"] = async () => {
   const cfgPanel = panel("Configuração", "gear", `<form id="va-cfg" class="stack">
     <fieldset><legend>Câmeras participantes (nenhuma marcada = todas com analítico de placas ligado)</legend>
       <div class="vv-cams">${cams.map((x) => `<label class="inline"><input type="checkbox" name="cam" value="${x.id}" ${c.cameras.includes(x.id) ? "checked" : ""}> ${esc(x.name)}</label>`).join("") || "<span class='muted'>Nenhuma câmera.</span>"}</div></fieldset>
+    <fieldset><legend>Armazenamento e alertas</legend><div class="row">
+      <label>Guardar registros por (dias)<input type="number" min="1" max="3650" name="retention_days" value="${c.retention_days}"></label>
+      <label class="inline"><input type="checkbox" name="store_images" ${c.store_images ? "checked" : ""}> Guardar o recorte do veículo</label>
+      <label class="inline"><input type="checkbox" name="store_frame" ${c.store_frame ? "checked" : ""}> Guardar a foto da cena</label>
+      <label class="inline"><input type="checkbox" name="alert_divergence" ${c.alert_divergence ? "checked" : ""}> Avisar quando a imagem diferir do cadastro (conferência humana)</label></div>
+      <small class="muted">As imagens são cifradas no disco e só abrem pelo sistema, com permissão e dentro do escopo de câmeras do usuário. Defina o prazo conforme a finalidade e a política de privacidade (LGPD).</small></fieldset>
+    <details class="tech"><summary>Ajustes avançados<small>confiança, desempenho e busca por semelhança</small></summary><div class="tech-body stack">
     <fieldset><legend>Limiares de confiança</legend><div class="row">
       <label>Alta (mostra normalmente)<input type="number" step="any" min="0.5" max="0.99" name="high" value="${c.thresholds.high}"></label>
       <label>Média (mostra como provável)<input type="number" step="any" min="0.2" max="0.98" name="medium" value="${c.thresholds.medium}"></label>
@@ -303,17 +307,12 @@ routes["veiculos_admin"] = async () => {
       <label>Avaliações por segundo (por câmera)<input type="number" step="any" min="0.2" max="10" name="fps_limit" value="${c.fps_limit}"></label>
       <label>Fila por câmera<input type="number" min="1" max="20" name="max_pending_per_camera" value="${c.max_pending_per_camera}"></label>
       <label>Processos de análise<input type="number" min="1" max="8" name="workers" value="${c.workers}"></label></div></fieldset>
-    <fieldset><legend>Armazenamento e alertas</legend><div class="row">
-      <label>Guardar registros por (dias)<input type="number" min="1" max="3650" name="retention_days" value="${c.retention_days}"></label>
-      <label class="inline"><input type="checkbox" name="store_images" ${c.store_images ? "checked" : ""}> Guardar o recorte do veículo</label>
-      <label class="inline"><input type="checkbox" name="store_frame" ${c.store_frame ? "checked" : ""}> Guardar a foto da cena</label>
-      <label class="inline"><input type="checkbox" name="alert_divergence" ${c.alert_divergence ? "checked" : ""}> Avisar quando a imagem diferir do cadastro (conferência humana)</label></div>
-      <small class="muted">As imagens são cifradas no disco e só abrem pelo sistema, com permissão e dentro do escopo de câmeras do usuário. Defina o prazo conforme a finalidade e a política de privacidade (LGPD).</small></fieldset>
     <fieldset><legend>Reidentificação entre câmeras</legend><div class="row">
       <label>Possível correspondência a partir de<input type="number" step="any" min="0.3" max="0.99" name="reid_possible" value="${c.reid.possible}"></label>
       <label>Correspondência provável a partir de<input type="number" step="any" min="0.4" max="0.999" name="reid_probable" value="${c.reid.probable}"></label></div>
       <small class="muted">A busca indica semelhança de aparência e nunca afirma a identidade do veículo.</small></fieldset>
-    <fieldset><legend>Consulta cadastral externa (opcional)</legend>
+    </div></details>
+    <details class="tech" ${api_.enabled ? "open" : ""}><summary>Consulta cadastral externa<small>opcional: API de dados veiculares contratada por você</small></summary><div class="tech-body"><fieldset>
       <p class="muted">Use somente uma API de dados veiculares <b>contratada e autorizada</b> por você; o Vision IA não fornece nem inclui uma. Sem ela, a identificação visual funciona igual. Cada consulta é registrada na auditoria e o resultado fica em cache.</p>
       <label class="inline"><input type="checkbox" name="api_enabled" ${api_.enabled ? "checked" : ""}> Habilitar consulta externa</label>
       <div class="row"><label style="flex:2">Endereço (use {placa})<input name="api_url" value="${esc(api_.url)}" placeholder="https://api.exemplo.com.br/v1/veiculo/{placa}"></label>
@@ -325,9 +324,11 @@ routes["veiculos_admin"] = async () => {
         <label>Máx. consultas por minuto<input type="number" min="1" max="600" name="api_rate" value="${api_.rate_per_minute}"></label></div>
       <div class="row">${[["make", "Marca"], ["model", "Modelo"], ["version", "Versão"], ["year_model", "Ano do modelo"], ["year_manufacture", "Ano de fabricação"], ["color", "Cor"]].map(([k, l]) => `<label>Campo da resposta: ${l}<input name="map_${k}" value="${esc(api_.map[k] || "")}" placeholder="ex.: dados.marca"></label>`).join("")}</div>
       <div class="row" style="align-items:end"><label>Testar com a placa<input id="va-tp" maxlength="8" placeholder="ABC1D23"></label><button type="button" id="va-tq">Consultar</button><span id="va-tr" class="muted"></span></div>
-    </fieldset>
+    </fieldset></div></details>
     <button class="primary">Salvar configuração</button></form>`);
   el.append(cfgPanel);
+  // campo com valor inválido dentro de um bloco fechado: abre o bloco para o aviso aparecer
+  $("#va-cfg", el).addEventListener("invalid", (e) => { const d = e.target.closest("details"); if (d) d.open = true; }, true);
   $("#va-cfg", el).addEventListener("submit", async (e) => {
     e.preventDefault();
     try { await api("/api/veiculos-admin/config", { method: "PUT", body: await vaConfigBody(el, c, api_, false) }); toast("Configuração salva"); renderTab(state.active); } catch (err) { showError(err); }
@@ -343,7 +344,7 @@ routes["veiculos_admin"] = async () => {
 
   // ---- falhas
   const fails = await api("/api/veiculos-admin/falhas?limit=50");
-  el.append(panel("Falhas de inferência (últimas 50)", "alert", table([["ts", "Quando", fmtTime], ["stage", "Etapa"], ["camera_id", "Câmera", (v) => (v ? esc(camName(v)) : "—")], ["error", "Erro"]], fails, "Nenhuma falha registrada.")));
+  if (fails.length) el.append(panel("Falhas de análise (últimas 50)", "alert", table([["ts", "Quando", fmtTime], ["stage", "Etapa"], ["camera_id", "Câmera", (v) => (v ? esc(camName(v)) : "—")], ["error", "Erro"]], fails, "Nenhuma falha registrada.")));
   paintIcons(el);
   timer = setInterval(async () => { if (offscreen(el)) return; try { paintStatus(await api("/api/veiculos-admin/status")); } catch { /* servidor reiniciando */ } }, 5000);
   return () => clearInterval(timer);

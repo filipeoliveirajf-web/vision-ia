@@ -24,8 +24,7 @@ routes["placas"] = async (params) => {
 
   const d30 = new Date(Date.now() - 30 * 86400000);
   const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  const camOpts = state.cameras.filter((c) => c.analytics?.lpr?.enabled || true)
-    .map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("");
+  const camOpts = state.cameras.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("");
   box.append(h(`<div class="stack">
     <div class="card row">
       <label style="flex:2 1 240px">Placa (digite parte ou toda)<input id="pq" class="plate-input" placeholder="ABC1D23" autocomplete="off" maxlength="10" value="${esc(params.get("q") || "")}"></label>

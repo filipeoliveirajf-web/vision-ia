@@ -62,7 +62,7 @@ routes["cameras"] = async () => {
   await loadCameras();
   const isAdmin = can("cameras.manage");
   const el = h(`<div>
-    <div class="toolbar"><h2>Dispositivos</h2>${isAdmin ? `<button id="find">Procurar câmeras na rede</button><button id="add-nvr">Adicionar DVR/NVR</button><button class="primary" id="add">Adicionar câmera</button>` : ""}</div>
+    <div class="toolbar"><h2>Câmeras</h2>${isAdmin ? `<button id="find">Procurar câmeras na rede</button><button id="add-nvr">Adicionar DVR/NVR</button><button class="primary" id="add">Adicionar câmera</button>` : ""}</div>
     <div class="card table-wrap"><table><thead><tr><th>Nome</th><th>Grupo</th><th>IP / gravador</th><th>Situação</th><th>Resolução</th><th>Gravação</th><th>Analíticos</th><th></th></tr></thead><tbody id="tb"></tbody></table></div></div>`);
   page().append(el);
   if (!state.cameras.length) $("#tb", el).append(h(`<tr><td colspan="8" class="muted">Nenhuma câmera cadastrada. Use <strong>Procurar câmeras na rede</strong> ou <strong>Adicionar câmera</strong>.</td></tr>`));

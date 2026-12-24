@@ -1,7 +1,7 @@
 # Guia de GPU — NVIDIA e Intel
 
 O Vision Face usa **ONNX Runtime**. O backend é escolhido pelo Hardware Manager
-(`app/face/hardware.py`) na ordem configurada; a aba **Hardware** mostra o que foi detectado, o
+(`app/face/hardware.py`) na ordem configurada; *Configurações → Diagnóstico da aceleração* mostra o que foi detectado, o
 provedor em uso e o motivo de cada escolha ou recusa.
 
 | Backend | Provedor (ordem) | Pacote Python | Placas |
@@ -20,14 +20,14 @@ instalar CUDA ou OpenVINO, só com o driver de vídeo atualizado. É a opção r
 1. Driver NVIDIA recente (`nvidia-smi` deve responder).
 2. CUDA 12 e cuDNN 9 compatíveis com a versão do ONNX Runtime; TensorRT opcional.
 3. No ambiente Python do servidor: `pip uninstall onnxruntime-directml` e `pip install onnxruntime-gpu`.
-4. Aba Hardware → **Recarregar serviço**. O provedor deve aparecer como `TensorrtExecutionProvider` ou
+4. Reconhecimento Facial → Configurações → **Recarregar o serviço**. O provedor deve aparecer como `TensorrtExecutionProvider` ou
    `CUDAExecutionProvider`. Várias placas: escolha em *Placas usadas*.
 
 ## Intel com OpenVINO
 
 1. Driver gráfico Intel atualizado (Arc/Iris Xe) ou driver da NPU.
 2. `pip uninstall onnxruntime-directml` e `pip install onnxruntime-openvino`.
-3. Aba Hardware → Recarregar. O provedor deve aparecer como `OpenVINOExecutionProvider` com o dispositivo
+3. Reconhecimento Facial → Configurações → **Recarregar o serviço**. O provedor deve aparecer como `OpenVINOExecutionProvider` com o dispositivo
    (GPU, CPU ou NPU).
 
 ## Fallback e falhas

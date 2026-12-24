@@ -11,6 +11,7 @@ import json
 import logging
 import logging.handlers
 import os
+import re
 import subprocess
 import sys
 import time
@@ -22,12 +23,27 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
 
+class SemCredencial(logging.Filter):
+    """O endereço dos vídeos traz a credencial temporária do operador: ela nunca vai para o arquivo de log."""
+    PADRAO = re.compile(r"((?:credencial|token)=)[^&\s\"']+")
+
+    def filter(self, record):
+        try:
+            msg = record.getMessage()
+        except (TypeError, ValueError):       # mensagem mal formada: o próprio logging avisa, sem parar o programa
+            return True
+        if "credencial=" in msg or "token=" in msg:
+            record.msg, record.args = self.PADRAO.sub(r"\1***", msg), ()
+        return True
+
+
 def setup_logging(name: str):
     from app import config
 
     handler = logging.handlers.RotatingFileHandler(
         config.LOGS_DIR / name, maxBytes=10 * 1024 * 1024, backupCount=5, encoding="utf-8")
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    handler.addFilter(SemCredencial())
     root = logging.getLogger()
     root.setLevel(logging.INFO)
     root.addHandler(handler)

@@ -12,11 +12,7 @@ const I18N_LOCALES = { pt: "pt-BR", en: "en-US", es: "es-419" };
 const LANG = (() => {
   let l = null;
   try { l = localStorage.getItem("vision.lang"); } catch { /* sem armazenamento local */ }
-  if (!I18N_LANGS[l]) {
-    const nav = (navigator.languages || [navigator.language || "pt"]).map((x) => String(x).slice(0, 2).toLowerCase());
-    l = nav.find((x) => I18N_LANGS[x]) || "pt";
-  }
-  return l;
+  return I18N_LANGS[l] ? l : "pt";      // só muda para quem escolher; o idioma do Windows não troca a tela sozinho
 })();
 const LOCALE = I18N_LOCALES[LANG];
 document.documentElement.lang = LOCALE;

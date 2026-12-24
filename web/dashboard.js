@@ -101,29 +101,6 @@ function kpi({ label, value, foot = "", icon: ic, color, go }) {
   return el;
 }
 
-function heatPanel(cams, heatIds, { tall = false } = {}) {
-  const ordered = [...cams.filter((c) => heatIds.includes(c.id)), ...cams.filter((c) => !heatIds.includes(c.id))];
-  const saved = loadLocal("vision.heat.cam");
-  const el = h(`<div class="panel"><div class="panel-head"><h3><span class="ico" data-icon="flame"></span>Mapa de calor</h3>
-    <div class="right"><select class="hm-cam" aria-label="Câmera do mapa de calor">${ordered.map((c) => `<option value="${c.id}" ${c.id === saved ? "selected" : ""}>${esc(c.name)}${heatIds.includes(c.id) ? "" : " (sem dados)"}</option>`).join("")}</select>
-    <select class="hm-days" aria-label="Período"><option value="1">Hoje</option><option value="7">7 dias</option><option value="30">30 dias</option></select></div></div>
-    <div class="hm-body"></div>
-    <div class="heat-scale"><span>pouco movimento</span><span class="bar"></span><span>muito movimento</span></div></div>`);
-  const body = $(".hm-body", el);
-  const load = () => {
-    if (!ordered.length) { body.innerHTML = `<div class="empty">Nenhuma câmera cadastrada.</div>`; return; }
-    const id = +$(".hm-cam", el).value;
-    saveLocal("vision.heat.cam", id);
-    body.innerHTML = `<img class="heat-img" ${tall ? 'style="aspect-ratio:16/9"' : ""} alt="Mapa de calor de ${esc(camName(id))}" src="/api/cameras/${id}/heatmap.jpg?days=${$(".hm-days", el).value}&t=${Date.now()}">`;
-    if (!heatIds.includes(id)) body.append(h(`<p class="muted" style="font-size:12px;margin:6px 0 0">Sem movimento registrado ainda. O mapa é montado pelos analíticos: ligue-os nesta câmera em <a href="#/analiticos">Cercas e analíticos</a>.</p>`));
-  };
-  $(".hm-cam", el).addEventListener("change", load);
-  $(".hm-days", el).addEventListener("change", load);
-  load();
-  el.refresh = load;
-  return el;
-}
-
 // Câmera ampliada (fluxo principal) em uma janela sobre o painel
 function liveModal(cam) {
   const body = openModal(`<h3 style="display:flex;align-items:center;gap:8px"><span class="live-dot"></span>${esc(cam.name)}</h3>
@@ -157,11 +134,9 @@ routes["analytics"] = async () => {
       <div class="panel"><div class="panel-head"><h3><span class="ico" data-icon="bell"></span>Eventos por tipo</h3></div><div id="a-types"></div></div>
     </div>
     <div class="dash-row">
-      <div id="a-heat"></div>
       <div class="panel"><div class="panel-head"><h3><span class="ico" data-icon="timeline"></span>Eventos por hora</h3></div><div id="a-evh"></div></div>
     </div>
-    <p class="muted" style="font-size:12px;margin:0">Pessoas e veículos são contados uma vez por passagem (cada objeto acompanhado pela IA), nas câmeras com analíticos ligados.
-      O mapa de calor mostra por onde as pessoas e veículos se movimentaram.</p>
+    <p class="muted" style="font-size:12px;margin:0">Pessoas e veículos são contados uma vez por passagem (cada objeto acompanhado pela IA), nas câmeras com analíticos ligados.</p>
   </div>`);
   page().append(el);
   let charts = [];
@@ -217,9 +192,6 @@ routes["analytics"] = async () => {
     $("#a-evh", el).replaceChildren(c3);
     charts = [c1, c2, c3];
   }
-  const heatIds = await api("/api/heatmap/cameras?days=30").catch(() => []);
-  const heat = heatPanel(cams.filter((c) => c.enabled), heatIds, { tall: true });
-  $("#a-heat", el).replaceWith(heat);
   await load();
   return () => charts.forEach((c) => c.cleanup?.());
 };
@@ -237,6 +209,7 @@ routes["relatorios"] = async () => {
     ["saidas", "Saídas"], ["quedas_camera", "Quedas de câmera"],
   ];
   const el = h(`<div class="dash">
+    <h2 style="font-size:17px;margin:6px 0 0">Indicadores do período</h2>
     <form class="card row" id="r-form">
       <label>De<input type="date" name="start" value="${dayStr(start)}" max="${today()}" required></label>
       <label>Até<input type="date" name="end" value="${dayStr(end)}" max="${today()}" required></label>

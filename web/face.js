@@ -26,7 +26,6 @@ const FC_TABS = [
   ["colecoes", "Coleções", () => can("face.database")],
   ["busca", "Verificação e busca", () => can("face.verify") || can("face.forensics")],
   ["config", "Configurações", () => can("face.config")],
-  ["hardware", "Hardware", () => can("face.config")],
   ["lgpd", "LGPD", () => can("face.config")],
 ];
 
@@ -37,7 +36,7 @@ routes["pessoas"] = async (params) => {
   let cur = params?.get?.("aba") || saved;
   if (!tabs.some(([k]) => k === cur)) cur = tabs[0]?.[0];
   const el = h(`<div class="fc">
-    <div class="fc-head"><div><h2>Reconhecimento Facial</h2><small class="muted">Inteligência Artificial · resultados indicam compatibilidade, não confirmam identidade</small></div>
+    <div class="fc-head"><div><small class="muted">Os resultados indicam compatibilidade, não confirmam identidade</small></div>
       <div id="fc-lic" class="fc-lic"></div></div>
     <nav class="fc-nav">${tabs.map(([k, l]) => `<button data-t="${k}">${esc(l)}</button>`).join("")}</nav>
     <div id="fc-body"></div></div>`);
@@ -130,7 +129,7 @@ const FC_VIEWS = {};
 
 FC_VIEWS.painel = async (body) => {
   body.append(h(`<div class="stack"><div class="kpis" id="fc-k"></div>
-    <div class="grid-2"><div id="fc-p1"></div><div id="fc-p2"></div></div><div id="fc-p3"></div></div>`));
+    <div class="grid-2"><div id="fc-p3"></div><div id="fc-p1"></div></div></div>`));
   const load = async () => {
     if (offscreen(body)) return;
     const s = await api("/api/face/status");
@@ -143,19 +142,16 @@ FC_VIEWS.painel = async (body) => {
       kpi("Aguardando revisão", s.pending, "últimos 30 dias", s.pending ? "red" : "green"),
     ].join("");
     const svc = s.service || {};
-    $("#fc-p1", body).replaceChildren(panel("Processamento", "pulse", `<table class="fc-kv">
+    // o estado do serviço é assunto de quem administra; o operador vê só as ocorrências
+    if (simpleUI()) $("#fc-p1", body).remove();
+    else $("#fc-p1", body).replaceChildren(panel("Processamento", "pulse", `<table class="fc-kv">
       <tr><th>Serviço</th><td>${svc.loaded ? `<span class="badge ok">Carregado</span>` : svc.error ? `<span class="badge danger">Erro</span> ${esc(svc.error)}` : `<span class="badge">Aguardando câmeras</span>`}</td></tr>
       <tr><th>Aceleração</th><td>${esc(svc.backend_name || svc.backend || "—")}${svc.provider ? ` <small class="muted">(${esc(svc.provider)})</small>` : ""}</td></tr>
       <tr><th>Rostos analisados</th><td>${String(p.analyzed_per_s ?? 0).replace(".", ",")} por segundo</td></tr>
-      <tr><th>Latência P50 / P95 / P99</th><td>${fcMs(p.lat_p50)} / ${fcMs(p.lat_p95)} / ${fcMs(p.lat_p99)}</td></tr>
-      <tr><th>Gravações pendentes no banco</th><td>${p.pending_writes || 0}${p.db_errors ? ` <span class="badge danger">${p.db_errors} erro(s)</span>` : ""}</td></tr>
+      <tr><th>Tempo por análise</th><td>${fcMs(p.lat_p50)}</td></tr>
+      ${p.db_errors ? `<tr><th>Erros ao gravar</th><td><span class="badge danger">${p.db_errors} erro(s)</span></td></tr>` : ""}
       ${svc.recoveries?.length ? `<tr><th>Recuperações automáticas</th><td>${svc.recoveries.length} (última: ${esc(svc.recoveries.at(-1)?.erro || "")})</td></tr>` : ""}
-      </table>`));
-    const gpu = (s.gpu || []).map((g) => `<tr><th>${esc(g.name)}</th><td>${g.util ?? "—"}% · VRAM ${g.mem_used_mb ?? "?"}/${g.mem_total_mb ?? "?"} MB</td></tr>`).join("");
-    $("#fc-p2", body).replaceChildren(panel("Servidor", "server", `<table class="fc-kv">
-      <tr><th>CPU</th><td>${Math.round(s.cpu)}%</td></tr><tr><th>Memória</th><td>${s.ram_percent}% (${s.ram_used_mb} MB)</td></tr>
-      <tr><th>Memória do Vision IA</th><td>${s.process_mb} MB</td></tr>${gpu || `<tr><th>GPU</th><td class="muted">nenhuma em uso</td></tr>`}</table>
-      ${s.reprocess?.running ? `<p class="warn-text">Reprocessando cadastros: ${s.reprocess.done}/${s.reprocess.total}</p>` : ""}`));
+      </table>${s.reprocess?.running ? `<p class="warn-text">Reprocessando cadastros: ${s.reprocess.done}/${s.reprocess.total}</p>` : ""}`));
     const st = s.by_status_today || {};
     $("#fc-p3", body).replaceChildren(panel("Ocorrências de hoje por situação", "list", Object.keys(st).length
       ? `<div class="fc-bars">${Object.entries(FC_STATUS).map(([k, v]) => `<div><span>${esc(v)}</span><b>${st[k] || 0}</b></div>`).join("")}</div>`
@@ -513,7 +509,7 @@ FC_VIEWS.config = async (body) => {
   const dets = d.models.filter((m) => m.kind === "detector"), recs = d.models.filter((m) => m.kind === "reconhecimento");
   const opt = (m, sel) => `<option value="${esc(m.file)}" ${m.file === sel ? "selected" : ""} ${m.status !== "ok" ? "disabled" : ""}>${esc(m.name)} · ${esc(m.license)}${m.status !== "ok" ? ` (${esc(m.erro || m.status)})` : ""}</option>`;
   const ro = d.editable ? "" : "disabled";
-  body.append(h(`<form id="fc-sf" class="stack">
+  body.append(h(`<div class="stack"><form id="fc-sf" class="stack">
     <div class="grid-2">
       ${panel("Modelos", "gear", `<div class="stack">
         <label>Detector de rostos<select name="detector" ${ro}>${dets.map((m) => opt(m, s.detector)).join("")}</select></label>
@@ -548,7 +544,7 @@ FC_VIEWS.config = async (body) => {
     </div>
     ${d.editable ? `<div class="toolbar"><button class="primary">Salvar configurações</button><button type="button" id="fc-rl">Recarregar o serviço</button></div>` : `<p class="muted">Somente administradores com permissão de configurações podem alterar.</p>`}
   </form>
-  <div class="grid-2" style="margin-top:16px"><div id="fc-models"></div><div id="fc-keys"></div></div>`));
+  <div class="grid-2" style="margin-top:16px"><div id="fc-models"></div><div id="fc-keys"></div></div></div>`));
   const f = $("#fc-sf", body);
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -564,9 +560,8 @@ FC_VIEWS.config = async (body) => {
   });
   $("#fc-rl", body)?.addEventListener("click", async () => { try { await api("/api/face/service/reload", { method: "POST" }); toast("Serviço recarregado"); } catch (e) { showError(e); } });
   // Modelos e chaves
-  $("#fc-models", body).replaceChildren(panel("Inventário de modelos", "list", `${table([["name", "Modelo"], ["kind", "Tipo"], ["version", "Versão"], ["license", "Licença"],
-    ["status", "Situação", (v, m) => (v === "ok" ? `<span class="badge ok">íntegro</span>` : `<span class="badge danger">${esc(m.erro || v)}</span>`)],
-    ["sha256", "SHA-256", (v) => `<code title="${esc(v)}">${esc(String(v).slice(0, 12))}…</code>`]], d.models)}
+  $("#fc-models", body).replaceChildren(panel("Inventário de modelos", "list", `${table([["name", "Modelo"], ["version", "Versão"], ["license", "Licença"],
+    ["status", "Situação", (v, m) => (v === "ok" ? `<span class="badge ok" title="SHA-256 ${esc(m.sha256)}">íntegro</span>` : `<span class="badge danger">${esc(m.erro || v)}</span>`)]], d.models)}
     <p class="muted">Só são aceitos modelos com licença de uso comercial declarada e hash conferido. ${d.editable && state.user.superadmin ? `<button id="fc-mreg" class="link">Registrar modelo próprio</button>` : ""}</p>`));
   $("#fc-mreg", body)?.addEventListener("click", () => {
     const m = openModal(`<h3>Registrar modelo</h3><form id="fc-mf" class="stack">
@@ -598,10 +593,17 @@ FC_VIEWS.config = async (body) => {
       try { const r = await api("/api/face/keys/rotate", { method: "POST" }); toast(`Chave rotacionada: ${r.templates ?? 0} assinaturas, ${r.fotos ?? 0} fotos`); } catch (e) { showError(e); }
     });
   }
+  const diag = techBlock("Diagnóstico da aceleração", "placa de vídeo e versões usadas pelo reconhecimento facial");
+  body.append(diag);
+  let stop = null;
+  diag.addEventListener("toggle", async () => {
+    if (diag.open && !stop) { stop = () => {}; stop = await fcHardware($(".tech-body", diag)); }
+  });
+  return () => stop?.();
 };
 
-// ------------------------------------------------------------------ diagnóstico de hardware
-FC_VIEWS.hardware = async (body) => {
+// ------------------------------------------------------------------ diagnóstico da aceleração (dentro de Configurações)
+async function fcHardware(body) {
   const load = async () => {
     const d = await api("/api/face/hardware");
     const be = Object.entries(d.backends).map(([k, b]) => `<tr><th>${{ nvidia: "NVIDIA", amd: "AMD", intel: "Intel", cpu: "CPU" }[k] || esc(k)}</th>
@@ -609,27 +611,23 @@ FC_VIEWS.hardware = async (body) => {
     const svc = d.service || {};
     body.innerHTML = "";
     body.append(h(`<div class="grid-2">
-      ${panel("Aceleração disponível", "pulse", `<table class="fc-kv">${be}</table>
+      ${panel("Aceleração disponível", "pulse", `<table class="fc-kv fc-accel">${be}</table>
         <p class="muted">Em uso: <b>${esc(svc.backend_name || svc.backend || "nenhum (serviço não carregado)")}</b>${svc.failed_backends?.length ? ` · falharam: ${svc.failed_backends.map(esc).join(", ")}` : ""}.
-        A escolha automática segue NVIDIA → Intel → CPU; ajuste em Configurações gerais do servidor.</p>`).outerHTML}
-      ${panel("Placas de vídeo", "server", d.gpus.length ? `<table class="fc-kv">${d.gpus.map((g) => `<tr><th>${esc(g.name || g.vendor)}</th><td>${esc(g.driver || "")} ${g.vram_mb ? `· ${g.vram_mb} MB` : ""}</td></tr>`).join("")}</table>` : `<div class="empty">Nenhuma placa de vídeo detectada.</div>`).outerHTML}
+        A escolha automática segue NVIDIA → Intel → CPU.</p>`).outerHTML}
       ${panel("Software", "list", `<table class="fc-kv">
         <tr><th>ONNX Runtime</th><td>${esc(d.onnxruntime || "—")}</td></tr>
         <tr><th>Provedores de execução</th><td>${d.providers.map(esc).join(", ")}</td></tr>
         <tr><th>Dispositivos OpenVINO</th><td>${d.openvino_devices.map(esc).join(", ") || "—"}</td></tr>
         <tr><th>nvidia-smi</th><td>${d.nvidia_smi ? "sim" : "não"}</td></tr>
         <tr><th>Decodificação de vídeo</th><td>${esc(d.decode_accel || "—")}</td></tr>
-        <tr><th>DeepStream</th><td class="muted">${esc(d.deepstream?.detail || "")}</td></tr></table>`).outerHTML}
-      ${panel("Processador e memória", "pulse", `<table class="fc-kv"><tr><th>CPU</th><td>${esc(d.cpu)} (${d.cpu_count} núcleos)</td></tr>
-        <tr><th>Memória</th><td>${d.ram_free_mb} MB livres de ${d.ram_total_mb} MB</td></tr>
-        ${(d.gpu_usage || []).map((g) => `<tr><th>${esc(g.name)}</th><td>${g.util ?? "—"}% · VRAM ${g.mem_used_mb ?? "?"}/${g.mem_total_mb ?? "?"} MB · ${g.temp_c ?? "?"} °C</td></tr>`).join("")}</table>`).outerHTML}
+        </table>`).outerHTML}
     </div>`));
     paintIcons(body);
   };
   await load();
   const t = setInterval(() => { if (!offscreen(body)) load().catch(() => {}); }, 10000);
   return () => clearInterval(t);
-};
+}
 
 // ------------------------------------------------------------------ LGPD
 FC_VIEWS.lgpd = async (body) => {
@@ -655,9 +653,9 @@ FC_VIEWS.lgpd = async (body) => {
         <tr><th>Cadastros</th><td>${c.total ?? 0} (${c.ativos ?? 0} ativos)</td></tr>
         <tr><th>Com consentimento registrado</th><td>${c.com_consentimento ?? 0}</td></tr><tr><th>Com prazo de validade</th><td>${c.com_validade ?? 0}</td></tr>
         <tr><th>Ocorrências (30 dias)</th><td>${Object.entries(rep.correspondencias_30d || {}).map(([k, v]) => `${esc(FC_STATUS[k] || k)}: ${v}`).join(" · ") || "0"}</td></tr>
-        <tr><th>Operações (30 dias)</th><td>${Object.entries(rep.operacoes_30d || {}).map(([k, v]) => `${esc(k)}: ${v}`).join(" · ") || "—"}</td></tr>
+        <tr><th>Operações (30 dias)</th><td>${Object.entries(rep.operacoes_30d || {}).map(([k, v]) => `${esc(t(k))}: ${v}`).join(" · ") || "—"}</td></tr>
         <tr><th>Modelos</th><td>${esc(rep.configuracao?.detector || "")} · ${esc(rep.configuracao?.reconhecimento || "")}</td></tr>
-        <tr><th>Retenção das ocorrências</th><td>${rep.configuracao?.retencao_correspondencias_dias ?? "—"} dias</td></tr></table>
+        <tr><th>Retenção das ocorrências</th><td>${rep.retencao_eventos_dias} dias</td></tr></table>
         <div class="toolbar"><button id="fc-ripd">Baixar rascunho do RIPD</button><button id="fc-audit">Ver auditoria facial</button></div>`).outerHTML}
       ${panel("Solicitações dos titulares", "users", `<div id="fc-req"></div><button id="fc-rnew">Registrar solicitação</button>
         <p class="muted">Prazo de resposta sugerido: 15 dias. Para eliminação, exclua o cadastro em Pessoas (eliminação segura das fotos).</p>`).outerHTML}

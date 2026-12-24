@@ -147,6 +147,7 @@ routes["analiticos"] = async (params) => {
   function selectCam(id, ruleId = null, category = null) {
     if (cam && cam.id !== +id && dirty() && !confirm("Há alterações não salvas nesta câmera. Descartar e trocar de câmera?")) return;
     cam = state.cameras.find((c) => c.id === +id);
+    snapFail = 0;
     if (!cam) return;
     cfg = structuredClone(cam.analytics); savedJson = JSON.stringify(cfg);
     selId = ruleId; tool = null; draft = null; drag = null;
@@ -159,14 +160,16 @@ routes["analiticos"] = async (params) => {
   function markDirty() { $("#ce-dirty", el).classList.toggle("hidden", !dirty()); $("#save", el).classList.toggle("pulse", dirty()); }
 
   // ------------------------------------------------------------------ imagem e vídeo ao vivo
+  let snapFail = 0;     // câmera sem imagem: espera 15 s entre tentativas em vez de 2 s
   let snapBusy = 0;     // uma imagem por vez: câmera lenta ou fora do ar não pode entupir as conexões do navegador
   function loadSnap(quiet) {
     if (!cam) return;
+    if (quiet && Date.now() - snapFail < 15000) return;
     if (snapBusy && Date.now() - snapBusy < 8000) return;
     snapBusy = Date.now();
     const im = new Image();
-    im.onload = () => { snapBusy = 0; img.src = im.src; if (cv.width !== im.naturalWidth || cv.height !== im.naturalHeight) { cv.width = im.naturalWidth; cv.height = im.naturalHeight; } draw(); };
-    im.onerror = () => { snapBusy = 0; if (!img.naturalWidth) { cv.width = 1280; cv.height = 720; draw(); } if (!quiet) toast("Sem imagem da câmera no momento"); };
+    im.onload = () => { snapBusy = 0; snapFail = 0; img.src = im.src; if (cv.width !== im.naturalWidth || cv.height !== im.naturalHeight) { cv.width = im.naturalWidth; cv.height = im.naturalHeight; } draw(); };
+    im.onerror = () => { snapBusy = 0; snapFail = Date.now(); if (!img.naturalWidth) { cv.width = 1280; cv.height = 720; draw(); } if (!quiet) toast("Sem imagem da câmera no momento"); };
     im.src = `/api/cameras/${cam.id}/snapshot.jpg?t=${Date.now()}`;
   }
   img.onload = () => draw();

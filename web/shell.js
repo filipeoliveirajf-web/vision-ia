@@ -336,7 +336,6 @@ if (EXTRA_WINDOW) {
 // ------------------------------------------------------------------ módulos e abas
 const MODULES = {
   painel: { title: "Painel geral", icon: "grid", fixed: true, sub: "Visão geral da operação", perm: "dashboard.view" },
-  inicio: { title: "Atalhos", icon: "home", sub: "Todos os módulos" },
   visualizacao: { title: "Monitoramento", icon: "eye", full: true, sub: "Mosaicos, PTZ e status das câmeras", perm: "live.view" },
   gravacoes: { title: "Gravações", icon: "play", sub: "Reprodução das gravações locais e do DVR/NVR", perm: "playback.view" },
   marcadores: { title: "Marcadores", icon: "bookmark", sub: "Momentos marcados nas gravações", perm: "playback.view" },
@@ -347,25 +346,25 @@ const MODULES = {
   eventos: { title: "Eventos", icon: "bell", sub: "Central de atendimento e histórico", perm: "events.view" },
   pessoas: { title: "Reconhecimento Facial", short: "Faces", icon: "face", sub: "Monitoramento, revisão, cadastro, busca e LGPD", perm: "face.view", lic: "FACE" },
   placas: { title: "Placas", short: "Placas", icon: "plate", sub: "Placas, listas, regras, entradas e saídas", perm: "lpr.view", lic: "LPR" },
-  veiculos: { title: "Veículos", icon: "car", sub: "Marca, modelo, cor e categoria dos veículos (Vision Vehicle)", perm: "vehicles.view", lic: "LPR" },
-  veiculos_admin: { title: "Ajustes de veículos", icon: "car", sub: "Modelos de IA, limiares, consulta externa e desempenho", perm: "settings.manage", lic: "LPR" },
-  contagem: { title: "Fluxo", icon: "chart", sub: "Contagem por hora, dia, semana e mês (Vision Flow)", perm: "flow.view", lic: "FLOW" },
-  heatmap: { title: "Mapa de calor", icon: "zone", sub: "Circulação, permanência e comparação (Vision Heatmap)", perm: "heatmap.view", lic: "HEATMAP" },
+  veiculos: { title: "Veículos", icon: "car", sub: "Marca, modelo, cor e categoria dos veículos", perm: "vehicles.view", lic: "LPR" },
+  veiculos_admin: { title: "Ajustes de veículos", icon: "car", sub: "Modelos de IA e opções do reconhecimento de veículos", perm: "settings.manage", lic: "LPR" },
+  contagem: { title: "Fluxo", icon: "chart", sub: "Contagem por hora, dia, semana e mês", perm: "flow.view", lic: "FLOW" },
+  heatmap: { title: "Mapa de calor", icon: "zone", sub: "Circulação, permanência e comparação", perm: "heatmap.view", lic: "HEATMAP" },
   analytics: { title: "Movimentação", icon: "pulse", sub: "Pessoas e veículos por hora", perm: "dashboard.view" },
   relatorios: { title: "Relatórios", icon: "report", sub: "Indicadores e exportação PDF, Excel e CSV", perm: "reports.view" },
-  servidores: { title: "Servidor", icon: "server", sub: "CPU, GPU, memória, disco, fps e filas", perm: "servers.view" },
+  servidores: { title: "Servidor", icon: "server", sub: "Uso do computador, estações conectadas e alertas", perm: "servers.view" },
   manutencao: { title: "Manutenção", icon: "download", sub: "Atualização offline, reversão, backup e pacote de suporte", perm: "settings.manage" },
   empresas: { title: "Clientes", icon: "building", sub: "Contratos, câmeras e módulos de cada cliente", perm: "companies.manage" },
   unidades: { title: "Unidades", icon: "home", sub: "Locais e prédios das câmeras", perm: "cameras.manage" },
   usuarios: { title: "Usuários", icon: "users", sub: "Perfis, permissões e sessões", perm: "users.view" },
   licenciamento: { title: "Licença", icon: "key", sub: "Licença, módulos e limites", perm: "license.view" },
   auditoria: { title: "Auditoria", icon: "list", sub: "Quem fez o quê e quando", perm: "audit.view" },
-  sistema: { title: "Configurações", icon: "gear", sub: "Desempenho, armazenamento, alertas e backup", perm: "dashboard.view" },
+  sistema: { title: "Configurações", icon: "gear", sub: "Nome do servidor, IA, alertas na tela e armazenamento", perm: "dashboard.view" },
   conta: { title: "Minha conta", icon: "lock", sub: "Senha, verificação em duas etapas e sessões" },
   ajuda: { title: "Ajuda", icon: "help", sub: "Guia rápido" },
   sobre: { title: "Sobre o Vision IA", icon: "info", action: () => showAbout() },
 };
-const ALIASES = { "ao-vivo": "visualizacao", "reconhecimento-facial": "pessoas", reconhecimento_facial: "pessoas", cameras_ao_vivo: "visualizacao", monitoramento: "visualizacao", dashboard: "painel" };
+const ALIASES = { inicio: "painel", "ao-vivo": "visualizacao", "reconhecimento-facial": "pessoas", reconhecimento_facial: "pessoas", cameras_ao_vivo: "visualizacao", monitoramento: "visualizacao", dashboard: "painel" };
 // Menu lateral único (mostra só o que o perfil pode usar; módulo sem licença aparece bloqueado).
 // Telas parecidas formam uma família: o menu mostra uma entrada e a tela tem abas para as outras.
 const FAMILIES = {
@@ -405,14 +404,6 @@ function familyEntry(name) {
   if (!fam || simpleUI()) return name;
   return fam.find((n) => moduleState(n) !== "hidden" && !(n === "cameras" && !can("cameras.manage"))) || name;
 }
-// Atalhos (tela inicial): os mesmos módulos do ambiente atual
-const HOME_GROUPS = [
-  ["Monitoramento", ["painel", "visualizacao", "gravacoes", "marcadores", "eventos"], ""],
-  ["Inteligência", ["pessoas", "placas", "contagem", "heatmap", "analytics", "relatorios"], ""],
-  ["Dispositivos", ["cameras", "gravadores", "dispositivos", "analiticos"], "dark"],
-  ["Gestão", ["servidores", "manutencao", "empresas", "unidades", "usuarios", "licenciamento", "auditoria", "sistema"], "dark"],
-  ["Suporte", ["conta", "ajuda", "sobre"], "dark"],
-];
 // Visível: sem permissão exigida, com permissão, ou com permissão mas sem licença (bloqueado)
 function moduleState(name) {
   const m = MODULES[name];
@@ -630,36 +621,16 @@ async function showAbout() {
   try { s = await api("/api/system"); } catch { /* ignora */ }
   openModal(`<div class="about-logo"><img src="/static/img/logo.png" alt="${esc(s.app_name || "Vision IA")}"></div>
     <p>Versão <strong>${esc(s.version || "")}</strong></p>
-    <p class="muted">Aceleração da IA: ${esc((s.ai_providers || []).join(", "))}<br>Modelos: ${esc(s.detector_model || "")} (pessoas e veículos), ${esc(s.face_model || "")} (rostos), leitura de placas.</p>
     <p class="muted">Os componentes de terceiros e suas licenças estão listados no arquivo LICENCAS.txt da instalação.</p>`);
 }
-
-// ------------------------------------------------------------------ Início
-routes["inicio"] = async () => {
-  const el = h(`<div class="home"></div>`);
-  const inEnv = new Set(navFor().flatMap(([, i]) => i).flatMap((n) => FAMILIES[n] || [n]));
-  for (const [title, items, style] of HOME_GROUPS) {
-    const g = h(`<section class="home-group"><h3>${esc(title)}</h3><div class="home-items"></div></section>`);
-    for (const name of items.filter((n) => moduleState(n) !== "hidden" && inEnv.has(n))) {
-      const m = MODULES[name];
-      const b = h(`<button class="home-item ${moduleState(name) === "locked" ? "locked" : ""}"><span class="home-icon ${style}"><span class="ico" data-icon="${m.icon}"></span></span><span>${esc(m.title)}</span></button>`);
-      b.addEventListener("click", () => openModule(name));
-      $(".home-items", g).append(b);
-    }
-    if ($(".home-items", g).childElementCount) el.append(g);
-  }
-  page().append(el);
-};
 
 // ------------------------------------------------------------------ Ajuda
 routes["ajuda"] = async () => {
   page().append(h(`<div class="help">
-    <div class="toolbar"><h2>Ajuda rápida</h2></div>
-    <div class="card"><h3>Adicionar uma câmera Intelbras</h3><ol>
-      <li>Abra <strong>Câmeras</strong> → <strong>Adicionar câmera</strong>.</li>
-      <li>Em <em>Modelo de endereço</em>, escolha <strong>Intelbras / Dahua</strong> e troque usuário, senha e IP.</li>
-      <li>Endereço principal: <code>rtsp://admin:SENHA@IP:554/cam/realmonitor?channel=1&amp;subtype=0</code></li>
-      <li>Câmeras ligadas a DVR/NVR: use o IP do gravador e mude <code>channel=1</code>, <code>channel=2</code>…</li>
+    <div class="card"><h3>Adicionar uma câmera</h3><ol>
+      <li>Abra <strong>Câmeras</strong> → <strong>Procurar câmeras na rede</strong>, ou <strong>Adicionar câmera</strong> para digitar o endereço.</li>
+      <li>Em <em>Modelo de endereço</em>, escolha a marca e troque usuário, senha e IP.</li>
+      <li>Câmeras ligadas a um gravador: use <strong>Adicionar DVR/NVR</strong>, que traz todos os canais.</li>
       <li>Clique em <strong>Testar conexão</strong> e depois em <strong>Salvar</strong>.</li></ol></div>
     <div class="card"><h3>Montar mosaicos</h3><ul>
       <li>Em <strong>Monitoramento</strong>, escolha o formato do mosaico na barra inferior (há formatos com uma câmera grande e várias pequenas).</li>
@@ -676,9 +647,9 @@ routes["ajuda"] = async () => {
       <li>Câmera dedicada de portaria: escolha <em>Na área de leitura</em> e desenhe o retângulo sobre a faixa onde os carros param.</li>
       <li>Use <strong>Testar leitura agora</strong> com um veículo na frente da câmera para conferir o resultado na hora.</li></ul></div>
     <div class="card"><h3>Painel geral</h3><ul>
-      <li>Mostra câmeras ativas, eventos do dia, alertas pendentes, tempo médio de resposta, movimentação por hora, mapa de calor e a linha do tempo.</li>
-      <li>Clique em <strong>Reconhecer</strong> nos alertas para registrar o atendimento (é o que mede o tempo de resposta).</li>
-      <li>Movimentação e mapa de calor vêm das câmeras com analíticos ligados.</li></ul></div>
+      <li>Mostra câmeras com imagem, eventos do dia, alarmes pendentes e a saúde do servidor. Clique num indicador para abrir a tela dele.</li>
+      <li>Movimentação e veículos só aparecem para câmeras com analíticos ligados.</li>
+      <li>Administradores escolhem o que aparece em <strong>Personalizar</strong>.</li></ul></div>
     <div class="card"><h3>Problemas comuns</h3><ul>
       <li><strong>Sem sinal:</strong> o motivo aparece em <strong>Câmeras → Saúde das câmeras</strong>, abaixo do status da câmera.</li>
       <li><strong>Gravação não reproduz:</strong> configure a câmera em H.264 (a reprodução de H.265 depende do navegador).</li>

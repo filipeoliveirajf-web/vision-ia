@@ -2,7 +2,7 @@
 
 ## Em preparação (próxima versão)
 
-Menus e documentação mais simples. Nenhuma função foi removida e o banco de dados não muda.
+Menus, telas e documentação mais simples. O banco de dados não muda.
 
 - **Painel do servidor com um menu só.** Sai a troca entre os ambientes *Operação* e *Servidor*. Telas parecidas
   ficam juntas, com abas no alto: *Gravações · Marcadores*; *Fluxo · Mapa de calor · Movimentação*;
@@ -13,11 +13,23 @@ Menus e documentação mais simples. Nenhuma função foi removida e o banco de 
 - **Central com o menu em grupos** (*Infraestrutura*, *Acompanhamento*, *Administração*, *Operação*): de 18 entradas
   para 12, com *Servidores · Recursos · Mapa*, *Câmeras · Distribuição · Analíticos*,
   *Alertas · Eventos · Sincronização · Auditoria* e as três telas de configuração em abas.
-- **Interface em português, inglês e espanhol** (servidor e Central). O idioma é escolhido na tela de entrada ou em
+- **Interface em português, inglês e espanhol** (servidor e Central). O sistema abre
+  em português, qualquer que seja o idioma do Windows; o idioma é escolhido na tela de entrada ou em
   *Minha conta* e fica guardado em cada computador; datas e números seguem o idioma. Os nomes cadastrados não mudam.
   O reconhecimento facial foi conferido aba por aba nos dois idiomas novos. Ainda ficam em português: os documentos,
   o relatório de impacto (RIPD) gerado pelo módulo facial, as janelas próprias do Vision IA Cliente (lista de
   servidores e tela de espera) e o Gerador de Licenças.
+- **Telas com menos informação repetida.** *Servidor* mostra o essencial (uso, estações, alertas e uma linha com o
+  estado dos serviços) e guarda rede, certificado, testes de hardware, fotos em disco e desempenho interno em blocos
+  recolhidos; o bloco de serviços abre sozinho quando há problema. O mesmo vale para os detalhes técnicos da IA, os
+  ajustes avançados de veículos e o diagnóstico de aceleração do reconhecimento facial (antes a aba *Hardware*).
+  Saem as cópias: backup fica só em *Manutenção*, estações só em *Servidor* e o mapa de calor só na aba dele. Sai
+  também a tela *Atalhos*, que não tinha mais entrada no menu.
+- **Textos legíveis**: eventos e auditoria mostram nomes no lugar de códigos internos.
+- **Correções**: a lista de modelos e a troca da chave de criptografia do reconhecimento facial não apareciam em
+  *Configurações*; o relatório de tratamento (LGPD) e o RIPD informavam um prazo de guarda maior que o aplicado; o
+  arquivo de log guardava a credencial temporária de vídeo do operador da Central; a avaliação gerava alerta de
+  vencimento desde o primeiro dia (agora, só na última semana).
 - **Documentação por público**: índice em `docs/README.md`; guia de operação (uso diário, na ordem do menu) separado
   do guia de administração (configuração). Planos, pareceres e o diário de construção foram para `docs/historico`.
 - **Instalador e pacotes de atualização sem os documentos internos** (histórico, guias do fornecedor e registros

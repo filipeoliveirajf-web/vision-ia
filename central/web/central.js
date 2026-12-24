@@ -778,8 +778,7 @@ async function telaSincronizacao() {
       })))) : h('p', { class: 'empty' }, 'Nenhum servidor registrado.')),
     h('p', { class: 'muted' }, 'Cada servidor guarda eventos e auditoria numa fila no próprio banco e só apaga o que a Central confirmou ter gravado. ',
       'Sem conexão, a fila acumula (até 500 mil itens ou 30 dias) e esvazia sozinha quando a conexão volta. ',
-      '"Reenvios ignorados" são itens que já tinham chegado e foram mandados de novo depois de uma queda: a Central reconhece e não duplica. ',
-      'Servidores com versão anterior à 1.5 não enviam eventos (só métricas).'));
+      '"Reenvios ignorados" são itens que já tinham chegado e foram mandados de novo depois de uma queda: a Central reconhece e não duplica.'));
 }
 
 // ---------------- D4: distribuição de câmeras e tarefas de IA
@@ -896,7 +895,7 @@ async function telaCameras() {
           h('td', {}, c.ia ? PRIO_ROTULO[c.prioridade] || c.prioridade : '—'),
           h('td', {}, t ? h('div', {}, selo2(TRANSF, t.estado), h('div', { class: 'muted', title: t.detalhe }, ha(t.criada))) : h('span', { class: 'muted' }, '—')),
           h('td', {}, eAdmin() && h('div', { class: 'vc-acoes' },
-            h('button', { class: 'vc-mini', disabled: !c.tem_config, title: c.tem_config ? '' : 'A Central ainda não recebeu a configuração desta câmera (servidor anterior à 1.7)', onclick: () => transferirCamera(c).catch(e => aviso(e.message, 'alta')) }, 'Transferir'),
+            h('button', { class: 'vc-mini', disabled: !c.tem_config, title: c.tem_config ? '' : 'A Central ainda não recebeu a configuração desta câmera', onclick: () => transferirCamera(c).catch(e => aviso(e.message, 'alta')) }, 'Transferir'),
             h('button', { class: 'vc-mini', onclick: async () => {
               try { await api(`/api/cameras/${c.uid}/fixar`, { method: 'POST', body: { fixa: !c.fixa } }); navegar(); } catch (e) { aviso(e.message, 'alta'); }
             } }, c.fixa ? 'Soltar' : 'Fixar'))));
@@ -992,7 +991,7 @@ async function telaAnaliticos() {
         h('td', {}, selo2(TAREFA_ESTADO, t.estado), t.erro && h('div', { class: 'vc-nivel-alta', title: t.erro }, t.erro.slice(0, 80))),
         h('td', { class: 'muted' }, t.ultima ? ha(t.ultima) : 'nenhuma', t.ms ? h('div', {}, `${num(t.ms)} ms`) : null),
         h('td', {}, eAdmin() && t.servidor_uid && h('button', { class: 'vc-mini', onclick: () => ajustarTarefa(t) }, 'Ajustar')))))))
-      : h('p', { class: 'empty' }, filtroTarefas.estado ? 'Nenhuma tarefa neste estado.' : 'Nenhuma câmera com analíticos nesta instalação (ou servidores anteriores à 1.7).')),
+      : h('p', { class: 'empty' }, filtroTarefas.estado ? 'Nenhuma tarefa neste estado.' : 'Nenhuma câmera com analíticos nesta instalação.')),
     h('p', { class: 'muted' }, '"Pedido" é o ritmo configurado; "Na divisão" é o que coube quando a IA do servidor não dá conta de todas (as de prioridade alta perdem menos); ',
       '"Conseguido" é o que de fato rodou nos últimos 10 segundos. Os valores vêm do inventário de cada servidor (a cada poucos minutos ou logo após uma mudança).'));
 }

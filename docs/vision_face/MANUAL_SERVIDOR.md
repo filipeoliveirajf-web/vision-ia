@@ -60,7 +60,7 @@ use **Reprocessar cadastros** (as assinaturas são recalculadas a partir das fot
 
 | Sintoma | Causa provável | Ação |
 |---|---|---|
-| Painel mostra "processador (fallback)" | Placa ou driver falhou | Aba Hardware → diagnóstico; corrigir driver; **Recarregar serviço** |
+| Painel mostra "processador (fallback)" | Placa ou driver falhou | Configurações → Diagnóstico da aceleração; corrigir driver; **Recarregar o serviço** |
 | "Política LGPD não registrada" | Empresa sem finalidade/base legal | Aba LGPD |
 | "Vision Face não licenciado ou licença vencida" | Licença | Instalar licença nova; os dados continuam guardados |
 | "fora do limite de câmeras da licença" | Mais câmeras que o contratado | Desligar câmeras ou ampliar a licença |

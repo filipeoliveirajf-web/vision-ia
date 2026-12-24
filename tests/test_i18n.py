@@ -48,11 +48,11 @@ def test_menu_entrada_e_operador_traduzidos(lang):
         "Monitoramento", "Inteligência", "Câmeras", "Administração", "Suporte", "Fluxo e circulação",
         "Usuários e auditoria", "Minha conta", "Sair",
         # reconhecimento facial: abas e avisos principais
-        "Visão geral", "Revisão", "Histórico", "Pessoas", "Coleções", "Verificação e busca", "Hardware",
+        "Visão geral", "Revisão", "Histórico", "Pessoas", "Coleções", "Verificação e busca",
         "Toda correspondência passa por revisão humana; o sistema não toma nenhuma medida automática.",
     }
-    # palavras iguais nos dois idiomas (ex.: "Hardware") não precisam estar no dicionário
-    iguais = {"Hardware", "LGPD", "Cancelar", "Central"}
+    # palavras iguais nos dois idiomas não precisam estar no dicionário
+    iguais = {"LGPD", "Cancelar", "Central"}
     if lang == "es":   # escritas igual em espanhol
         iguais |= {"Clientes", "Eventos", "Mapa de calor", "Marcadores", "Placas", "Servidor"}
     faltam = sorted(t for t in obrigatorios - iguais if t not in textos)

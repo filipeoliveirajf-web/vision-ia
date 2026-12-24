@@ -25,25 +25,22 @@ function mtSupervisor(srv) {
   return srv.supervisionado ? "sob o supervisor do Windows (volta sozinho se cair)"
     : "<span style='color:var(--warn)'>sem supervisor (não volta sozinho se cair)</span>";
 }
-function mtServicesPanel(d) {
-  return panel("Serviços do servidor", "server", `
-    <p class="muted" style="font-size:12px;margin:0 0 8px">Cada serviço é vigiado: se parar por erro, é religado sozinho (com espera crescente) e o painel avisa.
-      Servidor ligado há <b>${mtDur(d.uptime)}</b> · versão <b>${esc(d.versao)}</b> · ${mtSupervisor(d.servidor)}.</p>
-    ${table([["label", "Serviço", (v, r) => `<b>${esc(v)}</b>${r.description ? `<div class="muted" style="font-size:11px">${esc(r.description)}</div>` : ""}`],
+function mtServicesTable(d) {
+  return h(`<div>${table([["label", "Serviço", (v, r) => `<b>${esc(v)}</b>${r.description ? `<div class="muted" style="font-size:11px">${esc(r.description)}</div>` : ""}`],
       ["state", "Estado", (v) => mtBadge(v)], ["detail", "Detalhe", (v, r) => `<span class="muted" style="font-size:12px">${esc(v || (r.last_error && r.restarts ? r.last_error : ""))}</span>`],
-      ["restarts", "Religações", (v) => (v ? `<b>${v}</b>` : "0")], ["uptime", "Ligado há", (v, r) => (r.kind === "laço" ? mtDur(v) : "—")]], d.servicos)}`);
+      ["restarts", "Religações", (v) => (v ? `<b>${v}</b>` : "0")], ["uptime", "Ligado há", (v, r) => (r.kind === "laço" ? mtDur(v) : "—")]], d.servicos)}</div>`);
 }
 function mtStationsPanel(d) {
   const st = d.estacoes;
   return panel(`Estações conectadas (${st.filter((s) => s.online).length})`, "users", table([
-    ["station", "Estação", (v, r) => `<b>${esc(v || r.ip)}</b>${r.local ? ' <span class="badge">neste servidor</span>' : ""}`],
-    ["client", "Programa"], ["user", "Usuário"], ["ip", "Endereço"],
+    ["station", "Estação", (v, r) => `<b>${esc(r.local ? "Este servidor" : v || r.ip)}</b>${v && !r.local ? `<br><small class="muted">${esc(r.ip)}</small>` : ""}`],
+    ["user", "Usuário"], ["client", "Programa"],
     ["online", "Estado", (v) => (v ? '<span class="badge ok">Conectada</span>' : '<span class="badge">Sem sinal</span>')],
-    ["since", "Conectada desde", mtWhen]], st, "Nenhuma estação conectada agora."));
+    ["since", "Desde", mtShort]], st, "Nenhuma estação conectada agora."));
 }
 function mtNetworkPanel(d) {
   const r = d.rede;
-  const p = panel("Rede", "pulse", `<div class="muted" style="font-size:13px;line-height:1.8">
+  const p = h(`<div><div class="muted" style="font-size:13px;line-height:1.8">
     <b>Endereços:</b> ${r.enderecos.map((a) => `<code>${esc(a)}:${r.porta}</code>`).join(" · ") || "—"}${r.https && !r.porta_principal_https ? ` · HTTPS na porta <code>${r.https_porta}</code>` : ""}<br>
     <b>Comunicação:</b> ${r.https ? `<span class="badge ok">HTTPS (criptografada)</span>${r.porta_principal_https ? "" : r.exigir_https ? ' <span class="badge ok">HTTP recusado</span>' : ' <span class="badge warn">HTTP também aberto</span>'}` : '<span class="badge warn">HTTP (sem criptografia)</span>'}
     ${r.https ? `<br><b>Certificado (SHA-256):</b> <code style="font-size:11px;word-break:break-all">${esc(r.certificado_sha256)}</code> <span class="muted">${r.certificado_proprio ? "certificado da empresa" : "autoassinado"} · confira com o que o Vision IA Cliente mostra na primeira conexão</span>` : ""}
@@ -51,9 +48,8 @@ function mtNetworkPanel(d) {
     ${r.https && !r.porta_principal_https && can("settings.manage") && state.user?.superadmin ? `<br><label class="inline"><input type="checkbox" id="mt-req-https" ${r.exigir_https ? "checked" : ""}> Exigir HTTPS (recusa HTTP vindo da rede; o próprio servidor continua acessando)</label>${r.exigir_https_central ? ' <span class="badge" title="A Central de Infraestrutura define esta opção">definido pela Central</span>' : ""}` : ""}
     <br><b>Busca automática pelas estações:</b> UDP ${r.descoberta_udp || "desligada"}<br>
     <b>Painéis abertos em tempo real:</b> ${r.painel_em_tempo_real}<br>
-    <b>Tráfego agora:</b> ↑ ${mtBps(r.taxa?.enviado_bps)} · ↓ ${mtBps(r.taxa?.recebido_bps)} <span class="muted">(total desde que o Windows ligou: ↑ ${fmtBytes(r.total_enviado)} · ↓ ${fmtBytes(r.total_recebido)})</span><br>
-    <b>API:</b> ${r.api.avg_ms} ms em média · ${fmtNum(r.api.requests)} requisições · ${r.api.errors} erro(s)</div>
-    ${r.aviso ? `<p style="color:var(--warn);font-size:12px;margin-top:8px">${esc(r.aviso)}</p>` : ""}`);
+    <b>Tráfego agora:</b> ↑ ${mtBps(r.taxa?.enviado_bps)} · ↓ ${mtBps(r.taxa?.recebido_bps)}</div>
+    ${r.aviso ? `<p style="color:var(--warn);font-size:12px;margin-top:8px">${esc(r.aviso)}</p>` : ""}</div>`);
   p.querySelector("#mt-req-https")?.addEventListener("change", async (e) => {
     const on = e.target.checked;
     if (on && !confirm(`Exigir HTTPS?\n\nEstações com o Vision IA Cliente antigo (sem HTTPS) e navegadores em http:// deixam de conectar e são levados para a porta ${r.https_porta}. Atualize o Cliente nas estações antes.`)) { e.target.checked = false; return; }
@@ -62,12 +58,13 @@ function mtNetworkPanel(d) {
   });
   return p;
 }
+const mtShort = (t) => `<span class="nowrap">${new Date(t * 1000).toLocaleString(LOCALE, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</span>`;
 function mtAlertsPanel(d) {
   const b = d.backup;
   return panel("Alertas técnicos (7 dias)", "bell", `
-    ${b.problema ? `<p style="color:var(--warn);font-size:13px;margin:0 0 8px">⚠ Backup: ${esc(b.problema)}</p>` : '<p class="muted" style="font-size:12px;margin:0 0 8px">Backup em dia.</p>'}
+    ${b.problema ? `<p style="color:var(--warn);font-size:13px;margin:0 0 8px">⚠ Backup: ${esc(b.problema)}</p>` : ""}
     ${b.restauracao_problema ? `<p style="color:var(--warn);font-size:13px;margin:0 0 8px">⚠ Restauração: ${esc(b.restauracao_problema)}</p>` : ""}
-    ${table([["ts", "Quando", mtWhen], ["title", "Alerta"], ["priority", "Prioridade", (v) => prioBadge(v)]], d.alertas, "Nenhum alerta técnico nos últimos 7 dias.")}`);
+    ${table([["ts", "Quando", mtShort], ["title", "Alerta"], ["priority", "Prioridade", (v) => prioBadge(v)]], d.alertas.slice(0, 6), "Nenhum alerta técnico nos últimos 7 dias.")}`);
 }
 
 // ------------------------------------------------------------------ módulo Manutenção
@@ -270,8 +267,8 @@ routes["manutencao"] = async () => {
     const [b, list] = await Promise.all([api("/api/backup/config"), api("/api/backups")]);
     const c = b.config, u = b.ultimo;
     const p = panel("Backup", "folder", `
-      <p class="muted" style="font-size:13px;margin-top:0">Cada backup é <b>conferido</b> logo depois de feito (arquivo íntegro e banco abrindo). Inclui banco, chave de cifragem, licença e as chaves e fotos (cifradas) do cadastro facial. Com <b>senha do backup</b>, o arquivo inteiro do banco vai cifrado e a chave de cifragem vai protegida por ela: sem a senha, o backup não revela nenhum dado (eventos, placas, usuários, senhas de câmeras ou dados biométricos). Guarde a senha em local seguro: sem ela o backup não pode ser restaurado. Para restaurar, use o atalho <b>Restaurar backup do Vision IA</b> com o serviço parado.
-        <b>Testar restauração</b> restaura o backup numa pasta temporária (os dados em uso não são tocados) e confere banco, migrações, chave de cifragem, contratos, licença, fotos e as linhas de cada tabela; o backup automático faz esse teste sozinho uma vez por semana.</p>
+      <details class="tech" style="border:0;padding:0;margin-bottom:10px"><summary>Como o backup funciona<small>o que entra, senha e restauração</small></summary><p class="muted" style="font-size:13px">Cada backup é <b>conferido</b> logo depois de feito (arquivo íntegro e banco abrindo). Inclui banco, chave de cifragem, licença e as chaves e fotos (cifradas) do cadastro facial. Com <b>senha do backup</b>, o arquivo inteiro do banco vai cifrado e a chave de cifragem vai protegida por ela: sem a senha, o backup não revela nenhum dado (eventos, placas, usuários, senhas de câmeras ou dados biométricos). Guarde a senha em local seguro: sem ela o backup não pode ser restaurado. Para restaurar, use o atalho <b>Restaurar backup do Vision IA</b> com o serviço parado.
+        <b>Testar restauração</b> restaura o backup numa pasta temporária (os dados em uso não são tocados) e confere banco, migrações, chave de cifragem, contratos, licença, fotos e as linhas de cada tabela; o backup automático faz esse teste sozinho uma vez por semana.</p></details>
       ${b.problema ? `<p style="color:var(--warn);font-size:13px">⚠ ${esc(b.problema)}</p>` : ""}
       ${b.restauracao_problema ? `<p style="color:var(--warn);font-size:13px">⚠ ${esc(b.restauracao_problema)}</p>` : ""}
       ${b.restauracao_teste ? `<div class="mt-box">Último teste de restauração: ${mtWhen(b.restauracao_teste.ts)} · ${b.restauracao_teste.ok ? '<span class="badge ok">restaurou inteiro</span>' : '<span class="badge danger">falhou</span>'} <small class="muted">${esc(b.restauracao_teste.arquivo || "")}</small></div>` : ""}

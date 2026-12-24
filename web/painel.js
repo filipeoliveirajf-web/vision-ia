@@ -84,7 +84,6 @@ routes["painel"] = async () => {
       <div><b>${txt}</b><small>${hl.reasons.length ? esc(hl.reasons.join(" · ")) : "Tudo funcionando corretamente"}</small></div></div>
       <div class="pn-meta">${lat.ms != null ? `<span title="Tempo de resposta entre esta estação e o servidor">Latência <b>${Math.round(lat.ms)} ms</b></span>` : `<span class="down">Sem resposta do servidor</span>`}
         ${lat.skew != null && Math.abs(lat.skew) > 2 ? `<span class="warnt" title="Diferença entre o relógio desta estação e o do servidor">Relógio ${lat.skew > 0 ? "atrasado" : "adiantado"} ${Math.round(Math.abs(lat.skew))} s</span>` : ""}
-        ${SERVER_NAME ? `<span>Servidor <b>${esc(SERVER_NAME)}</b></span>` : ""}<span>v${esc(hl.version)}</span>
         <span class="muted">${new Date(d.now * 1000).toLocaleTimeString(LOCALE)}${ago != null && ago > 30 ? ` · medições de ${ago}s atrás` : ""}</span>
         <button id="pn-refresh" title="Atualizar agora">↻</button>
         ${d.config && state.painelCanEdit ? `<button id="pn-custom">Personalizar</button>` : ""}</div>`;
@@ -101,10 +100,10 @@ routes["painel"] = async () => {
       if (!def || !k) continue;
       const color = key === "offline" && !k.value ? "green" : def.color;
       let value = fmtNum(k.value), foot = "";
-      if (key === "cameras") { value = `${k.value}<small> / ${k.of}</small>`; foot = `<span class="pn-ok"><i></i>Online ${k.pct}%</span> · ${esc(k.foot)}`; }
+      if (key === "cameras") { value = `${k.value}<small> / ${k.of}</small>`; foot = `<span class="pn-ok"><i></i>${k.pct}% com imagem</span>`; }
       else if (key === "offline") foot = k.value ? esc(k.names.join(", ") + (k.value > k.names.length ? "…" : "")) : "Todas as câmeras com sinal";
       else if (key === "alarmes") foot = `${fmtNum(k.total_today)} alarme(s) hoje`;
-      else if (key === "movimentos") foot = k.ai_cameras ? `${k.ai_cameras} câmera(s) com IA` : "ligue a IA nas câmeras para medir";
+      else if (key === "movimentos") foot = k.ai_cameras ? `${k.ai_cameras} câmera(s) com IA` : "sem câmera com IA ligada";
       const delta = k.delta == null ? "" : `<span class="pn-delta ${key === "alarmes" || key === "offline" ? (k.delta > 0 ? "bad" : "good") : (k.delta >= 0 ? "good" : "flat")}">${k.delta >= 0 ? "▲" : "▼"} ${Math.abs(k.delta)}%</span>`;
       const card = h(`<div class="pn-kpi c-${color}" role="button" tabindex="0" title="${esc(def.label)}">
         <div class="pn-ki"><span class="ico" data-icon="${def.icon}"></span></div>
@@ -202,17 +201,13 @@ routes["painel"] = async () => {
       b.innerHTML = `<div class="pn-gauges">${pnGauge("CPU", hl.cpu)}${pnGauge("Memória", hl.ram, `${gb(hl.ram_used)} de ${gb(hl.ram_total)}`)}${pnGauge("Disco", hl.disk, `${gb(hl.disk_free)} livres`)}
         ${g ? pnGauge("GPU", g.util, g.vram_total_mb ? `${g.vram_used_mb != null ? Math.round(g.vram_used_mb) : "—"} / ${Math.round(g.vram_total_mb)} MB` : g.name) : ""}</div>
         <div class="pn-facts">
-          <span>Temperatura <b>${hl.temp != null ? Math.round(hl.temp) + " °C" : "indisponível"}</b></span>
-          <span>Processamento <b>${hl.fps != null ? Number(hl.fps).toFixed(1) + " fps" : "—"}</b></span>
-          <span>Fila da IA <b>${hl.ai_queue ?? "—"}</b></span>
-          <span>API <b>${hl.api_ms != null ? hl.api_ms + " ms" : "—"}</b></span>
-          <span>Latência cliente ⇄ servidor <b>${lat.ms != null ? Math.round(lat.ms) + " ms" : "—"}</b></span>
-          <span>Ativo há <b>${fmtDur(hl.uptime)}</b></span>
+          <span>Ligado há <b>${fmtDur(hl.uptime)}</b></span>
+          ${hl.temp != null ? `<span>Temperatura <b>${Math.round(hl.temp)} °C</b></span>` : ""}
         </div>
         <div class="pn-svcs">
-          <span class="${ok(sv.ffmpeg.installed)}"><i></i>FFmpeg · ${sv.ffmpeg.processes} processo(s)${sv.ffmpeg.cpu ? ` · ${sv.ffmpeg.cpu}% CPU` : ""}</span>
-          <span class="${ok(!sv.ia.behind)}"><i></i>IA · ${sv.ia.cameras ?? 0} câmera(s) · ${sv.ia.done_fps ?? 0}/${sv.ia.wanted_fps ?? 0} fps${sv.ia.accelerator ? ` · ${esc(sv.ia.accelerator)}` : ""}</span>
-          <span class="ok"><i></i>Banco de dados</span></div>`;
+          <span class="${ok(sv.ffmpeg.installed)}"><i></i>${sv.ffmpeg.installed ? "Vídeo e gravação" : "Vídeo e gravação: FFmpeg não encontrado"}</span>
+          <span class="${ok(!sv.ia.behind)}"><i></i>${!sv.ia.cameras ? "IA sem câmeras ligadas" : sv.ia.behind ? `IA no limite: ${sv.ia.behind} câmera(s) abaixo do ritmo` : `IA em ${sv.ia.cameras} câmera(s)`}</span>
+          <a href="#/servidores">Ver detalhes do servidor</a></div>`;
     }
     paintIcons(p);
     return p;

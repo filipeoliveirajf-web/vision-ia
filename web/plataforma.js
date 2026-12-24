@@ -10,6 +10,22 @@ const MOD_NAMES = { CORE: "Core", FACE: "Vision Face", LPR: "Vision LPR", FLOW: 
 function panel(title, icon, body = "", extra = "") {
   return h(`<div class="panel"><div class="panel-head"><h3><span class="ico" data-icon="${icon}"></span>${esc(title)}</h3>${extra}</div>${body}</div>`);
 }
+// Bloco recolhido: guarda o que só o técnico consulta, sem ocupar a tela de quem administra
+function techBlock(title, hint = "") {
+  return h(`<details class="panel tech"><summary>${esc(title)}${hint ? `<small>${esc(hint)}</small>` : ""}</summary><div class="tech-body"></div></details>`);
+}
+// Detalhes da auditoria em "campo: valor", sem os campos vazios
+function auditDetails(v) {
+  const out = [];
+  const walk = (o, k) => {
+    if (o === null || o === undefined || o === "") return;
+    if (Array.isArray(o)) { if (o.length) out.push(`${k}: ${o.map((x) => (x && typeof x === "object" ? Object.values(x).join(" ") : x)).join(", ")}`); return; }
+    if (typeof o === "object") { for (const [a, b] of Object.entries(o)) walk(b, a); return; }
+    out.push(`${k}: ${o === true ? "sim" : o === false ? "não" : o}`);
+  };
+  walk(v || {}, "");
+  return out.map((x) => x.replaceAll("_", " ")).join(" · ");
+}
 function table(cols, rows, empty = "Nenhum registro.") {
   if (!rows.length) return `<div class="empty">${esc(empty)}</div>`;
   return `<div class="table-wrap"><table class="data"><thead><tr>${cols.map(([, l]) => `<th>${esc(l)}</th>`).join("")}</tr></thead>
@@ -39,8 +55,9 @@ function licenseBanner() {
   const lic = state.user.license || {};
   const el = $("#license-banner");
   const msgs = [...(lic.avisos || [])];
-  if (lic.status === "avaliacao") msgs.unshift(`Versão de avaliação: ${lic.dias} dia(s) restantes.`);
-  if (lic.status === "avaliacao_encerrada") msgs.unshift("A avaliação terminou: cadastros e módulos de IA estão bloqueados (gravação e ao vivo continuam).");
+  if (msgs.some((m) => m.startsWith("Período de avaliação"))) { /* o servidor já mandou o aviso da avaliação */ }
+  else if (lic.status === "avaliacao") msgs.unshift(`Versão de avaliação: ${lic.dias} dia(s) restantes.`);
+  else if (lic.status === "avaliacao_encerrada") msgs.unshift("A avaliação terminou: cadastros e módulos de IA estão bloqueados (gravação e ao vivo continuam).");
   if (lic.status === "vencida") msgs.unshift("Licença vencida: cadastros e módulos de IA estão bloqueados (gravação e ao vivo continuam).");
   if (lic.status === "invalida") msgs.unshift("Licença inválida para esta instalação.");
   if (lic.status === "carencia") msgs.unshift(`Licença vencida — período de carência (${Math.abs(lic.dias || 0)} dia(s)). Renove para não bloquear.`);
@@ -449,13 +466,13 @@ routes["licenciamento"] = async () => {
     ...(state.user.multiempresa ? [{ k: "Empresas", u: uso.empresas, l: lic.max_empresas || "—" }] : []),
   ]));
   const modules = panel("Módulos", "grid", table([
-    ["m", "Módulo", (v) => `<b>${esc(MOD_NAMES[v] || v)}</b><br><small class="muted">${esc((lic.modulos_disponiveis || {})[v] || "")}</small>`],
+    ["m", "Módulo", (v) => `<b>${esc(MOD_NAMES[v] || v)}</b><br><small class="muted">${esc(((lic.modulos_disponiveis || {})[v] || "").split(" — ").pop())}</small>`],
     ["ativo", "Situação", (v, r) => (v ? `<span class="badge ok">${r.status === "carencia" ? "carência" : "liberado"}</span>` : `<span class="badge">${r.status ? "vencido" : "não contratado"}</span>`)],
     ["vencimento", "Vencimento", (v) => (v ? new Date(v + "T12:00").toLocaleDateString(LOCALE) : "—")],
     ["uso", "Câmeras usando", (v) => esc(v ?? "—")],
   ], Object.keys(lic.modulos_disponiveis || MOD_NAMES).map((m) => ({ m, ...(lic.modulos[m] || { ativo: false }), uso: m === "CORE" ? uso.cameras : uso.por_modulo?.[m] }))));
   let dist = null;
-  if (can("companies.manage")) {
+  if (state.user.multiempresa && can("companies.manage")) {
     const d = await api("/api/license/distribuicao").catch(() => null);
     if (d && d.companies.length) {
       const lim = (v) => (v ? v : '<span class="muted">sem limite próprio</span>');
@@ -469,7 +486,7 @@ routes["licenciamento"] = async () => {
         d.companies));
     }
   }
-  const h2 = panel("Histórico", "clock", table([["ts", "Quando", fmtTime], ["action", "Ação"], ["text", "Descrição"], ["username", "Usuário"]], hist, "Nenhuma licença instalada ainda."));
+  const h2 = panel("Histórico", "clock", table([["ts", "Quando", fmtTime], ["text", "Descrição"], ["username", "Usuário", (v) => esc(v || "sistema")]], hist, "Nenhuma licença instalada ainda."));
   el.append(head, modules, limits, ...(dist ? [dist] : []), h2);
   page().append(el);
   $("#copy", el).addEventListener("click", () => { navigator.clipboard?.writeText(lic.instalacao); toast("Código copiado"); });
@@ -502,7 +519,7 @@ routes["auditoria"] = async () => {
     if (f.action.options.length === 1) f.action.innerHTML += Object.entries(r.actions).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("");
     $("#al", el).innerHTML = table([["ts", "Data e hora", fmtTime], ["username", "Usuário"], ["ip", "IP"], ["action_name", "Ação"], ["target", "Alvo"],
       ["ok", "Resultado", (v) => (v ? `<span class="badge ok">ok</span>` : `<span class="badge warn">recusado</span>`)],
-      ["details", "Detalhes", (v) => `<small class="muted">${esc(JSON.stringify(v)).slice(0, 220)}</small>`]], r.rows, "Nenhum registro no período.");
+      ["details", "Detalhes", (v) => `<small class="muted">${esc(auditDetails(v).slice(0, 220))}</small>`]], r.rows, "Nenhum registro no período.");
   };
   f.addEventListener("submit", (e) => { e.preventDefault(); load().catch(showError); });
   $("#acsv", el).addEventListener("click", () => download(withCompany(`/api/audit.csv?${params()}`)));
@@ -511,8 +528,14 @@ routes["auditoria"] = async () => {
 
 // ------------------------------------------------------------------ Servidores
 routes["servidores"] = async () => {
-  const el = h(`<div class="stack" style="max-width:1500px"><div class="kpis" id="sk"></div><div class="grid-2" id="sp1"></div><div class="grid-2" id="sp2"></div><div class="grid-2" id="sg"></div><div class="grid-2" id="sh"></div><div id="sx"></div></div>`);
+  const el = h(`<div class="stack" style="max-width:1500px"><div class="kpis" id="sk"></div><div id="sv-line"></div><div class="grid-2" id="sp1"></div><div class="grid-2" id="sg"></div></div>`);
   page().append(el);
+  const tech = (id, title, hint) => { const d = techBlock(title, hint); $(".tech-body", d).id = id; el.append(d); return d; };
+  const svBlock = tech("st-sv", "Serviços internos", "o que o servidor vigia e religa sozinho");
+  tech("st-net", "Rede e certificado", "endereços, HTTPS e tráfego");
+  tech("st-hw", "Hardware e testes", "aceleração de vídeo, discos e velocidade");
+  tech("st-ph", "Fotos gravadas em disco", "quantidade e limite por câmera");
+  tech("st-api", "Desempenho interno", "tempo de resposta e métricas para monitoração externa");
   let timer;
   const load = async () => {
     const r = await api("/api/servers?hours=24");
@@ -521,13 +544,12 @@ routes["servidores"] = async () => {
     const k = $("#sk", el);
     k.innerHTML = "";
     k.append(
-      kpi({ label: `Processador (${s.cpu_count} núcleos)`, value: `${Math.round(s.cpu)}%`, icon: "pulse", color: s.cpu > 90 ? "red" : "cyan", foot: s.temp ? `Temperatura ${s.temp} °C` : "Temperatura não informada pelo sistema" }),
-      kpi({ label: "Memória", value: `${Math.round(s.ram_percent)}%`, icon: "server", color: "violet", foot: `${fmtBytes(s.ram_used)} de ${fmtBytes(s.ram_total)} · serviço ${fmtBytes(s.process_ram)}` }),
-      kpi({ label: "GPU", value: gpu?.util != null ? `${Math.round(gpu.util)}%` : "—", icon: "grid", color: "green", foot: gpu ? `${esc(gpu.name)}${gpu.vram_total_mb ? ` · VRAM ${gpu.vram_used_mb != null ? Math.round(gpu.vram_used_mb) : "—"} / ${Math.round(gpu.vram_total_mb)} MB` : ""}${gpu.temp != null ? ` · ${gpu.temp} °C` : ""}${(s.gpus || []).length > 1 ? ` · +${s.gpus.length - 1} placa(s)` : ""}` : "Sem placa de vídeo (IA no processador)" }),
+      kpi({ label: `Processador (${s.cpu_count} núcleos)`, value: `${Math.round(s.cpu)}%`, icon: "pulse", color: s.cpu > 90 ? "red" : "cyan", foot: s.temp ? `Temperatura ${s.temp} °C` : "" }),
+      kpi({ label: "Memória", value: `${Math.round(s.ram_percent)}%`, icon: "server", color: "violet", foot: `${fmtBytes(s.ram_used)} de ${fmtBytes(s.ram_total)} · Vision IA ${fmtBytes(s.process_ram)}` }),
+      kpi({ label: "Placa de vídeo", value: gpu?.util != null ? `${Math.round(gpu.util)}%` : "—", icon: "grid", color: "green", foot: gpu ? `${esc(gpu.name)}${gpu.vram_total_mb ? ` · VRAM ${gpu.vram_used_mb != null ? Math.round(gpu.vram_used_mb) : "—"} / ${Math.round(gpu.vram_total_mb)} MB` : ""}${gpu.temp != null ? ` · ${gpu.temp} °C` : ""}${(s.gpus || []).length > 1 ? ` · +${s.gpus.length - 1} placa(s)` : ""}` : "Sem placa de vídeo (IA no processador)" }),
       kpi({ label: "Disco das gravações", value: s.disk?.percent != null ? `${Math.round(s.disk.percent)}%` : "—", icon: "folder", color: (s.disk?.percent || 0) > 90 ? "red" : "blue", foot: s.disk?.free != null ? `${fmtBytes(s.disk.free)} livres` : "" }),
       kpi({ label: "Câmeras com imagem", value: `${s.cameras_online ?? 0}/${s.cameras_total ?? 0}`, icon: "camera", color: "cyan", foot: `${s.recording ?? 0} gravando` }),
-      kpi({ label: "Análises por segundo", value: fmtNum(s.fps), icon: "chart", color: "violet", foot: `fila da IA: ${s.ai_queue ?? 0} · ${s.ai_behind ?? 0} câmera(s) atrasada(s)` }),
-      kpi({ label: "Tempo médio da API", value: `${r.api.avg_ms} ms`, icon: "clock", color: "green", foot: `${fmtNum(r.api.requests)} requisições · ${r.api.errors} erro(s)` }),
+      kpi({ label: "Análises por segundo", value: fmtNum(s.fps), icon: "chart", color: "violet", foot: s.ai_behind ? `${s.ai_behind} câmera(s) abaixo do ritmo` : "IA em dia" }),
     );
     const hist = r.history;
     const labels = hist.map((x) => hm(x.ts));
@@ -535,25 +557,28 @@ routes["servidores"] = async () => {
     g.innerHTML = "";
     const p1 = panel("Uso nas últimas 24 horas (%)", "pulse");
     p1.append(hist.length > 1 ? lineChart([{ name: "CPU", color: "#338ced", values: hist.map((x) => x.cpu || 0) }, { name: "Memória", color: "#a371f7", values: hist.map((x) => x.ram || 0) }, { name: "GPU", color: "#00a888", values: hist.map((x) => x.gpu || 0) }], labels, { unit: "%" }) : h(`<div class="empty">O histórico aparece depois de alguns minutos de funcionamento.</div>`));
-    p1.append(h(`<div class="legend"><span><i style="background:#338ced"></i>CPU</span><span><i style="background:#a371f7"></i>Memória</span><span><i style="background:#00a888"></i>GPU</span></div>`));
     const p2 = panel("Câmeras com imagem e análises", "camera");
     p2.append(hist.length > 1 ? lineChart([{ name: "Câmeras", color: "#22c3e6", values: hist.map((x) => x.online || 0) }, { name: "Análises/s", color: "#e76624", values: hist.map((x) => x.fps || 0) }], labels) : h(`<div class="empty">Sem histórico ainda.</div>`));
     g.append(p1, p2);
-    $("#sx", el).replaceChildren(panel("Rotas mais lentas da API", "clock", table([["route", "Rota"], ["avg_ms", "Média (ms)"], ["max_ms", "Máximo (ms)"], ["count", "Chamadas"]], r.api.slowest) +
-      `<p class="muted" style="font-size:12px;margin-top:10px">${esc(r.note)} Métricas para Prometheus/Grafana em <code>/metrics</code> (token em VISIONIA_METRICS_TOKEN).</p>`));
+    $("#st-api", el).replaceChildren(h(`<div><p class="muted" style="margin-top:0">Tempo médio de resposta <b>${r.api.avg_ms} ms</b> · ${fmtNum(r.api.requests)} requisições · ${r.api.errors} erro(s)</p>${table([["route", "Rota"], ["avg_ms", "Média (ms)"], ["max_ms", "Máximo (ms)"], ["count", "Chamadas"]], r.api.slowest)}
+      <p class="muted" style="font-size:12px;margin-top:10px">Métricas para Prometheus/Grafana em <code>/metrics</code> (token em VISIONIA_METRICS_TOKEN).</p></div>`));
     paintIcons(el);
   };
   const loadMaint = async () => {
     const d = await api("/api/servidor/painel");
-    $("#sp1", el).replaceChildren(mtServicesPanel(d), mtStationsPanel(d));
-    $("#sp2", el).replaceChildren(mtNetworkPanel(d), mtAlertsPanel(d));
+    const bad = d.servicos.filter((x) => !["ok", "parado"].includes(x.state));
+    $("#sv-line", el).innerHTML = `<div class="sv-line ${bad.length ? "bad" : ""}"><i></i><b>${bad.length ? `${bad.length} serviço(s) com problema: ${bad.map((x) => esc(x.label)).join(", ")}` : "Todos os serviços funcionando"}</b>
+      <span class="muted">Ligado há ${mtDur(d.uptime)} · ${mtSupervisor(d.servidor)}</span></div>`;
+    if (bad.length) svBlock.open = true;
+    $("#sp1", el).replaceChildren(mtStationsPanel(d), mtAlertsPanel(d));
+    $("#st-sv", el).replaceChildren(mtServicesTable(d));
+    $("#st-net", el).replaceChildren(mtNetworkPanel(d));
     paintIcons(el);
   };
   const ACCEL = { cuda: "NVIDIA CUDA", qsv: "Intel Quick Sync", d3d11va: "Direct3D 11 (DXVA)", dxva2: "DXVA 2", vaapi: "VA-API" };
   const loadHardware = async () => {
     const [hw, cap] = await Promise.all([api("/api/hardware"), api("/api/captures/stats?hours=24")]);
-    const g = $("#sh", el);
-    g.innerHTML = "";
+    const g = el;
     const t = hw.teste;
     const gpus = hw.gpus.length ? hw.gpus.map((x) => `${esc(x.name)}${x.vram_mb ? ` · ${Math.round(x.vram_mb)} MB` : ""}${x.driver ? ` · driver ${esc(x.driver)}` : ""}`).join("<br>") : "Nenhuma placa de vídeo detectada";
     const dec = t ? Object.entries(t.decodificadores).map(([a, r]) => `<tr><td>${esc(ACCEL[a] || a)}</td><td>${r.ok ? '<span class="badge st-resolvido">Aprovado</span>' : '<span class="badge st-descartado">Reprovado</span>'}</td><td class="muted" style="font-size:12px">${r.ok ? `${r.ms} ms` : esc(r.erro || "")}</td></tr>`).join("") : "";
@@ -561,7 +586,7 @@ routes["servidores"] = async () => {
     const disks = hw.discos.map((d) => `<tr><td>${esc(d.uso)}</td><td class="muted">${esc(d.caminho)}</td><td>${d.livre_gb} de ${d.total_gb} GB livres</td></tr>`).join("");
     const alerta = hw.discos.find((d) => d.alerta)?.alerta;
     const nets = hw.rede.map((n) => `${esc(n.nome)}${n.velocidade_mbps ? ` · ${n.velocidade_mbps} Mb/s` : ""}`).join(" · ") || "—";
-    const p1 = panel("Hardware e aceleração de vídeo", "server", `
+    const p1 = h(`<div>
       <div class="muted" style="font-size:13px;line-height:1.7">
         <b>Processador:</b> ${esc(hw.cpu.modelo)} · ${hw.cpu.nucleos_fisicos ?? "?"} núcleos / ${hw.cpu.threads} threads<br>
         <b>Memória:</b> ${hw.ram.total_gb} GB (${hw.ram.livre_gb} GB livres)<br>
@@ -579,14 +604,14 @@ routes["servidores"] = async () => {
       ${alerta ? `<p style="color:var(--amber,#e8a317);font-size:12px;margin-top:6px">${esc(alerta)}</p>` : ""}
       <div class="row-actions" style="margin-top:12px">
         ${can("settings.manage") ? '<button class="btn" id="hw-test">Testar aceleração agora</button><button class="btn" id="hw-disk">Medir velocidade do disco</button>' : ""}
-      </div><div id="hw-out" class="muted" style="font-size:12px;margin-top:8px"></div>`);
+      </div><div id="hw-out" class="muted" style="font-size:12px;margin-top:8px"></div></div>`);
     const total = cap.by_origin.reduce((s, o) => s + o.saved, 0);
     const dropped = cap.by_origin.reduce((s, o) => s + o.dropped, 0);
     const bytes = cap.by_origin.reduce((s, o) => s + o.bytes, 0);
     const labels = cap.per_hour.map((x) => hm(x.hour));
-    const p2 = panel("Fotos (JPG) gravadas em disco", "camera", `
+    const p2 = h(`<div>
       <div class="muted" style="font-size:13px;margin-bottom:8px">O mosaico ao vivo não grava arquivos: as imagens ficam só na memória. Só são gravadas fotos de eventos, placas, rostos cadastrados e o fundo do mapa de calor, e cada origem segue o limite abaixo.</div>
-      ${cap.per_hour.length > 1 ? "" : '<div class="empty">Ainda não há fotos gravadas neste período.</div>'}`);
+      ${cap.per_hour.length > 1 ? "" : '<div class="empty">Ainda não há fotos gravadas neste período.</div>'}</div>`);
     if (cap.per_hour.length > 1) p2.append(lineChart([{ name: "Fotos/hora", color: "#e76624", values: cap.per_hour.map((x) => x.saved) }], labels));
     p2.append(h(`<div style="margin:8px 0;font-size:13px"><b>${fmtNum(total)}</b> gravadas · <b>${fmtNum(dropped)}</b> descartadas pela política · ${fmtBytes(bytes)} · média ${fmtNum(cap.per_hour_avg)} por hora</div>`));
     if (cap.by_origin.length) p2.append(h(table([["name", "Origem"], ["saved", "Gravadas"], ["dropped", "Descartadas"], ["bytes", "Volume", (v) => fmtBytes(v)]], cap.by_origin)));
@@ -595,7 +620,8 @@ routes["servidores"] = async () => {
       <input id="cap-lim" type="number" min="0" max="600" value="${cap.policy.per_minute}" style="width:80px" ${can("settings.manage") ? "" : "disabled"}>
       ${cap.policy.central ? '<span class="badge" title="A Central de Infraestrutura define este limite: uma mudança aqui vale até a próxima configuração enviada por ela">definido pela Central</span>' : ""}
       ${can("settings.manage") ? '<button class="btn" id="cap-save">Salvar</button>' : ""}</div>`));
-    g.append(p1, p2);
+    $("#st-hw", el).replaceChildren(p1);
+    $("#st-ph", el).replaceChildren(p2);
     paintIcons(el);
     $("#hw-test", g)?.addEventListener("click", async (e) => {
       e.target.disabled = true; $("#hw-out", g).textContent = "Testando (alguns segundos)…";
@@ -705,7 +731,7 @@ routes["eventos"] = async (params) => {
   await load();
   const onEv = throttled(() => (state.active?.name === "eventos" ? load() : null), 3000);
   document.addEventListener("vms-event", onEv);
-  page().append(h(`<h3 style="margin:6px 0 10px">Histórico</h3>`));
+  page().append(h(`<h3 style="margin:6px 0 10px">Histórico de eventos</h3>`));
   const r = await BASE.eventos(params);
   if (params?.get("id")) openEventCenter(Number(params.get("id")), load);
   return () => { onEv.cancel(); document.removeEventListener("vms-event", onEv); if (typeof r === "function") r(); };
@@ -717,7 +743,7 @@ async function openEventCenter(id, onChange) {
   const isFace = e.type.startsWith("rosto"), isPlate = e.type.startsWith("placa");
   const canVal = (isFace && can("face.validate")) || (isPlate && can("lpr.review"));
   const users = can("events.assign") ? await api("/api/users").catch(() => []) : [];
-  const data = Object.entries(e.data || {}).filter(([, v]) => v !== null && v !== "" && typeof v !== "object").map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join("");
+  const data = eventDataRows(e.data);
   const body = openModal(`<h3>${esc(e.title)}</h3>
     <p class="muted">${esc(e.camera_name || "Sistema")} · ${fmtTime(e.ts)} · ${esc(state.eventTypes[e.type] || e.type)}</p>
     <div class="toolbar">${prioBadge(e.priority)} ${statusBadge(e.status)} ${e.assigned_to ? `<span class="badge">responsável: ${esc(e.assigned_to)}</span>` : ""} ${e.validation ? `<span class="badge">validação: ${esc(e.validation)}</span>` : ""}</div>
@@ -845,6 +871,8 @@ routes["placas"] = async (params) => {
 };
 
 // ------------------------------------------------------------------ Vision Flow
+// "2026-12-24" vira a data no formato do idioma; hora, semana e mês ficam como vieram
+function fmtPeriod(p) { return /^\d{4}-\d\d-\d\d$/.test(p) ? new Date(`${p}T12:00`).toLocaleDateString(LOCALE) : p; }
 routes["contagem"] = async (params) => {
   const p = panel("Relatório de fluxo", "chart", `<form id="ff" class="row"><label>De<input type="date" name="start" value="${daysAgo(6)}"></label><label>Até<input type="date" name="end" value="${today()}"></label>
     <label>Agrupar por<select name="group"><option value="hour">Hora</option><option value="day" selected>Dia</option><option value="week">Semana</option><option value="month">Mês</option></select></label>
@@ -861,9 +889,9 @@ routes["contagem"] = async (params) => {
     const k = $("#fk", p);
     k.innerHTML = "";
     k.append(kpi({ label: "Entradas", value: fmtNum(r.total_in), icon: "chart", color: "green" }), kpi({ label: "Saídas", value: fmtNum(r.total_out), icon: "chart", color: "violet" }),
-      kpi({ label: "Pico", value: r.peak ? fmtNum(r.peak.total) : "—", icon: "pulse", color: "red", foot: r.peak ? esc(r.peak.periodo) : "" }));
-    $("#fc", p).replaceChildren(r.series.length > 1 ? lineChart([{ name: "Entradas", color: "#00a888", values: r.series.map((s) => s.entradas) }, { name: "Saídas", color: "#a371f7", values: r.series.map((s) => s.saidas) }], r.series.map((s) => s.periodo)) : h(`<div class="empty">${r.series.length ? "Um único período no intervalo." : "Sem contagens no período. Crie linhas de contagem em Cercas e analíticos."}</div>`));
-    $("#ft", p).innerHTML = table([["periodo", "Período"], ["camera", "Câmera"], ["entradas", "Entradas"], ["saidas", "Saídas"], ["total", "Total"], ["saldo", "Saldo"]], r.rows.slice(0, 300));
+      kpi({ label: "Pico", value: r.peak ? fmtNum(r.peak.total) : "—", icon: "pulse", color: "red", foot: r.peak ? esc(fmtPeriod(r.peak.periodo)) : "" }));
+    $("#fc", p).replaceChildren(r.series.length > 1 ? lineChart([{ name: "Entradas", color: "#00a888", values: r.series.map((s) => s.entradas) }, { name: "Saídas", color: "#a371f7", values: r.series.map((s) => s.saidas) }], r.series.map((s) => fmtPeriod(s.periodo))) : h(`<div class="empty">${r.series.length ? "Um único período no intervalo." : "Sem contagens no período. Crie linhas de contagem em Cercas e analíticos."}</div>`));
+    $("#ft", p).innerHTML = table([["periodo", "Período", (v) => esc(fmtPeriod(v))], ["camera", "Câmera"], ["entradas", "Entradas"], ["saidas", "Saídas"], ["total", "Total"], ["saldo", "Saldo"]], r.rows.slice(0, 300));
     paintIcons(p);
   };
   f.addEventListener("submit", (e) => { e.preventDefault(); load().catch(showError); });
@@ -923,21 +951,4 @@ routes["relatorios"] = async (params) => {
   });
   $$("[data-x]", f).forEach((b) => b.addEventListener("click", () => download(withCompany(`/api/reports/export?${new URLSearchParams(new FormData(f))}&fmt=${b.dataset.x}`))));
   return BASE.relatorios(params);
-};
-
-// ------------------------------------------------------------------ Configurações + backup
-routes["sistema"] = async (params) => {
-  if (state.user.superadmin) {
-    const p = panel("Backup", "folder", `<p class="muted" style="font-size:13px">Backup automático diário, conferido depois de feito (horário, quantidade e segunda cópia em <b>Manutenção</b>; os backups ficam em <code>data\\backups</code>). Inclui banco de dados, chave de cifragem das senhas, licença e fotos do cadastro facial — guarde em local seguro.
-      Para restaurar, use no servidor o atalho <b>Restaurar backup do Vision IA</b> (menu Iniciar) ou rode <code>vision_ia.py --restaurar arquivo.zip</code> com o serviço parado.</p><div id="bl"></div><button class="primary" id="bnow">Fazer backup agora</button>`);
-    p.style.marginBottom = "16px";
-    page().append(p);
-    const load = async () => {
-      const rows = await api("/api/backups");
-      $("#bl", p).innerHTML = table([["name", "Arquivo"], ["ts", "Data", fmtTime], ["size", "Tamanho", fmtBytes], ["name", "", (v) => `<a href="/api/backups/${encodeURIComponent(v)}" download>Baixar</a>`]], rows.slice(0, 5), "Nenhum backup ainda.");
-    };
-    $("#bnow", p).addEventListener("click", async () => { try { await api("/api/backups", { method: "POST" }); toast("Backup criado"); load(); } catch (err) { showError(err); } });
-    await load();
-  }
-  return BASE.sistema(params);
 };

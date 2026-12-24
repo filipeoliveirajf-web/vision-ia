@@ -662,7 +662,7 @@ routes["gravacoes"] = async (params) => {
         ? `${r.total} ocorrência(s) encontrada(s)${r.total > app.moments.length ? ` (mostrando as ${app.moments.length} primeiras)` : ""}.`
         : "Nenhuma ocorrência armazenada com estes filtros.";
       if (noAct && [...app.types].some((t) => ["movimento", "pessoa", "veiculo"].includes(t)))
-        $e("#pb-find-note").textContent += " Movimento, pessoas e veículos só existem para câmeras com análise de IA ligada, a partir da versão 0.16.";
+        $e("#pb-find-note").textContent += " Movimento, pessoas e veículos só existem para câmeras com análise de IA ligada.";
       renderMoments();
       timeline?.draw();
     } catch (e) { showError(e); $e("#pb-find-note").textContent = ""; } finally { $e("#pb-find").disabled = false; }

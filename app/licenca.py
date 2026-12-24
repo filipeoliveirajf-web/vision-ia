@@ -47,6 +47,7 @@ TRIAL_CAMERAS = 16
 TRIAL_USERS = 10
 TRIAL_FACE_CAMERAS = 4
 TRIAL_FACE_PERSONS = 50
+TRIAL_WARN_DAYS = 7  # a avaliação só vira alerta na última semana (a faixa no alto mostra os dias desde o começo)
 GRACE_DAYS = 7  # após vencer, avisa por 7 dias antes de bloquear os módulos
 
 _lock = threading.Lock()
@@ -430,7 +431,7 @@ def expiring_alerts() -> list[str]:
     """Avisos para o administrador (módulos vencendo em até 15 dias, vencidos ou em carência)."""
     st = state()
     out = []
-    if st["status"] == "avaliacao":
+    if st["status"] == "avaliacao" and st["dias"] <= TRIAL_WARN_DAYS:
         out.append(f"Período de avaliação: faltam {st['dias']} dia(s).")
     elif st["status"] == "avaliacao_encerrada":
         out.append("Período de avaliação encerrado: instale a licença para liberar os cadastros e os módulos.")
