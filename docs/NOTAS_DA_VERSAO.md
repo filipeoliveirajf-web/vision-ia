@@ -1,8 +1,8 @@
 # Notas da versão
 
-## Em preparação (próxima versão)
+## 2.0.2 — dezembro de 2026
 
-Menus, telas e documentação mais simples. O banco de dados não muda.
+Menus, telas e documentação mais simples. Atualiza por cima da versão instalada; o banco de dados não muda.
 
 - **Painel do servidor com um menu só.** Sai a troca entre os ambientes *Operação* e *Servidor*. Telas parecidas
   ficam juntas, com abas no alto: *Gravações · Marcadores*; *Fluxo · Mapa de calor · Movimentação*;
