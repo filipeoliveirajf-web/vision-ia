@@ -1,6 +1,8 @@
 # Notas da versão
 
-## Próxima versão
+## 2.0.3 — dezembro de 2026
+
+Foto de cada rosto que passa. Atualiza por cima da versão instalada; o banco ganha uma tabela, sem perder dados.
 
 - **Capturas de rosto.** Toda câmera com reconhecimento facial passa a guardar a foto de cada pessoa que passa, cadastrada
   ou não, como já acontece com as placas: uma foto por passagem, a mais nítida. Na aba *Reconhecimento Facial → Capturas* dá

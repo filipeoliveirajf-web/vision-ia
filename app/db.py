@@ -411,7 +411,7 @@ CREATE INDEX IF NOT EXISTS idx_fmatch_ts ON face_matches(ts);
 CREATE INDEX IF NOT EXISTS idx_fmatch_cam ON face_matches(camera_id, ts);
 CREATE INDEX IF NOT EXISTS idx_fmatch_person ON face_matches(person_id, ts);
 CREATE INDEX IF NOT EXISTS idx_fmatch_status ON face_matches(status, ts);
--- 2.1: a foto de cada passagem nas câmeras com reconhecimento facial (app/face/capturas.py)
+-- 2.0.3: a foto de cada passagem nas câmeras com reconhecimento facial (app/face/capturas.py)
 CREATE TABLE IF NOT EXISTS face_captures (
     id INTEGER PRIMARY KEY,
     ts REAL NOT NULL,                      -- primeira vez vista nesta passagem
