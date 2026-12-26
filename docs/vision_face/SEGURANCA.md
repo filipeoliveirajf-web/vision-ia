@@ -2,7 +2,7 @@
 
 ## Criptografia
 
-- Assinaturas faciais e fotos de referência ficam cifradas com **AES-256-GCM** (`app/face/cripto.py`).
+- Assinaturas faciais, fotos de referência e capturas ficam cifradas com **AES-256-GCM** (`app/face/cripto.py`).
 - As chaves faciais são versionadas em `data/face_keys.json`, cada uma cifrada pela chave mestra da
   instalação (`data/secret.key`, derivação HKDF). Sem a chave mestra, banco e fotos não revelam nada.
 - O dado autenticado inclui o nome do modelo: um template não pode ser trocado de modelo sem detecção.
@@ -13,12 +13,12 @@
 
 | Permissão | Uso |
 |---|---|
-| `face.view` | Ver monitoramento e ocorrências das suas câmeras |
+| `face.view` | Ver monitoramento, ocorrências e capturas das suas câmeras |
 | `face.database` | Consultar cadastros e fotos de referência |
 | `face.manage` | Cadastrar, alterar, exportar e excluir pessoas e coleções |
 | `face.validate` | Revisar ocorrências |
 | `face.verify` | Verificação 1:1 |
-| `face.forensics` | Identificação 1:N e busca forense |
+| `face.forensics` | Identificação 1:N, busca forense e comparação de capturas |
 | `face.config` | Ajustes, modelos, chaves, política LGPD, relatório, RIPD, pedidos do titular |
 
 Desde a 1.3.2, o perfil *Operador de CFTV* tem cadastro (`face.database`, `face.manage`) e busca forense
@@ -48,10 +48,10 @@ antes de qualquer comparação: um rosto de uma empresa nunca é comparado com o
 | Exigência | Como o Vision Face atende |
 |---|---|
 | Finalidade e base legal (art. 6º e 11) | Política por empresa obrigatória; finalidade e base legal por cadastro e por coleção |
-| Necessidade / minimização | Só rostos de cadastros manuais; ocorrências de desconhecidos com retenção curta; pseudonimização por código |
+| Necessidade / minimização | Cadastro só por decisão do operador; capturas (de todos que passam) com prazo curto, limite de espaço e desligáveis por câmera; ocorrências de desconhecidos com retenção curta; pseudonimização por código |
 | Revisão de decisões automatizadas (art. 20) | Toda ocorrência é candidata e passa por revisão humana |
 | Direitos do titular (art. 18) | Exportação em ZIP, correção, exclusão com ou sem ocorrências, registro de pedidos com prazo |
-| Retenção | Retenção automática das ocorrências (política da empresa ou ajuste global) e validade do cadastro |
+| Retenção | Retenção automática das ocorrências e das capturas (política da empresa ou ajuste global) e validade do cadastro |
 | Segurança (art. 46) | Criptografia, RBAC, isolamento, auditoria, exclusão com sobrescrita |
 | RIPD (art. 38) | Rascunho gerado com a configuração real (aba LGPD → RIPD) para o DPO completar |
 | Transparência | Campo de aviso no local na política; contato do encarregado |

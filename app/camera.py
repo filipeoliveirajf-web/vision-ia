@@ -41,7 +41,7 @@ class CameraWorker:
         self.hd_ts = 0.0
         self.hd_seq = 0
         self.hd_wanted_until = 0.0
-        self.hd_view_until = 0.0  # alguém assistindo em HD (senão só a leitura de placas usa: menos quadros)
+        self.hd_view_until = 0.0  # alguém assistindo em HD (senão só placas e rostos usam: menos quadros)
         self.hd_thread: threading.Thread | None = None
         self.hd_error = ""
         self.live_error = ""
@@ -57,7 +57,7 @@ class CameraWorker:
         self.codecs: dict[str, str] = {}  # endereço -> codec (h264/hevc), lido na verificação da câmera
         self.analytics = CameraAnalytics(self.id, self.name, json.loads(cam["analytics"] or "{}"))
         self.ai_erro, self.ai_erro_ts = "", 0.0   # último erro dos analíticos (tarefas de IA na Central)
-        self.analytics.hd_source = self._hd_for_plates
+        self.analytics.hd_source = self._hd_for_analytics
 
         self.frame: np.ndarray | None = None
         self.frame_ts = 0.0
@@ -428,8 +428,8 @@ class CameraWorker:
                 self.stop_event.wait(3)
         self.hd_frame = None
 
-    def _hd_for_plates(self):
-        """Quadro do fluxo principal para a leitura de placas (None = usar o quadro analisado)."""
+    def _hd_for_analytics(self):
+        """Quadro do fluxo principal para ler placas e rostos (None = usar o quadro analisado)."""
         if self.view_url == self.main_url:
             return None
         self.request_hd(viewer=False)

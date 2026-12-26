@@ -593,11 +593,14 @@ routes["analiticos"] = async (params) => {
         <label>Rosto mínimo (px)<input type="number" min="24" max="400" data-k="min_face_px" value="${f.min_face_px ?? ""}" placeholder="padrão"></label></div>
       <label>Limiar próprio desta câmera (vazio = limiar calibrado do modelo)<input type="number" step="0.01" min="0.2" max="0.95" data-k="threshold" value="${f.threshold ?? ""}"></label>
       <fieldset class="fc-colls" id="face-colls"><legend>Coleções comparadas (nenhuma = as coleções que incluem esta câmera, ou todo o cadastro ativo)</legend><small class="muted">carregando…</small></fieldset>
+      <label class="inline"><input type="checkbox" data-k="capture" ${f.capture !== false ? "checked" : ""}> Guardar a foto de todo rosto que passar (aba Capturas)</label>
+      <label class="inline"><input type="checkbox" data-k="hd" ${f.hd !== false ? "checked" : ""}> Usar o fluxo principal, em alta resolução (rosto maior; usa mais processador)</label>
       <label class="inline"><input type="checkbox" data-k="alert_unknown" ${f.alert_unknown ? "checked" : ""}> Registrar ocorrência de rosto sem correspondência</label>
       <p class="muted" style="font-size:12px;margin:0">Correspondências são candidatas e passam por revisão humana. Ligar exige finalidade e base legal registradas (Reconhecimento Facial → LGPD) e câmera disponível na licença. A gravação não depende da análise facial.</p></div>`);
     const opt = (v) => (v === "" || v == null ? undefined : Number(v));
     bind(face, f, "enabled", Boolean); bind(face, f, "mode"); bind(face, f, "fps", opt); bind(face, f, "min_face_px", opt);
     bind(face, f, "threshold", opt); bind(face, f, "alert_unknown", Boolean);
+    bind(face, f, "capture", Boolean); bind(face, f, "hd", Boolean);
     enableParent(face);
     const box = $("#face-colls", face);
     if (!can("face.database")) box.remove();

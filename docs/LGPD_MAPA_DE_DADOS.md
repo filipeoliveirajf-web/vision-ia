@@ -2,7 +2,7 @@
 
 Inventário do que o servidor guarda sobre pessoas: onde fica, para quê, por quanto tempo e como sai. Serve de
 base para o registro das operações de tratamento (art. 37) e para o RIPD. O RIPD do reconhecimento facial é gerado
-em **Vision Face → Política de uso**.
+em **Reconhecimento Facial → LGPD**.
 
 Este documento descreve o software. Finalidade, base legal e prazos de cada instalação são decisão do
 controlador (o cliente que opera as câmeras). Os prazos abaixo são os padrões e podem ser ajustados.
@@ -31,6 +31,7 @@ veículos por API, se o administrador configurar uma.
 | Cadastro facial (nome, observações, coleções) | `persons`, `face_collections*` | reconhecimento facial | até o vencimento do cadastro (`expires_at`) ou exclusão | `face.lgpd.retention` / `delete_person` (exclusão segura) | **dado sensível** (art. 11); exige finalidade e base legal registradas antes de ligar |
 | Assinaturas faciais e fotos do cadastro | `face_embeddings`, `data/faces/` | comparação | junto com o cadastro | exclusão segura do cadastro | cifradas com chaves próprias (`face_keys.json`, cifrado pela chave mestra) e com rotação de chave |
 | Correspondências faciais | `face_matches` + eventos `rosto*` | alertas de reconhecimento | 90 dias ou o prazo menor da política do cliente | `face.lgpd.retention` | permissão `face.view` |
+| Capturas de rosto (foto e assinatura de toda pessoa que passa, cadastrada ou não) | `face_captures`, `data/face_capturas/` | conferência e comparação por operador autorizado | 30 dias (ajustável) ou o prazo menor da política do cliente; limite de espaço de 2 GB (ajustável) | `face.lgpd.retention` | cifradas com as chaves faciais; permissão `face.view`; fora do backup; desligável por câmera |
 | Histórico do cadastro facial | `face_person_history` | auditoria do cadastro (sem foto nem assinatura) | enquanto o cadastro existir | sai com o cadastro | — |
 | Solicitações de titulares | `face_requests` | comprovar atendimento (art. 18) | em aberto: até encerrar; encerradas: 5 anos como prova (`VMS_SUBJECT_REQUEST_RETENTION_DAYS`) | limpeza diária (`saude.prune_personal`); a auditoria registra só a quantidade | permissão `face.config` |
 | Usuários do sistema (nome, e-mail, senha, 2FA) | `users` | acesso ao sistema | enquanto a conta existir | exclusão pelo administrador | senha com hash; segredo do 2FA cifrado |

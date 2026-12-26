@@ -10,7 +10,7 @@ import time
 from datetime import datetime
 
 from .. import auditoria, config, db, empresas
-from . import ajustes, modelos
+from . import ajustes, capturas, modelos
 from . import licenca as face_lic
 
 REQUEST_KINDS = {"acesso": "Acesso aos dados", "correcao": "Correção", "eliminacao": "Eliminação",
@@ -48,6 +48,7 @@ def delete_person(pid: int, with_occurrences: bool = False) -> dict:
     As correspondências que ficam perdem a assinatura e o nome (só resta o registro de que houve revisão)."""
     from .servico import service
 
+    capturas.forget_person(pid, with_occurrences)
     photos = db.query("SELECT photo FROM face_embeddings WHERE person_id = ?", (pid,))
     for r in photos:
         _unlink(r["photo"])
@@ -92,7 +93,7 @@ def retention(now: float | None = None) -> dict:
     """Limpeza diária: eventos/correspondências vencidos, cadastros vencidos e limite de armazenamento."""
     now = now or time.time()
     s = ajustes.get()
-    out = {"correspondencias": 0, "eventos": 0, "cadastros": 0, "evidencias_limite": 0}
+    out = {"correspondencias": 0, "eventos": 0, "cadastros": 0, "evidencias_limite": 0, "capturas": capturas.retention(now)}
     for comp in db.query("SELECT id FROM companies"):
         days = retention_days(comp["id"])
         cut = now - days * 86400
@@ -182,6 +183,8 @@ def report(company_id: int | None) -> dict:
             "por_finalidade": [{"finalidade": k[0], "base_legal": k[1], "pessoas": v} for k, v in by_purpose.items()],
             "colecoes": colls, "correspondencias_30d": {r["status"]: r["n"] for r in matches},
             "operacoes_30d": {auditoria.ACTIONS.get(r["action"], r["action"]): r["n"] for r in audit}, "solicitacoes": reqs,
+            "capturas": db.one(f"SELECT COUNT(*) AS n FROM face_captures {where}", args)["n"],
+            "retencao_capturas_dias": capturas.retention_days(company_id or empresas.default_company_id()),
             "licenca": face_lic.usage(), "configuracao": _config_summary(),
             "retencao_eventos_dias": retention_days(company_id or empresas.default_company_id())}
 
@@ -221,6 +224,9 @@ def ripd(company_id: int | None, author: str) -> str:
         "- Dados tratados: imagem do rosto (foto de referência), assinatura facial (vetor numérico derivado da foto), "
         "nome ou código autorizado, categoria, finalidade e validade do cadastro; nas câmeras: foto do evento de "
         "correspondência, data/hora, câmera, similaridade e qualidade da imagem.",
+        "- Capturas: nas câmeras com a captura ligada, a foto do rosto e a assinatura facial de TODAS as pessoas que "
+        "passam, inclusive as não cadastradas, para conferência e comparação posterior por operador autorizado "
+        f"(guardadas agora: {r['capturas']}).",
         "- Dados NÃO tratados: idade, gênero, raça/etnia, emoção, religião, opinião política ou qualquer outro "
         "atributo sensível. O sistema não classifica pessoas por esses atributos.",
         "",
@@ -236,6 +242,7 @@ def ripd(company_id: int | None, author: str) -> str:
         "## 3. Retenção e eliminação",
         f"- Eventos e correspondências faciais: {r['retencao_eventos_dias']} dias "
         f"(limite do servidor: {cfg['retencao_correspondencias_dias']} dias).",
+        f"- Capturas de rosto: {r['retencao_capturas_dias']} dias; depois são apagadas automaticamente. Não vão no backup.",
         f"- Cadastros: {('vencem após ' + str(pol.get('retencao_cadastro_dias')) + ' dias') if pol.get('retencao_cadastro_dias') else 'sem prazo geral (definir por cadastro)'}.",
         f"- Limite de espaço das evidências: {cfg['limite_evidencias_mb']} MB.",
         "- Eliminação a pedido do titular: apaga fotos (sobrescritas), assinaturas e vínculos; opcionalmente as ocorrências.",

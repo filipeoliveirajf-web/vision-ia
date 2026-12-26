@@ -35,7 +35,7 @@ DEFAULT_CONFIG = {
     # fps: leituras de placa por segundo, no máximo (0 = acompanha a detecção, sem limite próprio)
     "lpr": {"enabled": False, "mode": "veiculos", "min_confidence": 0.6, "roi": None, "direction": "ambos", "fps": 2.0},
     # Vision Face (app/face): fps, modo, limiar, tamanho mínimo e coleções têm padrão no servidor
-    "face": {"enabled": False, "alert_unknown": False},
+    "face": {"enabled": False, "alert_unknown": False, "capture": True, "hd": True},
 }
 
 
@@ -303,7 +303,8 @@ class CameraAnalytics:
             # Só enfileira: o reconhecimento roda nos trabalhadores do Vision Face (nunca atrasa o vídeo)
             from .face.pipeline import pipeline as face_pipeline
 
-            face_pipeline.submit(self.camera_id, self.camera_name, frame, tracks, cfg["face"])
+            face_pipeline.submit(self.camera_id, self.camera_name, frame, tracks, cfg["face"],
+                                 hd_source=self.hd_source)
         # Identificação visual de veículos (marca, modelo, cor): só escolhe o melhor quadro; a inferência
         # roda em fila própria, fora do caminho do vídeo
         if mods["LPR"] and detected:

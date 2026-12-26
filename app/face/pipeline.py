@@ -9,6 +9,7 @@ Garantias:
 - cada câmera tem fila própria de no máximo N quadros; chegando mais, o mais antigo é descartado
   (backpressure) e quadros com mais de 3 s são descartados sem processar (descarte de atrasados);
 - uma câmera nunca é processada por dois trabalhadores ao mesmo tempo (sem tarefa duplicada);
+- captura: toda passagem deixa uma foto (a melhor), mesmo de quem não está no cadastro (capturas.py);
 - rastreamento: cada pessoa rastreada é identificada uma única vez por passagem; tentativas por pessoa
   são limitadas (não reprocessa o mesmo rosto quadro a quadro);
 - falha de banco: o evento fica numa fila de reenvio limitada e o processamento continua;
@@ -28,13 +29,18 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .. import db, events
-from . import ajustes, eventos
+from . import ajustes, capturas, eventos
 from . import licenca as face_lic
 from .servico import FaceUnavailable, service
 
 log = logging.getLogger("vms.face")
 LATE_S = 3.0
 TRACK_TTL = 30.0
+GONE_S = 4.0             # rosto fora da imagem há mais que isto: a passagem acabou
+CAPTURE_MERGE_S = 60.0   # a mesma pessoa na mesma câmera dentro deste tempo é a mesma captura
+CAPTURE_MERGE_MARGIN = 0.1  # exige mais que o limiar para juntar (na dúvida, guarda as duas fotos)
+CAPTURE_BETTER = 0.05    # quanto a nota precisa melhorar para trocar a foto
+CAPTURE_SWAPS = 4        # trocas de foto por passagem
 GREEN, YELLOW, GRAY, RED = (0, 200, 0), (0, 200, 255), (160, 160, 160), (0, 0, 255)
 
 
@@ -46,6 +52,15 @@ class TrackInfo:
     color: tuple = YELLOW
     last_seen: float = 0.0
     unknown_reported: bool = False
+    # captura desta passagem
+    cap_id: int | None = None
+    cap_score: float = 0.0
+    cap_swaps: int = 0
+    cap_wait: bool = False            # gravação da captura esperando o banco (não repete)
+    cap_low: dict | None = None       # melhor foto que ainda não serve para comparar
+    person_id: int | None = None
+    similarity: float | None = None
+    match_id: int | None = None
 
 
 @dataclass
@@ -69,6 +84,7 @@ class CamState:
     face_tracks: list = field(default_factory=list)
     next_face_id: int = 1
     recent_unknown: list = field(default_factory=list)
+    recent_caps: list = field(default_factory=list)   # [assinatura, id, última vez, nota, caixa]
     boxes: list = field(default_factory=list)
     last_submit: float = 0.0
     last_frame_ts: float = 0.0
@@ -122,7 +138,7 @@ class FacePipeline:
 
     # ------------------------------------------------------------------ entrada (thread da câmera)
     def submit(self, camera_id: int, name: str, frame: np.ndarray, tracks, face_cfg: dict | None,
-               company_id: int | None = None) -> bool:
+               company_id: int | None = None, hd_source=None) -> bool:
         cfg = ajustes.camera_cfg(face_cfg)
         if not cfg["enabled"]:
             return False
@@ -143,13 +159,20 @@ class FacePipeline:
             return False
         st.blocked = ""
         people = [(t.id, t.box.copy()) for t in tracks if t.label == "pessoa"] if cfg["mode"] == "pessoas" else None
+        # Rosto pequeno não compara: como na leitura de placas, usa o fluxo principal quando há alguém para ver
+        hd = None
+        if hd_source and cfg["hd"] and people != []:
+            try:
+                hd = hd_source()
+            except Exception:  # noqa: BLE001 - sem o fluxo principal, analisa a imagem normal
+                hd = None
         size = int(ajustes.get()["queue_per_camera"])
         with st.lock:
             if st.q.maxlen != size:
                 st.q = deque(st.q, maxlen=size)
             if len(st.q) == st.q.maxlen:
                 st.stats["dropped"] += 1
-            st.q.append((now, frame, people))
+            st.q.append((now, frame, people, hd))
             st.stats["received"] += 1
             schedule = not st.scheduled and not st.busy
             if schedule:
@@ -161,7 +184,11 @@ class FacePipeline:
 
     def _loop(self):
         while not self.stop_flag:
-            cid = self.ready.get()
+            try:
+                cid = self.ready.get(timeout=2)
+            except queue.Empty:
+                self._sweep()
+                continue
             if cid is None:
                 break
             st = self.states.get(cid)
@@ -186,13 +213,30 @@ class FacePipeline:
                 st.stats["errors"] += 1
                 log.warning("Vision Face câmera %s: %s", cid, st.last_error)
             finally:
-                with st.lock:
-                    st.busy = False
-                    again = bool(st.q) and not st.scheduled
-                    if again:
-                        st.scheduled = True
-                if again:
-                    self.ready.put(cid)
+                self._release(st)
+
+    def _release(self, st: CamState):
+        with st.lock:
+            st.busy = False
+            again = bool(st.q) and not st.scheduled
+            if again:
+                st.scheduled = True
+        if again:
+            self.ready.put(st.camera_id)
+
+    def _sweep(self):
+        """Cena parada não gera análise: fecha as passagens que terminaram (e grava a foto que faltava)."""
+        for st in list(self.states.values()):
+            with st.lock:
+                if st.busy or st.q or not st.tracks:
+                    continue
+                st.busy = True
+            try:
+                self._finish_tracks(st, time.time())
+            except Exception:  # noqa: BLE001
+                log.exception("Vision Face: fechamento das passagens da câmera %s", st.camera_id)
+            finally:
+                self._release(st)
 
     # ------------------------------------------------------------------ processamento
     def _collections(self, camera_id: int, company_id: int | None, cfg: dict) -> list[int] | None:
@@ -215,7 +259,8 @@ class FacePipeline:
     def invalidate_collections(self):
         self._coll_cache.clear()
 
-    def _regions(self, st: CamState, frame: np.ndarray, people, now: float):
+    def _regions(self, st: CamState, frame: np.ndarray, people, now: float, scale: np.ndarray):
+        """`frame` é a imagem usada (fluxo principal ou analisado); `scale` leva as caixas das pessoas até ela."""
         h, w = frame.shape[:2]
         if people is None:
             return [(None, frame, 0, 0)]
@@ -226,13 +271,15 @@ class FacePipeline:
             info.last_seen = now
             if info.resolved or info.attempts >= max_att:
                 continue
-            x1, y1, x2, y2 = box.astype(int)
+            x1, y1, x2, y2 = (box * scale).astype(int)
             bh = y2 - y1
             if bh < 60:
                 continue
             # O rosto fica na metade de cima da pessoa (mais rápido e preciso que no quadro inteiro)
-            cx1, cy1 = max(0, x1 - 10), max(0, y1 - 10)
-            crop = frame[cy1: min(h, y1 + bh // 2 + 10), cx1: min(w, x2 + 10)]
+            # (folga maior no fluxo principal: ele e o analisado não chegam exatamente no mesmo instante)
+            m = max(10, (x2 - x1) // 8) if scale[0] != 1 else 10
+            cx1, cy1 = max(0, x1 - m), max(0, y1 - m)
+            crop = frame[cy1: min(h, y1 + bh // 2 + m), cx1: min(w, x2 + m)]
             if crop.size:
                 out.append((("p", tid), crop, cx1, cy1))
         return out
@@ -255,7 +302,7 @@ class FacePipeline:
         best.box, best.last_seen = box, now
         return ("f", best.id)
 
-    def _process(self, st: CamState, ts: float, frame: np.ndarray, people):
+    def _process(self, st: CamState, ts: float, frame: np.ndarray, people, hd: np.ndarray | None = None):
         now = time.time()
         if now - ts > LATE_S:
             st.stats["late"] += 1
@@ -266,10 +313,16 @@ class FacePipeline:
         max_att = int(s["max_attempts"])
         identify = face_lic.feature_ok("IDENTIFICATION", st.company_id)
         boxes = []
-        for key, crop, ox, oy in self._regions(st, frame, people, now):
+        src = hd if hd is not None else frame
+        sx, sy = src.shape[1] / frame.shape[1], src.shape[0] / frame.shape[0]
+        scale = np.array([sx, sy, sx, sy], np.float32)
+        if hd is not None:
+            st.stats["hd"] += 1
+        for key, crop, ox, oy in self._regions(st, src, people, now, scale):
             analyses = service.analyze(crop, min_face_px=cfg["min_face_px"], embed=False, only_best=key is not None)
             for a in analyses:
-                fbox = a.face.box + np.array([ox, oy, ox, oy], np.float32)
+                sbox = a.face.box + np.array([ox, oy, ox, oy], np.float32)   # na imagem usada
+                fbox = sbox / scale                                          # na imagem analisada (tela)
                 k = key or self._face_key(st, fbox, now)
                 info = st.tracks.setdefault(k, TrackInfo())
                 info.last_seen = now
@@ -283,24 +336,110 @@ class FacePipeline:
                 if not a.quality.ok:
                     for r in a.quality.reasons:
                         st.rejected[r.split(" (")[0]] += 1
+                    self._capture_low(st, info, a, sbox, src, ts)
                     boxes.append((fbox, GRAY, "qualidade insuficiente"))
                     continue
                 st.stats["quality_ok"] += 1
                 if not identify:
+                    self._capture(st, info, a, None, sbox, src, ts)
                     boxes.append((fbox, YELLOW, "rosto"))
                     continue
                 emb = service.embed(a.aligned)
-                self._identify(st, k, info, a, emb, fbox, frame)
+                self._identify(st, k, info, a, emb, sbox, src)
+                self._capture(st, info, a, emb, sbox, src, ts)
                 boxes.append((fbox, info.color, info.label or "analisando"))
         st.boxes = [(now, b, c, t) for b, c, t in boxes]
-        for k in [k for k, v in st.tracks.items() if now - v.last_seen > TRACK_TTL]:
-            del st.tracks[k]
+        self._finish_tracks(st, now)
         st.face_tracks = [f for f in st.face_tracks if now - f.last_seen < 3]
         ms = (time.monotonic() - t0) * 1000
         st.lat.append(ms)
         st.done_ts.append(now)
         st.stats["analyzed"] += 1
         st.last_frame_ts = ts
+
+    # ------------------------------------------------------------------ foto de cada passagem
+    def _capture(self, st: CamState, info: TrackInfo, a, emb, box, frame, ts: float):
+        """Rosto com qualidade: grava a captura já na primeira vez e troca a foto se aparecer uma melhor."""
+        if not st.cfg["capture"] or info.cap_wait:
+            return
+        info.cap_low = None
+        score, model, ver = float(a.quality.score), service.model, service.model_version
+        if info.cap_id is None and emb is not None:
+            st.recent_caps = [c for c in st.recent_caps if ts - c[2] < CAPTURE_MERGE_S]
+            thr = ajustes.threshold(model) + CAPTURE_MERGE_MARGIN
+            hit = max((c for c in st.recent_caps if c[0] is not None), key=lambda c: float(c[0] @ emb), default=None)
+            if hit is not None and float(hit[0] @ emb) >= thr:
+                info.cap_id, info.cap_score = hit[1], hit[3]
+                self._write(st, lambda: capturas.seen_again(info.cap_id, ts), event=False)
+        new = info.cap_id is None
+        better = not new and score >= info.cap_score + CAPTURE_BETTER and info.cap_swaps < CAPTURE_SWAPS
+        if new or better:
+            jpeg = capturas.crop(frame, box)
+            if jpeg is None:
+                return
+            q = a.quality.as_dict()
+            if new:
+                def write():
+                    info.cap_id = capturas.create(ts, st.camera_id, st.company_id, jpeg, q, emb, model, ver,
+                                                  info.person_id, info.similarity, info.match_id)
+                    info.cap_wait = False
+                    if emb is not None:
+                        st.recent_caps.append([emb, info.cap_id, ts, score, box])
+                info.cap_wait = True
+                self._write(st, write, event=False)
+                st.stats["captures"] += 1
+            else:
+                info.cap_swaps += 1
+                cid = info.cap_id
+                self._write(st, lambda: capturas.improve(cid, ts, jpeg, q, emb, model, ver), event=False)
+            info.cap_score = score
+        if not new and info.person_id is not None and info.cap_id is not None:
+            self._write(st, lambda: capturas.identified(info.cap_id, info.person_id, info.similarity, info.match_id),
+                        event=False)
+        for c in st.recent_caps:
+            if c[1] == info.cap_id:
+                c[2], c[3], c[4] = ts, max(c[3], info.cap_score), box
+
+    @staticmethod
+    def _capture_low(st: CamState, info: TrackInfo, a, box, frame, ts: float):
+        """Rosto sem qualidade para comparar: guarda o melhor na memória; só vira captura se não vier outro."""
+        q = a.quality
+        limits = ajustes.get()["quality"]
+        if not st.cfg["capture"] or info.cap_id is not None or q.metrics["det_score"] < limits["min_det_score"] \
+                or q.metrics["face_px"] < 20 or (info.cap_low and info.cap_low["score"] >= q.score):
+            return
+        jpeg = capturas.crop(frame, box)
+        if jpeg:
+            info.cap_low = {"score": float(q.score), "jpeg": jpeg, "quality": q.as_dict(), "ts": ts, "box": box}
+
+    @staticmethod
+    def _same_passage(st: CamState, low: dict) -> bool:
+        """Foto ruim no mesmo lugar e momento de outra captura: é a mesma pessoa (virou o rosto, perdeu o rastro)."""
+        b = low["box"]
+        for c in st.recent_caps:
+            o, size = c[4], max(low["box"][2] - low["box"][0], c[4][2] - c[4][0])
+            if abs(low["ts"] - c[2]) < GONE_S and abs(b[0] + b[2] - o[0] - o[2]) < 1.5 * size \
+                    and abs(b[1] + b[3] - o[1] - o[3]) < 1.5 * size:
+                return True
+        return False
+
+    def _finish_tracks(self, st: CamState, now: float):
+        """Passagens encerradas: grava a melhor foto das que não tiveram nenhum quadro bom e esquece as antigas."""
+        for k, info in list(st.tracks.items()):
+            idle = now - info.last_seen
+            if idle > GONE_S and info.cap_low is not None:
+                low, info.cap_low = info.cap_low, None
+                if self._same_passage(st, low):
+                    continue
+
+                def write(low=low):
+                    cid = capturas.create(low["ts"], st.camera_id, st.company_id, low["jpeg"], low["quality"], None,
+                                          service.model, service.model_version)
+                    st.recent_caps.append([None, cid, low["ts"], low["score"], low["box"]])
+                self._write(st, write, event=False)
+                st.stats["captures"] += 1
+            if idle > TRACK_TTL:
+                del st.tracks[k]
 
     def _identify(self, st: CamState, key, info: TrackInfo, a, emb: np.ndarray, fbox, frame):
         s = ajustes.get()
@@ -331,9 +470,13 @@ class FacePipeline:
             info.color = RED if watch else GREEN
             info.label = f"{eventos.display_name(person)} ({best.similarity:.0%}?) — candidata"
             others = [{"person_id": c.person_id, "similarity": round(c.similarity, 3)} for c in cands]
-            self._write(st, lambda: eventos.create(
-                st.camera_id, st.company_id, "correspondencia", person, coll, best.similarity, thr, qd, others,
-                model, service.model_version, s["detector"], frame, fbox, emb))
+            info.person_id, info.similarity = person["id"], float(best.similarity)
+
+            def write():
+                info.match_id = eventos.create(
+                    st.camera_id, st.company_id, "correspondencia", person, coll, best.similarity, thr, qd, others,
+                    model, service.model_version, s["detector"], frame, fbox, emb)["match_id"]
+            self._write(st, write)
             st.stats["matches"] += 1
         elif st.cfg["alert_unknown"] and info.attempts >= 4 and not info.unknown_reported:
             info.unknown_reported = True
@@ -349,29 +492,30 @@ class FacePipeline:
                 service.model_version, s["detector"], frame, fbox, emb))
             st.stats["unknown"] += 1
 
-    def _write(self, st: CamState, fn):
+    def _write(self, st: CamState, fn, event: bool = True):
         try:
             fn()
-            st.last_event_ts = time.time()
+            if event:
+                st.last_event_ts = time.time()
         except Exception as e:  # noqa: BLE001 - banco indisponível/travado: guarda para reenviar
             self.db_errors += 1
             st.stats["db_errors"] += 1
-            self.pending.append((time.time(), st.camera_id, fn))
+            self.pending.append((time.time(), st.camera_id, fn, event))
             log.warning("Vision Face: evento guardado para reenvio (%s: %s)", type(e).__name__, str(e)[:200])
 
     def _flush_pending(self):
         for _ in range(len(self.pending)):
             try:
-                ts, cid, fn = self.pending.popleft()
+                ts, cid, fn, event = self.pending.popleft()
             except IndexError:
                 return
             try:
                 fn()
                 st = self.states.get(cid)
-                if st:
+                if st and event:
                     st.last_event_ts = time.time()
             except Exception:  # noqa: BLE001
-                self.pending.appendleft((ts, cid, fn))
+                self.pending.appendleft((ts, cid, fn, event))
                 return
 
     # ------------------------------------------------------------------ saída para a interface

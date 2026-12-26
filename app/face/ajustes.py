@@ -44,6 +44,8 @@ DEFAULTS: dict = {
     "match_retention_days": 90,     # correspondências e evidências (a política da empresa pode encurtar)
     "storage_limit_mb": 2048,       # espaço máximo das evidências faciais
     "store_match_templates": True,  # guarda a assinatura (cifrada) das correspondências para a busca forense
+    "capture_retention_days": 30,   # capturas de rosto (a política da empresa pode encurtar)
+    "capture_storage_mb": 2048,     # espaço máximo das capturas de rosto
     "unknown_dedup_s": 120,
     "alerts": {"popup": True, "priority_watchlist": "alta"},
 }
@@ -113,6 +115,10 @@ def validate(new: dict) -> dict:
         raise ValueError("Retenção entre 1 e 3650 dias")
     if not 64 <= int(s["storage_limit_mb"]) <= 1_000_000:
         raise ValueError("Limite de armazenamento inválido")
+    if not 1 <= int(s["capture_retention_days"]) <= 3650:
+        raise ValueError("Prazo das capturas entre 1 e 3650 dias")
+    if not 64 <= int(s["capture_storage_mb"]) <= 1_000_000:
+        raise ValueError("Limite de espaço das capturas inválido")
     s["gpu_devices"] = [int(x) for x in s["gpu_devices"]]
     return s
 
@@ -139,4 +145,6 @@ def camera_cfg(analytics_face: dict | None) -> dict:
         "min_face_px": int(f.get("min_face_px") or s["quality"]["min_face_px"]),
         "collections": [int(x) for x in (f.get("collections") or [])],
         "alert_unknown": bool(f.get("alert_unknown")),
+        "capture": bool(f.get("capture", True)),   # guarda a foto de cada passagem
+        "hd": bool(f.get("hd", True)),             # usa o fluxo principal (rosto maior)
     }

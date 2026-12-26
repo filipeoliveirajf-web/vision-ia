@@ -18,7 +18,8 @@ Licenciado junto com o **Vision LPR**; permissões `vehicles.view / review / rei
 | Capacidade para 64+ câmeras | Arquitetura preparada (filas, limites, descarte); **não foi medida em hardware real**. |
 
 ### Sobre modelos (VMMR)
-O **UFPR-VeSV** é só um *dataset* (26 marcas, 136 modelos, ~25 mil imagens), sem pesos prontos. Para ter marca/modelo
+O **UFPR-VeSV** é só um *dataset* (26 marcas, 136 modelos, ~25 mil imagens), sem pesos prontos e
+liberado só para pesquisa acadêmica: não serve para um modelo de uso comercial. Para ter marca/modelo
 é preciso treinar (ou licenciar) um classificador e empacotá-lo, respeitando a licença dos dados e dos pesos.
 O módulo foi feito para receber esse modelo e para a base poder crescer com novas versões.
 

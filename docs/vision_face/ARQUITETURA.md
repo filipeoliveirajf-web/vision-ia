@@ -30,9 +30,10 @@ flowchart LR
   Q --> W[trabalhador]
   W --> DET[detecção YuNet]
   DET --> QUA[qualidade]
-  QUA -->|reprovado| X[descarta]
+  QUA -->|reprovado| X[guarda só a melhor foto]
   QUA --> ALI[alinhamento 112x112]
   ALI --> EMB[assinatura SFace]
+  EMB --> CAP[captura<br/>melhor foto da passagem]
   EMB --> GAL[galeria 1:N<br/>empresa + coleções]
   GAL --> EV[evento candidato<br/>pendente]
   EV --> REV[revisão humana]
@@ -44,6 +45,11 @@ flowchart LR
   mesmo tempo (sem duplicidade) e uma câmera lenta não atrasa as outras.
 - **Rastros**: no modo *pessoas*, o rosto só é procurado dentro de pessoas rastreadas, com um número
   máximo de tentativas por pessoa; no modo *direto*, o quadro inteiro é analisado.
+- **Fluxo principal**: a pessoa é localizada na imagem analisada (normalmente a secundária) e o rosto é procurado no
+  mesmo lugar do fluxo principal, que tem mais pixels. Desligável por câmera; sem o fluxo principal, usa a imagem analisada.
+- **Captura**: cada passagem grava uma foto (`app/face/capturas.py`) já no primeiro quadro com qualidade e a troca se
+  aparecer uma melhor (até 4 vezes). Se nenhum quadro teve qualidade, a melhor foto é gravada quando a pessoa sai de
+  cena, marcada como *sem qualidade para comparar*. A mesma pessoa de volta em até 60 s conta na mesma captura.
 - **Falha de gravação**: se o banco recusar uma gravação, o evento fica numa fila de nova tentativa; se a
   correspondência não puder ser gravada, o evento é removido (sem órfãos nem duplicados).
 
@@ -62,6 +68,7 @@ mostra o erro no painel. Detalhes em [GUIA_GPU.md](GUIA_GPU.md).
 | `face_embeddings` | Assinaturas cifradas (`VFT…`) e foto de referência cifrada (`VFI…`) por modelo |
 | `face_collections`, `face_collection_members` | Coleções (listas) por empresa, com prioridade e alerta |
 | `face_matches` | Correspondências: câmera, similaridade, limiar, qualidade, candidatas, estado de revisão |
+| `face_captures` | Capturas: câmera, hora, foto (`data/face_capturas/`) e assinatura cifradas, pessoa sugerida, conferência |
 | `face_person_history` | Histórico do titular (cadastro, alteração, exportação, exclusão) |
 | `face_requests` | Pedidos do titular (acesso, correção, exclusão) com prazo |
 | `face_models` | Modelos próprios registrados (hash, licença declarada) |

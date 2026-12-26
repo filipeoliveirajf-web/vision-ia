@@ -1,5 +1,17 @@
 # Notas da versão
 
+## Próxima versão
+
+- **Capturas de rosto.** Toda câmera com reconhecimento facial passa a guardar a foto de cada pessoa que passa, cadastrada
+  ou não, como já acontece com as placas: uma foto por passagem, a mais nítida. Na aba *Reconhecimento Facial → Capturas* dá
+  para comparar a foto com o cadastro, procurar outras passagens da mesma pessoa, cadastrar a pessoa com a foto e abrir a
+  gravação do momento. A busca por foto também procura nas capturas.
+- **Atenção ao atualizar:** a captura vem **ligada** nas câmeras que já usam reconhecimento facial e guarda também
+  pessoas não cadastradas. As fotos ficam cifradas por 30 dias (ajustável) e não vão no backup. Para desligar: *Cercas e
+  analíticos → câmera*. Atualize o aviso do local e o RIPD.
+- **Rosto lido no fluxo principal** da câmera, em alta resolução. Usa mais processador; desligável por câmera.
+- **Correção**: a tela de modelos de veículos sugeria treinar com um conjunto de imagens restrito a pesquisa acadêmica.
+
 ## 2.0.2 — dezembro de 2026
 
 Menus, telas e documentação mais simples. Atualiza por cima da versão instalada; o banco de dados não muda.

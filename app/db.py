@@ -411,6 +411,32 @@ CREATE INDEX IF NOT EXISTS idx_fmatch_ts ON face_matches(ts);
 CREATE INDEX IF NOT EXISTS idx_fmatch_cam ON face_matches(camera_id, ts);
 CREATE INDEX IF NOT EXISTS idx_fmatch_person ON face_matches(person_id, ts);
 CREATE INDEX IF NOT EXISTS idx_fmatch_status ON face_matches(status, ts);
+-- 2.1: a foto de cada passagem nas câmeras com reconhecimento facial (app/face/capturas.py)
+CREATE TABLE IF NOT EXISTS face_captures (
+    id INTEGER PRIMARY KEY,
+    ts REAL NOT NULL,                      -- primeira vez vista nesta passagem
+    last_ts REAL NOT NULL,
+    seen INTEGER NOT NULL DEFAULT 1,       -- vezes que voltou a aparecer em seguida
+    camera_id INTEGER,
+    company_id INTEGER,
+    person_id INTEGER,                     -- candidata do cadastro (ou escolhida pelo operador)
+    match_id INTEGER,                      -- correspondência gerada na mesma passagem
+    similarity REAL,
+    comparable INTEGER NOT NULL DEFAULT 1, -- 0 = qualidade insuficiente para comparar
+    score REAL,
+    quality TEXT,
+    model TEXT NOT NULL,
+    model_version TEXT,
+    template BLOB,                         -- assinatura cifrada
+    photo TEXT NOT NULL,                   -- arquivo cifrado em face_capturas/
+    bytes INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT '',       -- '' / confirmado / descartado (decisão do operador)
+    operator TEXT,
+    reviewed_ts REAL
+);
+CREATE INDEX IF NOT EXISTS idx_fcap_ts ON face_captures(ts);
+CREATE INDEX IF NOT EXISTS idx_fcap_cam ON face_captures(camera_id, ts);
+CREATE INDEX IF NOT EXISTS idx_fcap_person ON face_captures(person_id, ts);
 CREATE TABLE IF NOT EXISTS face_person_history (
     id INTEGER PRIMARY KEY,
     person_id INTEGER NOT NULL,
@@ -708,7 +734,7 @@ def transaction():
 # Tabelas que guardam dados por câmera: o id de uma câmera apagada nunca pode voltar a ser usado,
 # senão a câmera nova "herdaria" gravações, eventos e marcadores da antiga (até de outra empresa).
 _CAMERA_DATA = ("recordings", "events", "markers", "camera_health", "counts", "atividade_ia", "plate_passages",
-                "vehicle_sightings", "face_matches")
+                "vehicle_sightings", "face_matches", "face_captures")
 
 
 def insert_camera(columns: tuple[str, ...], values: tuple) -> int:

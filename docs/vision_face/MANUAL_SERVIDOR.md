@@ -39,6 +39,14 @@ pip install -r requirements.txt
 | Trabalhadores | 0 (automático) | Aumente com GPU |
 | Retenção das ocorrências | 90 dias | A política da empresa pode encurtar |
 | Espaço máximo das evidências | 2048 MB | As mais antigas saem primeiro |
+| Guardar capturas de rosto por | 30 dias | A política da empresa pode encurtar |
+| Limite de espaço das capturas | 2048 MB | As mais antigas saem primeiro |
+
+**Capturas.** Por padrão, toda câmera com reconhecimento facial guarda a foto de quem passa, **inclusive de pessoas não
+cadastradas** (dado pessoal sensível: informe isso no aviso do local e no RIPD). Para desligar numa câmera: *Cercas e
+analíticos → câmera → Guardar a foto de todo rosto que passar*. A opção *Usar o fluxo principal* deixa o rosto maior e
+usa mais processador, porque o servidor decodifica também o vídeo em alta enquanto há gente na cena. As capturas não vão no
+backup, e a busca em vários servidores pela Central procura só nas ocorrências.
 
 ## 4. Modelos
 

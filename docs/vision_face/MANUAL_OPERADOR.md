@@ -11,11 +11,26 @@ seu perfil.
 | Aba | O que faz |
 |---|---|
 | Dashboard | Ocorrências do dia, pendentes de revisão, câmeras ativas, backend e latência |
+| Capturas | A foto de cada rosto que passou nas câmeras, cadastrado ou não |
 | Monitoramento | Vídeo ao vivo das câmeras com reconhecimento e a lista de ocorrências chegando em tempo real |
 | Revisão | Fila de ocorrências pendentes para conferir (permissão `face.validate`) |
 | Histórico | Todas as ocorrências com filtros (dia, câmera, situação, pessoa) |
 | Pessoas / Coleções | Cadastros (veja o [manual de cadastro](MANUAL_CADASTRO.md)) |
 | Verificação e busca | 1:1, 1:N e busca forense (com justificativa obrigatória) |
+
+## Capturas
+
+Como no registro de placas, toda pessoa que passa por uma câmera com reconhecimento facial deixa **uma foto por
+passagem** (a mais nítida), mesmo sem cadastro. Filtre por dia, câmera e tipo e clique numa foto para:
+
+- **Comparar com o cadastro**: mostra as pessoas cadastradas mais parecidas, com a similaridade. *É esta pessoa* registra
+  a sua conferência (permissão `face.validate`);
+- **Procurar outras passagens**: mostra outras capturas parecidas, em todas as câmeras que você pode ver;
+- **Cadastrar pessoa** com aquela foto (permissão `face.manage`);
+- **Ver gravação deste momento** ou **Excluir captura**.
+
+As duas buscas pedem uma justificativa, que vai para a auditoria. *Sem qualidade para comparar* quer dizer que o rosto
+passou pequeno, borrado, de lado ou coberto: a foto fica guardada só para conferência visual.
 
 ## Conferir uma ocorrência
 
@@ -43,7 +58,7 @@ Escreva uma observação sempre que possível. Tudo fica registrado em auditoria
 - **Verificação 1:1**: compara uma foto com um cadastro específico. Responde *compatível* ou *não
   compatível* com a similaridade. Motivo obrigatório.
 - **Identificação 1:N**: procura a foto em todo o cadastro (ou em coleções) e mostra as candidatas.
-- **Busca forense**: procura a foto nas ocorrências guardadas, por período e câmera.
+- **Busca forense**: procura a foto nas ocorrências e capturas guardadas, por período e câmera.
 
 A foto precisa passar na avaliação de qualidade; se for recusada, o motivo aparece (ex.: rosto
 pequeno, borrado, de perfil ou coberto). Cada busca é registrada com a justificativa.

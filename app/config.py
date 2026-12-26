@@ -55,6 +55,7 @@ DB_PATH = DATA_DIR / "vms.db"
 RECORDINGS_DIR = DATA_DIR / "recordings"
 SNAPSHOTS_DIR = DATA_DIR / "snapshots"
 FACES_DIR = DATA_DIR / "faces"
+FACE_CAPTURES_DIR = DATA_DIR / "face_capturas"   # fotos das passagens (cifradas; fora do backup)
 LOGS_DIR = DATA_DIR / "logs"
 
 # Servidor web
@@ -145,7 +146,7 @@ PLATE_COUNTRY = os.environ.get("VMS_PLATE_COUNTRY", "BR")
 ADMIN_USER = os.environ.get("VMS_ADMIN_USER", "admin")
 ADMIN_PASSWORD = os.environ.get("VMS_ADMIN_PASSWORD", "")
 
-for d in (DATA_DIR, RECORDINGS_DIR, SNAPSHOTS_DIR, FACES_DIR, LOGS_DIR):
+for d in (DATA_DIR, RECORDINGS_DIR, SNAPSHOTS_DIR, FACES_DIR, FACE_CAPTURES_DIR, LOGS_DIR):
     d.mkdir(parents=True, exist_ok=True)
 
 

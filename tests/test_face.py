@@ -618,3 +618,240 @@ def test_23_fila_limitada_descarta_atrasados_sem_duplicidade_e_32_cameras(face, 
     assert p.camera_status(10_001)["status"] == "sem_imagem"
     print(f"\n32 câmeras: {sent} quadros enviados, {tot} analisados, {dropped} descartados, "
           f"P50 {s['lat_p50']} ms, P95 {s['lat_p95']} ms, P99 {s['lat_p99']} ms, backend {service.choice.backend}")
+
+
+# ====================================================================== 24 capturas (a foto de cada passagem)
+CAP = {"enabled": True, "mode": "direto", "fps": 25}
+
+
+def _run(p, cam, frames, cfg=None, people=None, hd=None):
+    """Passa os quadros pelo pipeline sem depender do relógio dos trabalhadores."""
+    from app import events
+    from app.face import ajustes, pipeline as pl
+    from app.face.servico import service
+
+    service.ensure()
+    st = p.states.setdefault(cam, pl.CamState(cam))
+    st.cfg = ajustes.camera_cfg({**CAP, **(cfg or {})})
+    st.company_id = events.camera_company(cam)
+    for f in frames:
+        p._process(st, time.time(), f, people, hd)
+    return st
+
+
+def _caps(cam):
+    from app import db
+
+    return db.query("SELECT * FROM face_captures WHERE camera_id = ? ORDER BY id", (cam,))
+
+
+@pytest.fixture
+def cams(face):
+    """Câmeras cadastradas para as capturas deste teste (apagadas no fim, com as fotos)."""
+    from app import db
+    from app.face import capturas, lgpd
+
+    for r in db.query("SELECT id FROM persons"):       # cadastros dos testes anteriores seriam reconhecidos
+        lgpd.delete_person(r["id"])
+    comp = db.one("SELECT id FROM companies ORDER BY id LIMIT 1")["id"]
+    ids = [db.insert_camera(("name", "main_url", "enabled", "company_id", "created_at"),
+                            (f"Captura {i}", "rtsp://127.0.0.1/x", 0, comp, time.time()))
+           for i in range(2)]
+    yield ids
+    for c in ids:
+        capturas.delete("camera_id = ?", (c,))
+        db.execute("DELETE FROM cameras WHERE id = ?", (c,))
+
+
+@needs_models
+@needs_video
+def test_24_toda_passagem_deixa_uma_foto_cifrada(face, cams):
+    from app import config
+    from app.face import cripto
+    from app.face.pipeline import FacePipeline
+
+    p = FacePipeline()
+    _run(p, cams[0], [frame(SAME_A + i * 0.1) for i in range(6)])        # ninguém cadastrado, sem alerta ligado
+    rows = _caps(cams[0])
+    assert len(rows) == 1, "uma passagem tem de virar uma captura só"
+    c = rows[0]
+    assert c["comparable"] == 1 and c["person_id"] is None
+    raw = (config.FACE_CAPTURES_DIR / c["photo"]).read_bytes()
+    assert raw[:3] == b"VFI" and c["bytes"] == len(raw)
+    assert cripto.open_template(c["template"], c["model"]).shape == (128,)
+    files = list((config.FACE_CAPTURES_DIR).rglob(f"{cams[0]}_*.vfi"))
+    assert len(files) == 1, "a foto trocada por outra melhor precisa ser apagada"
+    # quadro com duas outras pessoas: uma captura de cada; desligada: nenhuma
+    _run(p, cams[0], [frame(OTHER)])
+    assert len(_caps(cams[0])) == 3
+    _run(FacePipeline(), cams[1], [frame(SAME_A)], {"capture": False})
+    assert _caps(cams[1]) == []
+    # tela: lista, foto e filtros
+    r = face.get(f"/api/face/captures?camera={cams[0]}").json()
+    assert r["total"] == 3 and "template" not in r["rows"][0] and "photo" not in r["rows"][0]
+    img = face.get(f"/api/face/captures/{c['id']}/photo")
+    assert img.status_code == 200 and img.content[:2] == b"\xff\xd8"
+    assert face.get(f"/api/face/captures?camera={cams[0]}&kind=sem_cadastro").json()["total"] == 3
+    assert face.get(f"/api/face/captures?camera={cams[0]}&kind=reconhecidas").json()["total"] == 0
+
+
+@needs_models
+@needs_video
+def test_25_rosto_ruim_so_vira_captura_se_nao_vier_outro(face, cams, monkeypatch):
+    from app.face import ajustes
+    from app.face.pipeline import FacePipeline
+
+    s = ajustes.get()
+    hard = {**s, "quality": {**s["quality"], "min_sharpness": 1e9}}
+    p = FacePipeline()
+    with monkeypatch.context() as m:
+        m.setattr(ajustes, "get", lambda force=False: hard)
+        st = _run(p, cams[0], [frame(SAME_A), frame(SAME_A + 0.1)])
+        assert _caps(cams[0]) == []                                      # espera um quadro melhor
+        for t in st.tracks.values():
+            t.last_seen -= 10
+        p._sweep()                                                        # cena parada: fecha a passagem
+    rows = _caps(cams[0])
+    assert len(rows) == 1 and rows[0]["comparable"] == 0 and rows[0]["template"] is None
+    cid = rows[0]["id"]
+    assert face.post(f"/api/face/captures/{cid}/compare", json={"reason": "teste automatizado"}).status_code == 400
+    # com um quadro bom na mesma passagem, a foto ruim é descartada
+    with monkeypatch.context() as m:
+        m.setattr(ajustes, "get", lambda force=False: hard)
+        st = _run(p, cams[1], [frame(SAME_A)])
+    _run(p, cams[1], [frame(SAME_A + 0.1)])
+    for t in st.tracks.values():
+        t.last_seen -= 10
+    p._sweep()
+    assert [r["comparable"] for r in _caps(cams[1])] == [1]
+
+
+@needs_models
+@needs_video
+def test_26_comparar_cadastrar_e_achar_outras_passagens(face, cams):
+    from app import db
+    from app.face.pipeline import FacePipeline
+
+    p = FacePipeline()
+    _run(p, cams[0], [frame(SAME_A)])
+    _run(p, cams[1], [frame(SAME_B)])
+    _run(p, cams[1], [frame(OTHER)])
+    a, b, other = _caps(cams[0])[0]["id"], _caps(cams[1])[0]["id"], _caps(cams[1])[1]["id"]
+    body = {"reason": "Conferência do teste automatizado"}
+    assert face.post(f"/api/face/captures/{a}/similar", json={"reason": "curto"}).status_code == 400
+    r = face.post(f"/api/face/captures/{a}/similar", json=body).json()
+    ids = [x["id"] for x in r["results"] if x["above_threshold"]]
+    assert b in ids and a not in ids and other not in ids
+    # cadastra pela captura e a outra passagem passa a ter candidata no cadastro
+    r = face.post(f"/api/face/captures/{a}/person", data={"name": "Pessoa da captura"})
+    assert r.status_code == 200, r.text
+    pid = r.json()["id"]
+    assert face.get(f"/api/face/captures/{a}").json()["status"] == "confirmado"
+    r = face.post(f"/api/face/captures/{b}/compare", json=body).json()
+    assert r["candidates"][0]["person_id"] == pid and r["candidates"][0]["above_threshold"]
+    r = face.post(f"/api/face/captures/{b}/review", json={"person_id": pid})
+    assert r.status_code == 200 and r.json()["person"] == "Pessoa da captura" and r.json()["operator"] == "admin"
+    r = face.post(f"/api/face/captures/{b}/review", json={"person_id": None}).json()
+    assert r["status"] == "descartado" and r["person"] is None
+    assert face.get(f"/api/face/captures?camera={cams[1]}&kind=sem_cadastro").json()["total"] == 3
+    # já cadastrada: a passagem seguinte nasce com a pessoa sugerida e a ocorrência ligada
+    db.execute("DELETE FROM face_captures WHERE id = ?", (b,))
+    _run(FacePipeline(), cams[1], [frame(SAME_B)])
+    c = _caps(cams[1])[-1]
+    assert c["person_id"] == pid and c["match_id"] and c["similarity"] > 0.3
+    assert face.get(f"/api/face/captures?camera={cams[1]}&kind=reconhecidas").json()["total"] == 1
+    # busca por foto enviada também procura nas capturas
+    r = face.post("/api/face/forensics", data=body, files={"photo": ("x.jpg", jpg(frame(SAME_A)), "image/jpeg")}).json()
+    assert c["id"] in [x["id"] for x in r["captures"]]
+    # eliminação do cadastro tira o vínculo e a assinatura
+    assert face.delete(f"/api/persons/{pid}").status_code == 200
+    c = db.one("SELECT person_id, template FROM face_captures WHERE id = ?", (c["id"],))
+    assert c["person_id"] is None and c["template"] is None
+
+
+@needs_models
+@needs_video
+def test_27_prazo_espaco_e_chave_das_capturas(face, cams):
+    from app import api_operacao, config, db
+    from app.face import ajustes, capturas
+    from app.face.pipeline import FacePipeline
+
+    p = FacePipeline()
+    _run(p, cams[0], [frame(SAME_A)])
+    _run(FacePipeline(), cams[0], [frame(SAME_B)])
+    old, new = _caps(cams[0])
+    assert face.post("/api/face/keys/rotate").json()["capturas"] >= 2
+    assert face.get(f"/api/face/captures/{new['id']}/photo").content[:2] == b"\xff\xd8"
+    db.execute("UPDATE face_captures SET ts = ts - 31 * 86400, company_id = NULL WHERE id = ?", (old["id"],))
+    capturas.retention(time.time())
+    assert [r["id"] for r in _caps(cams[0])] == [new["id"]]
+    assert not (config.FACE_CAPTURES_DIR / old["photo"]).exists()
+    # foto sem registro (backup restaurado) sai com o dia vencido; o backup não leva os registros
+    orphan = config.FACE_CAPTURES_DIR / "20200101" / "1_1_aa.vfi"
+    orphan.parent.mkdir()
+    orphan.write_bytes(b"VFI1")
+    capturas.retention(time.time())
+    assert not orphan.parent.exists() and len(_caps(cams[0])) == 1
+    b = api_operacao.make_backup("capturas", keep=50)
+    with zipfile.ZipFile(api_operacao.BACKUP_DIR / b["name"]) as z:
+        assert json.loads(z.read("backup.json"))["tabelas"]["face_captures"] == 0
+    s = ajustes.get()
+    try:
+        ajustes.save({**s, "capture_storage_mb": 64})
+        db.execute("UPDATE face_captures SET bytes = ? WHERE id = ?", (65 * 1048576, new["id"]))
+        assert capturas.enforce_storage() >= 1
+        assert _caps(cams[0]) == [] and not (config.FACE_CAPTURES_DIR / new["photo"]).exists()
+    finally:
+        ajustes.save(s)
+
+
+@needs_models
+@needs_video
+def test_28_foto_vem_do_fluxo_principal(face, cams):
+    """A análise roda na imagem menor; o rosto é recortado e comparado na imagem em alta resolução."""
+    from app.face.pipeline import FacePipeline
+
+    big = cv2.resize(frame(SAME_A), None, fx=2.5, fy=2.5, interpolation=cv2.INTER_CUBIC)
+    small = cv2.resize(frame(SAME_A), (384, 216))
+    _run(FacePipeline(), cams[0], [small], {"min_face_px": 24})
+    p = FacePipeline()
+    st = _run(p, cams[1], [small], {"min_face_px": 24}, hd=big)
+    q = [json.loads(_caps(c)[0]["quality"])["face_px"] for c in cams]
+    assert q[1] > q[0] * 3, q
+    box = st.boxes[0][1]
+    assert box[2] <= 384 and box[3] <= 216                               # na tela, na escala da imagem analisada
+    # modo "pessoas": a região da pessoa também é levada para a imagem grande
+    p2 = FacePipeline()
+    whole = np.array([box[0] - 30, box[1] - 15, box[2] + 30, 216], np.float32)
+    _run(p2, cams[1], [small], {"mode": "pessoas"}, people=[(1, whole)], hd=big)
+    assert json.loads(_caps(cams[1])[-1]["quality"])["face_px"] > q[0] * 3
+
+
+@needs_models
+@needs_video
+def test_29_capturas_respeitam_camera_e_permissao(face, cams):
+    from app.face.pipeline import FacePipeline
+
+    for c in cams:
+        _run(FacePipeline(), c, [frame(SAME_A)])
+    seen, hidden = (_caps(c)[0]["id"] for c in cams)
+    new_user(face, "cap_leitura", "leitura", PW, scope={"cameras": [cams[0]]})
+    new_user(face, "cap_operador", "operador", PW, scope={"cameras": [cams[0]]})
+    body = {"reason": "Conferência do teste automatizado"}
+    try:
+        login(face, "cap_operador", PW)
+        r = face.get("/api/face/captures")
+        assert r.status_code == 200 and {x["camera_id"] for x in r.json()["rows"]} == {cams[0]}
+        assert face.get(f"/api/face/captures/{seen}/photo").status_code == 200
+        r = face.post(f"/api/face/captures/{seen}/similar", json=body)
+        assert r.status_code == 200 and hidden not in [x["id"] for x in r.json()["results"]]
+        for path in ("", "/photo"):
+            assert face.get(f"/api/face/captures/{hidden}{path}").status_code == 404
+        assert face.post(f"/api/face/captures/{hidden}/compare", json=body).status_code == 404
+        login(face, "cap_leitura", PW)
+        assert face.post(f"/api/face/captures/{seen}/compare", json=body).status_code == 403
+        assert face.delete(f"/api/face/captures/{seen}").status_code == 403
+    finally:
+        login(face, *ADMIN)
+    assert face.delete(f"/api/face/captures/{seen}").status_code == 200
+    assert face.get(f"/api/face/captures/{seen}").status_code == 404

@@ -24,7 +24,7 @@ from pydantic import BaseModel
 
 from .. import auditoria, config, db, empresas
 from ..acesso import need, need_any
-from . import ajustes, cripto, eventos, hardware, lgpd, modelos
+from . import ajustes, capturas, cripto, eventos, hardware, lgpd, modelos
 from . import licenca as face_lic
 from .pipeline import pipeline
 from .servico import FaceUnavailable, service
@@ -82,7 +82,8 @@ def face_status(ctx=need("face.view")):
     cs_, ca_ = ctx.company_sql()
     persons = db.one("SELECT COUNT(*) AS n FROM persons WHERE COALESCE(status,'ativo') = 'ativo'" + cs_, tuple(ca_))["n"]
     vm = psutil.virtual_memory()
-    out = {"cameras_enabled": len(enabled), "cameras_online": online, "cameras_offline": len(enabled) - online,
+    caps = db.one("SELECT COUNT(*) AS n FROM face_captures WHERE ts >= ?" + ms_, (day, *ma_))["n"]
+    out = {"captures_today": caps, "cameras_enabled": len(enabled), "cameras_online": online, "cameras_offline": len(enabled) - online,
            "persons": persons, "events_today": sum(cnt.values()), "pending": pend,
            "reviewed_today": sum(v for k, v in cnt.items() if k not in ("pendente", "em_analise")),
            "by_status_today": cnt, "pipeline": pipeline.summary(), "service": service.status(),
@@ -284,7 +285,7 @@ def _reencrypt_all() -> dict:
         tmp.write_bytes(cripto.seal_image(cripto.open_image(blob)))
         tmp.replace(f)
         n_p += 1
-    return {"templates": n_t, "correspondencias": n_m, "fotos": n_p}
+    return {"templates": n_t, "correspondencias": n_m, "fotos": n_p, "capturas": capturas.reencrypt()}
 
 
 @router.post("/api/face/keys/rotate")
@@ -573,11 +574,19 @@ async def person_from_event(eid: int, name: str = Form(...), list: str = Form("c
     img = cv2.imread(str(config.SNAPSHOTS_DIR / e["snapshot"]))
     if img is None:
         raise HTTPException(404, "Foto do evento indisponível")
+    p = await _person_from_image(ctx, img, company, pol, name, list, purpose, f"evento {eid}")
+    auditoria.log_action(ctx, "pessoa_criada", name, {"id": p["id"], "evento": eid})
+    return p
+
+
+async def _person_from_image(ctx, img: np.ndarray, company: int, pol: dict, name: str, list_: str, purpose: str,
+                             origin: str) -> dict:
+    """Cadastra uma pessoa com uma foto escolhida pelo operador (evento ou captura)."""
     now = time.time()
     days = int(pol.get("retencao_cadastro_dias") or 0)
     pid = db.execute("INSERT INTO persons (name, list, notes, created_at, company_id, legal_basis, purpose, status, "
                      "created_by, responsible, updated_at, expires_at) VALUES (?,?,?,?,?,?,?, 'ativo', ?, ?, ?, ?)",
-                     (name, list, f"Cadastrado a partir do evento {eid}", now, company, pol.get("base_legal"),
+                     (name, list_, f"Cadastrado a partir de: {origin}", now, company, pol.get("base_legal"),
                       purpose or pol.get("finalidade"), ctx.username, ctx.username, now,
                       now + days * 86400 if days else None))
     try:
@@ -585,8 +594,7 @@ async def person_from_event(eid: int, name: str = Form(...), list: str = Form("c
     except HTTPException:
         db.execute("DELETE FROM persons WHERE id = ?", (pid,))
         raise
-    lgpd.history(pid, company, ctx.username, "criado", {"origem": f"evento {eid}"})
-    auditoria.log_action(ctx, "pessoa_criada", name, {"id": pid, "evento": eid})
+    lgpd.history(pid, company, ctx.username, "criado", {"origem": origin})
     service.reload_gallery()
     return _person_out(db.one("SELECT * FROM persons WHERE id = ?", (pid,)))
 
@@ -673,6 +681,15 @@ def person_export(pid: int, ctx=need("face.manage")):
         z.writestr("ocorrencias.json", json.dumps(
             [{**o, "hora": datetime.fromtimestamp(o["ts"]).strftime("%d/%m/%Y %H:%M:%S"),
               "camera": names.get(o["camera_id"])} for o in occ], ensure_ascii=False, indent=2, default=str))
+        caps = db.query("SELECT id, ts, last_ts, camera_id, similarity, status, photo FROM face_captures "
+                        "WHERE person_id = ? AND status != 'descartado' ORDER BY ts", (pid,))
+        z.writestr("capturas.json", json.dumps(
+            [{**{k: v for k, v in c.items() if k != "photo"},
+              "hora": datetime.fromtimestamp(c["ts"]).strftime("%d/%m/%Y %H:%M:%S"),
+              "camera": names.get(c["camera_id"])} for c in caps], ensure_ascii=False, indent=2, default=str))
+        for c in caps:
+            if data := capturas.read_photo(c["photo"]):
+                z.writestr(f"capturas/{c['id']}.jpg", data)
         z.writestr("LEIA-ME.txt", "Exportação de dados pessoais do titular gerada pelo Vision IA.\r\n"
                                   "A assinatura facial (vetor numérico) não é exportada: ela só tem uso dentro do sistema.\r\n"
                                   f"Gerado em {datetime.now():%d/%m/%Y %H:%M} por {ctx.username}.\r\n")
@@ -972,11 +989,248 @@ async def face_forensics(photo: UploadFile = File(...), reason: str = Form(...),
     a, emb = await asyncio.to_thread(_probe, svc, _decode(await photo.read()))
     thr = ajustes.threshold()
     rows, out = await asyncio.to_thread(buscar_no_historico, ctx, svc.model, emb, start, end, camera)
-    auditoria.log_action(ctx, "face_busca_forense", "histórico", {"motivo": reason[:300], "analisados": len(rows),
-                                                                  "resultados": len(out), "inicio": start, "fim": end,
-                                                                  "camera": camera})
-    return {"threshold": thr, "searched": len(rows), "results": out, "quality": a.quality.as_dict(),
+    n_caps, caps = await asyncio.to_thread(buscar_nas_capturas, ctx, svc.model, emb, start, end, camera)
+    auditoria.log_action(ctx, "face_busca_forense", "histórico", {
+        "motivo": reason[:300], "analisados": len(rows), "resultados": len(out), "capturas_analisadas": n_caps,
+        "capturas_encontradas": len(caps), "inicio": start, "fim": end, "camera": camera})
+    return {"threshold": thr, "searched": len(rows), "results": out, "captures_searched": n_caps, "captures": caps, "quality": a.quality.as_dict(),
             "note": "Resultados por similaridade; confirme cada um pela evidência antes de qualquer conclusão."}
+
+
+# ====================================================================== capturas (a foto de cada passagem)
+def _capture(ctx, cid: int) -> dict:
+    s_, a_ = ctx.camera_sql()
+    cs_, ca_ = ctx.company_sql()
+    c = db.one("SELECT * FROM face_captures WHERE id = ?" + s_ + cs_, (cid, *a_, *ca_))
+    if not c:
+        raise HTTPException(404, "Captura não encontrada")
+    return c
+
+
+def _captures_out(rows: list[dict]) -> list[dict]:
+    names = _cam_names()
+    ids = sorted({r["person_id"] for r in rows if r["person_id"]})
+    mids = sorted({r["match_id"] for r in rows if r["match_id"]})
+    persons = {p["id"]: p for p in db.query(
+        f"SELECT id, name, code, list FROM persons WHERE id IN ({','.join('?' * len(ids)) or 'NULL'})", tuple(ids))}
+    reviews = {m["id"]: m["status"] for m in db.query(
+        f"SELECT id, status FROM face_matches WHERE id IN ({','.join('?' * len(mids)) or 'NULL'})", tuple(mids))}
+    out = []
+    for r in rows:
+        r = {k: v for k, v in r.items() if k not in ("template", "photo", "bytes")}
+        r["quality"] = json.loads(r["quality"] or "{}")
+        r["camera"] = names.get(r["camera_id"], "")
+        # a conclusão da revisão da ocorrência vale para a captura da mesma passagem
+        r["status"] = r["status"] or {"confirmado": "confirmado", "nao_correspondente": "descartado"}.get(
+            reviews.get(r["match_id"]), "")
+        p = persons.get(r["person_id"]) if r["status"] != "descartado" else None
+        r["person"], r["person_list"] = (eventos.display_name(p), p["list"]) if p else (None, None)
+        r["status_name"] = capturas.STATUSES[r["status"]]
+        out.append(r)
+    return out
+
+
+_CAPTURE_REJECTED = ("(status = 'descartado' OR (status = '' AND COALESCE(match_id, -1) IN "
+                     "(SELECT id FROM face_matches WHERE status = 'nao_correspondente')))")
+_CAPTURE_KINDS = {"reconhecidas": f" AND person_id IS NOT NULL AND NOT {_CAPTURE_REJECTED}",
+                  "sem_cadastro": f" AND comparable = 1 AND (person_id IS NULL OR {_CAPTURE_REJECTED})",
+                  "baixa_qualidade": " AND comparable = 0"}
+
+
+@router.get("/api/face/captures")
+def captures_list(start: str = "", end: str = "", camera: int | None = None, person: int | None = None, kind: str = "",
+                  limit: int = 60, offset: int = 0, quiet: bool = False, ctx=need("face.view")):
+    s_, a_ = ctx.camera_sql()
+    cs_, ca_ = ctx.company_sql()
+    where, args = "WHERE 1=1" + s_ + cs_ + _CAPTURE_KINDS.get(kind, ""), [*a_, *ca_]
+    if start:
+        where += " AND ts >= ?"
+        args.append(_day(start))
+    if end:
+        where += " AND ts < ?"
+        args.append(_day(end) + 86400)
+    if camera:
+        where += " AND camera_id = ?"
+        args.append(camera)
+    if person:
+        where += " AND person_id = ?"
+        args.append(person)
+    total = db.one(f"SELECT COUNT(*) AS n FROM face_captures {where}", tuple(args))["n"]
+    rows = db.query(f"SELECT * FROM face_captures {where} ORDER BY ts DESC LIMIT ? OFFSET ?",
+                    (*args, max(1, min(limit, 200)), max(0, offset)))
+    if not quiet:       # quiet: a tela aberta se atualizando sozinha (a consulta já foi registrada)
+        auditoria.log_action(ctx, "face_consulta", "capturas", {"filtro": {
+            "inicio": start, "fim": end, "camera": camera, "pessoa": person, "tipo": kind}, "itens": len(rows)})
+    return {"total": total, "rows": _captures_out(rows), "retention_days": capturas.retention_days(
+        ctx.company_id or empresas.default_company_id())}
+
+
+@router.get("/api/face/captures/{cid}")
+def capture_get(cid: int, ctx=need("face.view")):
+    c = _capture(ctx, cid)
+    auditoria.log_action(ctx, "face_captura_vista", f"captura {cid}")
+    return _captures_out([c])[0]
+
+
+@router.get("/api/face/captures/{cid}/photo")
+def capture_photo(cid: int, ctx=need("face.view")):
+    data = capturas.read_photo(_capture(ctx, cid)["photo"])
+    if not data:
+        raise HTTPException(404, "Foto da captura indisponível")
+    return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
+
+
+def _capture_image(c: dict) -> np.ndarray:
+    data = capturas.read_photo(c["photo"])
+    if not data:
+        raise HTTPException(404, "Foto da captura indisponível")
+    return _decode(data)
+
+
+def _capture_embedding(svc, c: dict) -> np.ndarray:
+    """Assinatura guardada na captura; sem ela (ou de outro modelo), calcula pela foto."""
+    if not c["comparable"]:
+        raise HTTPException(400, "A qualidade desta foto não permite comparar")
+    if c["template"] and c["model"] == svc.model:
+        try:
+            return cripto.open_template(c["template"], c["model"])
+        except cripto.CryptoError:
+            pass
+    return _probe(svc, _capture_image(c))[1]
+
+
+class CaptureSearchIn(BaseModel):
+    reason: str
+    start: str = ""
+    end: str = ""
+    camera: int | None = None
+
+
+def _reason(text: str) -> str:
+    if len(text.strip()) < 10:
+        raise HTTPException(400, "Informe a justificativa da busca (mínimo 10 caracteres)")
+    return text.strip()[:300]
+
+
+@router.post("/api/face/captures/{cid}/compare")
+def capture_compare(cid: int, body: CaptureSearchIn, ctx=need("face.forensics")):
+    """Compara a captura com as fotos do cadastro (1:N) e devolve as pessoas mais parecidas."""
+    reason = _reason(body.reason)
+    c = _capture(ctx, cid)
+    svc = _svc()
+    emb = _capture_embedding(svc, c)
+    cands = svc.gallery().identify(emb, c["company_id"] or ctx.company_id, None, k=5)
+    thr = ajustes.threshold()
+    persons = {p["id"]: p for p in db.query(
+        f"SELECT id, name, code, list FROM persons WHERE id IN ({','.join('?' * len(cands)) or 'NULL'})",
+        tuple(x.person_id for x in cands))}
+    out = [{"person_id": x.person_id, "person": eventos.display_name(persons.get(x.person_id)),
+            "list": (persons.get(x.person_id) or {}).get("list"), "similarity": round(float(x.similarity), 4),
+            "above_threshold": bool(x.similarity >= thr), "photo": x.template_id} for x in cands]
+    auditoria.log_action(ctx, "face_captura_comparada", f"captura {cid}", {
+        "motivo": reason, "candidatas": len(out), "acima_do_limiar": sum(o["above_threshold"] for o in out)})
+    return {"threshold": thr, "candidates": out, "no_match": not any(o["above_threshold"] for o in out)}
+
+
+def buscar_nas_capturas(ctx, model: str, emb, start: str = "", end: str = "", camera: int | None = None,
+                        ignore: int | None = None, limite: int = 100) -> tuple[int, list[dict]]:
+    """Capturas parecidas com o rosto, nas câmeras que o usuário pode ver. Devolve (analisadas, resultados)."""
+    s_, a_ = ctx.camera_sql()
+    cs_, ca_ = ctx.company_sql()
+    where, args = "WHERE template IS NOT NULL AND model = ?" + s_ + cs_, [model, *a_, *ca_]
+    if start:
+        where += " AND ts >= ?"
+        args.append(_day(start))
+    if end:
+        where += " AND ts < ?"
+        args.append(_day(end) + 86400)
+    if camera:
+        where += " AND camera_id = ?"
+        args.append(camera)
+    rows = db.query(f"SELECT id, template FROM face_captures {where} ORDER BY ts DESC LIMIT 50000", tuple(args))
+    thr = ajustes.threshold()
+    hits = {}
+    for r in rows:
+        if r["id"] == ignore:
+            continue
+        try:
+            sim = float(cripto.open_template(r["template"], model) @ emb)
+        except cripto.CryptoError:
+            continue
+        if sim >= thr * 0.9:
+            hits[r["id"]] = sim
+    ids = sorted(hits, key=lambda i: -hits[i])[:limite]
+    full = {r["id"]: r for r in _captures_out(db.query(
+        f"SELECT * FROM face_captures WHERE id IN ({','.join('?' * len(ids)) or 'NULL'})", tuple(ids)))}
+    return len(rows), [{**full[i], "search_similarity": round(hits[i], 4), "above_threshold": hits[i] >= thr}
+                       for i in ids if i in full]
+
+
+@router.post("/api/face/captures/{cid}/similar")
+def capture_similar(cid: int, body: CaptureSearchIn, ctx=need("face.forensics")):
+    """Outras passagens da mesma pessoa: compara esta captura com as demais guardadas."""
+    reason = _reason(body.reason)
+    c = _capture(ctx, cid)
+    svc = _svc()
+    n, out = buscar_nas_capturas(ctx, svc.model, _capture_embedding(svc, c), body.start, body.end, body.camera, cid)
+    auditoria.log_action(ctx, "face_captura_busca", f"captura {cid}", {
+        "motivo": reason, "analisados": n, "resultados": len(out), "inicio": body.start, "fim": body.end})
+    return {"threshold": ajustes.threshold(), "searched": n, "results": out}
+
+
+class CaptureReviewIn(BaseModel):
+    person_id: int | None = None       # None = não é a pessoa sugerida
+
+
+@router.post("/api/face/captures/{cid}/review")
+def capture_review(cid: int, body: CaptureReviewIn, ctx=need("face.validate")):
+    """Decisão do operador: a captura é (ou não é) de alguém do cadastro."""
+    c = _capture(ctx, cid)
+    if body.person_id is not None:
+        p = _person(ctx, body.person_id)
+        if c["company_id"] is not None and p["company_id"] != c["company_id"]:
+            raise HTTPException(400, "O cadastro é de outra empresa")
+        status = "confirmado"
+    elif c["person_id"]:
+        status = "descartado"
+    else:
+        raise HTTPException(400, "Esta captura não tem pessoa sugerida")
+    db.execute("UPDATE face_captures SET person_id = ?, similarity = CASE WHEN person_id IS ? THEN similarity END, "
+               "status = ?, operator = ?, reviewed_ts = ? WHERE id = ?",
+               (body.person_id or c["person_id"], body.person_id or c["person_id"], status, ctx.username, time.time(), cid))
+    auditoria.log_action(ctx, "face_captura_revisao", f"captura {cid}", {
+        "pessoa": body.person_id or c["person_id"], "para": status})
+    return _captures_out([_capture(ctx, cid)])[0]
+
+
+@router.post("/api/face/captures/{cid}/person")
+async def capture_enroll(cid: int, name: str = Form(...), list: str = Form("conhecido"), purpose: str = Form(""),
+                         ctx=need("face.manage")):
+    """Cadastra uma pessoa com a foto desta captura (uma por vez, por decisão do operador)."""
+    c = _capture(ctx, cid)
+    try:
+        face_lic.check_enroll()
+    except face_lic.FaceLicenseError as e:
+        _lic_error(e)
+    if not name.strip():
+        raise HTTPException(400, "Informe o nome ou código")
+    company = c["company_id"] or ctx.new_company_id()
+    pol = empresas.face_policy(company)
+    if not (pol.get("finalidade") and pol.get("base_legal")):
+        raise HTTPException(400, "Registre antes a finalidade e a base legal (Reconhecimento Facial → LGPD)")
+    p = await _person_from_image(ctx, _capture_image(c), company, pol, name.strip(), list, purpose, f"captura {cid}")
+    db.execute("UPDATE face_captures SET person_id = ?, similarity = NULL, status = 'confirmado', operator = ?, "
+               "reviewed_ts = ? WHERE id = ?", (p["id"], ctx.username, time.time(), cid))
+    auditoria.log_action(ctx, "pessoa_criada", name, {"id": p["id"], "captura": cid})
+    return p
+
+
+@router.delete("/api/face/captures/{cid}")
+def capture_delete(cid: int, ctx=need("face.manage")):
+    c = _capture(ctx, cid)
+    capturas.delete("id = ?", (cid,))
+    auditoria.log_action(ctx, "face_captura_excluida", f"captura {cid}", {"camera": c["camera_id"]})
+    return {"ok": True}
 
 
 # ====================================================================== licença

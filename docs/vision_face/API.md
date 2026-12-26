@@ -29,7 +29,14 @@ da licença. Toda consulta é filtrada pela empresa do usuário. A documentaçã
 | POST | `/api/face/matches/{mid}/review` | `face.validate` | IDENTIFICATION | Revisão: `em_analise`, `confirmado`, `nao_correspondente`, `inconclusivo`, `encerrado` |
 | POST | `/api/face/verify` | `face.verify` | VERIFICATION | 1:1 — foto × cadastro (justificativa obrigatória) |
 | POST | `/api/face/identify` | `face.forensics` | IDENTIFICATION | 1:N — foto × base (justificativa obrigatória) |
-| POST | `/api/face/forensics` | `face.forensics` | FORENSICS | Foto × histórico de ocorrências (justificativa obrigatória) |
+| POST | `/api/face/forensics` | `face.forensics` | FORENSICS | Foto × ocorrências e capturas (justificativa obrigatória) |
+| GET | `/api/face/captures` · `/api/face/captures/{id}` | `face.view` | — | Capturas das câmeras (filtros: `start`, `end`, `camera`, `person`, `kind` = `reconhecidas`, `sem_cadastro`, `baixa_qualidade`) |
+| GET | `/api/face/captures/{id}/photo` | `face.view` | — | Foto da captura (decifrada sob demanda) |
+| POST | `/api/face/captures/{id}/compare` | `face.forensics` | — | Captura × cadastro (`{"reason": "…"}`, justificativa obrigatória) |
+| POST | `/api/face/captures/{id}/similar` | `face.forensics` | — | Captura × outras capturas (`reason`, `start`, `end`, `camera`) |
+| POST | `/api/face/captures/{id}/review` | `face.validate` | — | `{"person_id": n}` confirma; `{"person_id": null}` descarta a pessoa sugerida |
+| POST | `/api/face/captures/{id}/person` | `face.manage` | DATABASE | Cadastra uma pessoa com a foto da captura |
+| DELETE | `/api/face/captures/{id}` | `face.manage` | — | Apaga a captura (foto e assinatura) |
 | GET | `/api/face/license` | `face.view` | — | Recursos e limites licenciados |
 | GET | `/api/face/lgpd/report` · `/api/face/lgpd/ripd` | `face.config` | — | Relatório e RIPD (rascunho) |
 | GET | `/api/face/lgpd/audit` | `face.config` ou `audit.view` | — | Auditoria das ações faciais |

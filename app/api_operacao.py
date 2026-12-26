@@ -852,6 +852,10 @@ def make_backup(note: str = "", keep: int = 14) -> dict:
     dst = sqlite3.connect(tmp_db)
     try:
         src.backup(dst)
+        # As fotos das capturas de rosto não vão no backup; sem elas, os registros e as assinaturas também não
+        dst.execute("PRAGMA secure_delete = ON")
+        dst.execute("DELETE FROM face_captures")
+        dst.commit()
     finally:
         dst.close()
         src.close()

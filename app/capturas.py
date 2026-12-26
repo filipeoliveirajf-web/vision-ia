@@ -24,6 +24,7 @@ log = logging.getLogger("vms.capturas")
 
 ORIGINS = {
     "evento": "Fotos de eventos", "placa": "Fotos de placas", "rosto": "Fotos de rostos cadastrados",
+    "rosto_camera": "Rostos capturados nas câmeras",
     "heatmap_fundo": "Fundo do mapa de calor", "manual": "Capturas manuais",
 }
 PRIORITY_FACTOR = 3
@@ -84,6 +85,11 @@ def write_jpeg(path: Path, img: np.ndarray, camera_id: int, origin: str, quality
     tmp.replace(path)                    # nunca deixa um arquivo pela metade
     _count(camera_id, origin, 1, 0, len(buf))
     return True
+
+
+def count_saved(camera_id: int, origin: str, size: int):
+    """Conta uma foto gravada por quem tem o próprio limite (capturas de rosto: uma por passagem e espaço máximo)."""
+    _count(camera_id, origin, 1, 0, size)
 
 
 def flush():

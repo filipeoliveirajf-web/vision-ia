@@ -161,7 +161,8 @@ def sanitize_line(ln: dict, used: set, n: int) -> dict:
 
 def _face_cfg(f: dict) -> dict:
     """Configuração facial da câmera, só com campos conhecidos e dentro dos limites."""
-    out = {"enabled": bool(f.get("enabled")), "alert_unknown": bool(f.get("alert_unknown"))}
+    out = {"enabled": bool(f.get("enabled")), "alert_unknown": bool(f.get("alert_unknown")),
+           "capture": bool(f.get("capture", True)), "hd": bool(f.get("hd", True))}
     try:
         if f.get("fps"):
             out["fps"] = min(25.0, max(0.2, float(f["fps"])))
@@ -239,7 +240,7 @@ def apply(ctx, cid: int, cfg: dict, *, source: str = "editor") -> dict:
         pol = empresas.face_policy(company)
         if not (pol.get("finalidade") and pol.get("base_legal")):
             raise HTTPException(400, "Antes de ligar o reconhecimento facial, registre a finalidade e a base legal "
-                                     "(LGPD) em Vision Face → Política de uso")
+                                     "(LGPD) em Reconhecimento Facial → LGPD")
     if cfg["face"].get("enabled"):
         from .face import licenca as face_lic
 
