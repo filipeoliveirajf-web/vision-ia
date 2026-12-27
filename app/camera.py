@@ -10,7 +10,7 @@ import time
 import cv2
 import numpy as np
 
-from . import config, db, desempenho, events, vigia
+from . import config, db, desempenho, events, vigia, webcam
 from .ai.agenda import Cota, distribuidor
 from .ai.engine import IAIndisponivel
 from .analytics import CameraAnalytics
@@ -200,7 +200,11 @@ class CameraWorker:
                 self._fail(self.main.last_error)
             return
         self.last_check = time.time()
-        info, err = probe(self.view_url)
+        if webcam.is_webcam(self.view_url):      # só confere se está ligada (abrir acenderia a luz a cada minuto)
+            err = webcam.present(self.view_url)
+            info = {} if err else {"codec_name": "h264"}
+        else:
+            info, err = probe(self.view_url)
         if info:
             if info.get("codec_name"):
                 self.codecs[self.view_url] = info["codec_name"]

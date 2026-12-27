@@ -16,6 +16,11 @@ O menu esconde o que o perfil não pode usar, mas a proteção de verdade são a
 - **Câmeras**: cadastro com IP, usuário e senha (o endereço RTSP é detectado), busca na rede e importação de todas as
   câmeras de um DVR/NVR na aba *Gravadores*. Cada câmera tem unidade, prédio, pavimento, setor, área, finalidade,
   localização e observações; o setor limita o acesso de operadores e entra nas regras de placas.
+- **Webcam USB**: fabricante *Webcam USB (ligada neste servidor)*. A lista mostra as webcams ligadas no computador do
+  servidor (só Windows) e as resoluções de cada uma. Um programa de cada vez usa a webcam: feche Teams, Zoom e Câmera do
+  Windows. Se aparecer *acesso bloqueado*, libere em *Configurações do Windows → Privacidade → Câmera* (inclusive para
+  aplicativos da área de trabalho). Sem som, até 15 quadros por segundo; a conversão para H.264 usa o processador, então
+  prefira 720p. A webcam não pode ser transferida para outro servidor pela Central.
 - **Saúde das câmeras**: latência e disponibilidade (%) de cada câmera e o motivo quando está sem sinal.
 - **Unidades** (*Administração → Unidades*): locais e prédios (matriz, filial, condomínio…).
 

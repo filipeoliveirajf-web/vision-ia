@@ -511,6 +511,41 @@ jobs:
           # Servidor rodando com a câmera de teste: threads do processo
           $svc = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*vision_ia.py*--worker*' } | Select-Object -First 1
           if ($svc) { Write-Host "Threads do servidor: $((Get-Process -Id $svc.ProcessId).Threads.Count)" }
+      - name: Testar a webcam USB (DirectShow e conversão única com o FFmpeg do instalador)
+        shell: pwsh
+        run: |
+          # O executor da CI não tem webcam: confere a consulta aos aparelhos, o erro de webcam ausente e a conversão
+          # (gravação + ao vivo) com uma imagem gerada no lugar da webcam
+          $i = 'C:\Program Files\Vision IA'
+          $py = @'
+          import os, sys, time, tempfile, pathlib, subprocess
+          sys.path.insert(0, r'C:\Program Files\Vision IA')
+          os.environ['VMS_DATA_DIR'] = tempfile.mkdtemp()
+          from app import config, hardware, stream, video, webcam
+          assert webcam.supported()
+          r = subprocess.run([config.FFMPEG, '-hide_banner', '-devices'], capture_output=True, text=True).stdout
+          assert 'dshow' in r, 'FFmpeg sem DirectShow'
+          bruto = webcam._ask('-list_devices', 'true', '-f', 'dshow', '-i', 'dummy')
+          print('DirectShow:', bruto.strip()); print('Aparelhos:', webcam.devices())
+          assert 'Unrecognized' not in bruto and 'Unknown input format' not in bruto and bruto.strip()
+          info, err = video.probe('webcam:Nao%20Existe?size=1280x720&fps=30&codec=mjpeg')
+          assert info is None and 'webcam não encontrada' in err, err
+          webcam.input_args = lambda url: ['-re', '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=30']
+          s = stream.MainStream(1, 'webcam:Teste', True); s.start()
+          leitor = stream.StreamReader(s, max_width=1280, max_fps=15); assert leitor.open()
+          for n in range(30):
+              f = leitor.read(); assert f is not None and f.shape == (720, 1280, 3), leitor.error
+          assert s.codec == 'h264'; leitor.close(); s.stop()
+          arqs = list(pathlib.Path(config.RECORDINGS_DIR).rglob('*.mp4')); assert arqs, 'não gravou'
+          c = subprocess.run([config.FFPROBE, '-v', 'error', '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', str(arqs[0])], capture_output=True, text=True).stdout.strip()
+          assert c == 'h264', c
+          print('OK: webcam simulada gravada e exibida com', hardware.cpu_h264(), arqs[0].stat().st_size, 'bytes')
+          '@
+          $f = Join-Path $env:RUNNER_TEMP 'webcam_teste.py'
+          Set-Content -Path $f -Value $py -Encoding utf8
+          $env:PYTHONIOENCODING = 'utf-8'
+          & "$i\python\python.exe" $f
+          if ($LASTEXITCODE -ne 0) { throw 'Webcam falhou no Windows' }
       - name: Testar o FFmpeg do instalador (sem libx264) na aceleração, conversão e exportação
         shell: pwsh
         run: |

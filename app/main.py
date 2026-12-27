@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import acesso, auditoria, auth, config, contratos, db, desempenho, empresas, events, hardware, licenca, recorder, seguranca, stats
+from . import acesso, auditoria, auth, config, contratos, db, desempenho, empresas, events, hardware, licenca, recorder, seguranca, stats, webcam
 from .acesso import need, need_any
 from .analytics import AIService, merged_config
 from .ai.agenda import distribuidor
@@ -273,6 +273,16 @@ def _check_url(url: str | None, ctx=None):
     if not url:
         return
     url = url.strip()
+    if webcam.is_webcam(url):
+        if ctx is None:
+            raise HTTPException(400, "a webcam só funciona no computador em que está ligada")
+        if not webcam.supported():
+            raise HTTPException(400, "Webcam USB: disponível só no servidor instalado no Windows")
+        try:
+            webcam.parse(url)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return
     if re.match(r"^(rtsp|rtsps|http|https|rtmp)://", url, re.I):
         return
     if re.match(r"^[A-Za-z]:[\\/]|^/", url):
@@ -298,11 +308,28 @@ def _exige_video():
                                  "As funções ficam em Manutenção > Funções deste servidor.")
 
 
+def _webcam_free(url: str, cid: int | None = None):
+    """A webcam só pode ser aberta uma vez: não deixa cadastrar o mesmo aparelho em duas câmeras."""
+    if not webcam.is_webcam(url):
+        return
+    name = webcam.parse(url)["name"]
+    for c in db.query("SELECT id, name, main_url FROM cameras"):
+        if c["id"] != cid and webcam.is_webcam(c["main_url"]) and webcam.parse(c["main_url"])["name"] == name:
+            raise HTTPException(409, f"Esta webcam já está cadastrada na câmera {c['name']}")
+
+
+@app.get("/api/webcams")
+def list_webcams(ctx=need("cameras.manage")):
+    """Webcams USB ligadas neste servidor, com as resoluções que cada uma aceita."""
+    return {"supported": webcam.supported(), "devices": webcam.devices() if webcam.supported() else []}
+
+
 @app.post("/api/cameras")
 def create_camera(body: CameraIn, ctx=need("cameras.manage")):
     _exige_video()
     _check_url(body.main_url, ctx)
     _check_url(body.sub_url, ctx)
+    _webcam_free(body.main_url)
     company = body.company_id if ctx.superadmin and body.company_id else ctx.new_company_id()
     try:
         licenca.check_cameras(1, company)
@@ -329,6 +356,7 @@ def update_camera(cid: int, body: CameraIn, ctx=need("cameras.manage")):
     sub_url = seguranca.keep_password(body.sub_url or None, old["sub_url"] or old["main_url"])
     _check_url(main_url, ctx)
     _check_url(sub_url, ctx)
+    _webcam_free(main_url, cid)
     company = body.company_id if ctx.superadmin and body.company_id else old["company_id"]
     db.execute("UPDATE cameras SET name=?, main_url=?, sub_url=?, enabled=?, record=?, group_name=?, onvif_port=?, "
                "live_stream=?, analytics_stream=?, company_id=?, unit_id=?, building=?, floor=?, sector=?, area=?, "
@@ -467,6 +495,14 @@ def probe_camera(body: ProbeIn, ctx=need("cameras.manage")):
     """Testa a conexão com a câmera e informa codec e resolução."""
     from .video import probe
 
+    if webcam.is_webcam(body.url):
+        _check_url(body.url, ctx)
+        w = manager.get(body.camera_id) if body.camera_id else None
+        if w and ctx.check_camera(body.camera_id) is None and w.main.alive and webcam.is_webcam(w.main_url) and \
+                webcam.parse(w.main_url)["name"] == webcam.parse(body.url)["name"]:
+            # Já aberta por esta câmera: um segundo programa não conseguiria abrir
+            return {"ok": True, "streams": [{"codec_type": "video", "codec_name": w.main.codec or "h264",
+                                             "width": w.resolution[0], "height": w.resolution[1]}]}
     info, err = probe(_with_saved_password(body.url, body.camera_id, ctx))
     if not info:
         return {"ok": False, "error": err}

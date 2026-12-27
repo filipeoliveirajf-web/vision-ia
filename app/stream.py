@@ -24,7 +24,7 @@ from datetime import datetime
 
 import numpy as np
 
-from . import config, vigia
+from . import config, vigia, webcam
 from .recorder import NO_WINDOW, _assign_to_job, _ffmpeg_input_args
 from .video import FFmpegReader, friendly_error
 
@@ -206,6 +206,8 @@ class MainStream:
 
     # ------------------------------------------------------------------ processo
     def _command(self) -> list[str]:
+        if webcam.is_webcam(self.url):
+            return webcam.command(self.url, str(self.folder / "%Y%m%d" / "%H%M%S.mp4") if self.record else None)
         cmd = [config.FFMPEG, *_ffmpeg_input_args(self.url)]
         if self.record:
             pattern = str(self.folder / "%Y%m%d" / "%H%M%S.mp4")
@@ -264,6 +266,8 @@ class MainStream:
             if not self._wanted():
                 continue  # fechou por falta de uso
             err = [ln for ln in self._stderr if ln]
+            if webcam.is_webcam(self.url) and (causa := webcam.friendly_error(err)):
+                err = [causa]
             self.last_error = friendly_error(err[-1]) if err else f"FFmpeg encerrou (código {self.proc.returncode})"
             log.warning("câmera %s: fluxo %s caiu: %s", self.camera_id, self.label, self.last_error)
             backoff = 2 if time.time() - self.started > 60 else min(backoff * 2, 8)

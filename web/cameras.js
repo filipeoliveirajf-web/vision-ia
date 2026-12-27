@@ -21,6 +21,7 @@ const BRANDS = {
   bosch: { name: "Bosch", main: () => "/?inst=1", sub: () => "/?inst=2" },
   panasonic: { name: "Panasonic", main: () => "/MediaInput/h264/stream_1", sub: () => "/MediaInput/h264/stream_2" },
   onvif: { name: "Outra marca (detectar pelo ONVIF)", onvif: true },
+  webcam: { name: "Webcam USB (ligada neste servidor)", webcam: true },
   manual: { name: "Endereço completo (avançado)", manual: true },
 };
 
@@ -37,6 +38,7 @@ function buildRtsp(user, pass, ip, port, path) {
 }
 
 function detectBrand(url) {
+  if (/^webcam:/i.test(url || "")) return { brand: "webcam" };
   const p = parseRtsp(url);
   if (!p) return { brand: "manual" };
   let m;
@@ -73,7 +75,7 @@ routes["cameras"] = async () => {
     const tr = h(`<tr>
       <td>${esc(c.name)}</td>
       <td>${esc(c.group_name || "Grupo Padrão")}${c.sector || c.unit_name ? `<br><small class="muted">${esc([c.unit_name, c.sector, c.area].filter(Boolean).join(" › "))}</small>` : ""}</td>
-      <td>${c.recorder ? `${esc(c.recorder.name)}<div class="muted" style="font-size:12px">canal ${c.channel}</div>` : esc(parseRtsp(c.main_url)?.ip || "—")}</td>
+      <td>${c.recorder ? `${esc(c.recorder.name)}<div class="muted" style="font-size:12px">canal ${c.channel}</div>` : esc(parseRtsp(c.main_url)?.ip || (/^webcam:/i.test(c.main_url || "") ? "Webcam USB" : "—"))}</td>
       <td>${!c.enabled && c.transferida_para ? `<span class="badge" title="A Central de Infraestrutura passou esta câmera para outro servidor${c.transferida_em ? " em " + new Date(c.transferida_em * 1000).toLocaleString(LOCALE) : ""}. As gravações anteriores continuam aqui.">transferida para ${esc(c.transferida_para)}</span>` : !c.enabled ? `<span class="badge">desativada</span>` : s.online ? (s.decoding ? `<span class="badge ok">online · ${s.fps} fps</span>` : s.direct_viewers ? `<span class="badge ok" title="Assistida pelo vídeo direto: o servidor só repassa o vídeo da câmera, sem decodificar">online · vídeo direto</span>` : `<span class="badge ok" title="Ninguém assistindo e analíticos desligados: o vídeo só é processado quando necessário">online · em espera</span>`) : `<span class="badge danger">sem sinal</span>`}
         ${s.live_error && !s.online ? `<div class="muted" style="font-size:12px">${esc(s.live_error)}</div>` : ""}
         ${s.live_note ? `<div class="muted" style="font-size:12px">${esc(s.live_note)}</div>` : ""}</td>
@@ -162,6 +164,12 @@ async function cameraForm(c, prefill = {}) {
         <div class="muted" style="font-size:12px">Endereço gerado: <code id="preview"></code></div>
         <div class="ok-note hidden" id="detect-note" style="font-size:12px"></div>
       </div>
+      <div id="f-webcam" class="stack">
+        <div class="row"><label>Webcam<select name="wc_device"></select></label>
+          <label>Resolução<select name="wc_mode"></select></label></div>
+        <div class="toolbar" style="margin:0"><button type="button" id="wc-find">Procurar de novo</button><span class="muted" id="wc-out" style="font-size:12px"></span></div>
+        <p class="muted" style="font-size:12px;margin:0">A webcam precisa estar ligada no computador do servidor e fechada nos outros programas (Teams, Zoom, Câmera do Windows). Não grava som.</p>
+      </div>
       <div id="f-manual" class="stack">
         <label>Endereço do fluxo principal (gravação): RTSP, HTTP ou arquivo<input name="main_url" value="${esc(c?.main_url || "")}" placeholder="rtsp://usuario:senha@192.168.1.10:554/..."></label>
         <label>Endereço do fluxo secundário (opcional)<input name="sub_url" value="${esc(c?.sub_url || "")}"></label>
@@ -200,9 +208,39 @@ async function cameraForm(c, prefill = {}) {
   let detected = null; // endereços obtidos pela câmera (ONVIF ou detecção RTSP direta)
   let lastAuto = { main: "", sub: "" }; // último endereço montado (levado ao modo avançado)
 
+  let webcams = null;  // webcams ligadas no servidor (consultadas ao escolher "Webcam USB")
+  const webcamName = (u) => (u || "").split("?")[0];
+  function webcamModes() {
+    const d = webcams.find((x) => x.url === f("wc_device").value);
+    const modes = d?.modes || [];
+    f("wc_mode").innerHTML = `${modes.map((m) => `<option value="${esc(m.url)}">${esc(m.label)}</option>`).join("")}<option value="">Automática</option>`;
+    const saved = modes.find((m) => m.url === c?.main_url);
+    // 720p basta para a maioria; maior que isso pesa no processador
+    const auto = c?.main_url === d?.url ? null : saved || modes.find((m) => m.height <= 720);
+    f("wc_mode").value = auto ? auto.url : "";
+  }
+  async function findWebcams() {
+    webcams = [];
+    const out = $("#wc-out", body);
+    out.textContent = "Procurando webcams…";
+    try {
+      const r = await api("/api/webcams");
+      webcams = r.devices;
+      const cur = /^webcam:/i.test(c?.main_url || "") ? webcamName(c.main_url) : "";
+      if (cur && !webcams.some((d) => d.url === cur)) webcams.push({ url: cur, name: decodeURIComponent(cur.slice(7)), modes: [{ label: "Resolução atual", height: 720, url: c.main_url }] });
+      f("wc_device").innerHTML = webcams.map((d) => `<option value="${esc(d.url)}">${esc(d.name)}</option>`).join("");
+      if (cur) f("wc_device").value = cur;
+      webcamModes();
+      out.textContent = !r.supported ? "Webcam USB: disponível só no servidor instalado no Windows" : r.devices.length ? "" : "Nenhuma webcam encontrada neste servidor.";
+    } catch (e) { out.textContent = `Falhou: ${e.message}`; }
+  }
+  $("#wc-find", body).addEventListener("click", findWebcams);
+  f("wc_device").addEventListener("change", webcamModes);
+
   function urls() {
     const brand = f("brand").value;
     const b = BRANDS[brand];
+    if (b.webcam) return { main: f("wc_mode").value || f("wc_device").value, sub: "" };
     if (b.manual) return { main: f("main_url").value.trim(), sub: f("sub_url").value.trim() };
     if (b.onvif || b.rtsp) return detected ? { main: detected.main, sub: f("use_sub").checked ? detected.sub : "" } : { main: "", sub: "" };
     const ip = f("ip").value.trim();
@@ -215,14 +253,16 @@ async function cameraForm(c, prefill = {}) {
   }
   function refresh() {
     const b = BRANDS[f("brand").value];
-    $("#f-auto", body).classList.toggle("hidden", !!b.manual);
+    $("#f-auto", body).classList.toggle("hidden", !!b.manual || !!b.webcam);
+    $("#f-webcam", body).classList.toggle("hidden", !b.webcam);
+    if (b.webcam && !webcams) findWebcams();
     $("#f-manual", body).classList.toggle("hidden", !b.manual);
     $("#f-channel", body).classList.toggle("hidden", !b.channel);
     $("#f-onvif", body).classList.toggle("hidden", !b.onvif && !b.rtsp);
     $("#detect", body).textContent = b.onvif ? "Detectar endereço pela câmera (ONVIF)" : "Detectar endereço automaticamente";
     $("#f-usesub", body).classList.toggle("hidden", !b.onvif && !b.rtsp && !b.sub);
     const u = urls();
-    if (!b.manual && u.main) lastAuto = u;
+    if (!b.manual && !b.webcam && u.main) lastAuto = u;
     $("#preview", body).textContent = (b.onvif || b.rtsp) && !detected ? (f("ip").value.trim() ? "clique em Detectar endereço (ou só em Salvar)" : "preencha o IP") : maskUrl(u.main) || "preencha o IP";
   }
   form.addEventListener("input", (e) => {
@@ -300,7 +340,7 @@ async function cameraForm(c, prefill = {}) {
     const bb = BRANDS[f("brand").value];
     if ((bb.onvif || bb.rtsp) && !detected && !(await detect())) { out.textContent = "Não foi possível detectar o endereço (veja acima)."; return; }
     const u = urls();
-    if (!u.main) { out.textContent = "Preencha o IP (ou o endereço)."; return; }
+    if (!u.main) { out.textContent = bb.webcam ? "Escolha a webcam na lista" : "Preencha o IP (ou o endereço)."; return; }
     out.textContent = "Testando…";
     const test = async (label, url) => {
       if (!url) return "";
@@ -322,7 +362,7 @@ async function cameraForm(c, prefill = {}) {
     if (b.onvif && !detected && !(await detect())) { showError(new Error("Não foi possível obter o endereço pela câmera (ONVIF). Confira IP, usuário, senha e porta ONVIF, ou use o modo avançado.")); return; }
     if (b.rtsp && !detected && !(await detect())) { showError(new Error($("#detect-out", body).textContent.replace(/^Falhou: /, "") || "Não foi possível detectar o endereço.")); return; }
     const u = urls();
-    if (!u.main) { showError(new Error(b.manual ? "Informe o endereço do fluxo principal." : "Informe o IP da câmera.")); return; }
+    if (!u.main) { showError(new Error(b.webcam ? "Escolha a webcam na lista" : b.manual ? "Informe o endereço do fluxo principal." : "Informe o IP da câmera.")); return; }
     const payload = {
       name: f("name").value.trim(), main_url: u.main, sub_url: u.sub || null,
       enabled: f("enabled").checked, record: f("record").checked,

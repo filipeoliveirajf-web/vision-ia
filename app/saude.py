@@ -12,7 +12,7 @@ import time
 from collections import defaultdict, deque
 from urllib.parse import urlsplit
 
-from . import tls as _tls
+from . import tls as _tls, webcam
 from . import config, db, events
 
 log = logging.getLogger("vms.saude")
@@ -245,7 +245,7 @@ def _host_port(url: str | None) -> tuple[str | None, int]:
 def measure_latency(cid: int, url: str) -> tuple[float | None, str | None]:
     host, port = _host_port(url)
     if not host:
-        return None, "arquivo local"
+        return None, "webcam" if webcam.is_webcam(url) else "arquivo local"
     t0 = time.perf_counter()
     try:
         with socket.create_connection((host, port), timeout=3):

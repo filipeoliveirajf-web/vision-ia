@@ -1,5 +1,12 @@
 # Notas da versão
 
+## Próxima versão
+
+- **Webcam USB como câmera.** Em *Câmeras → Nova câmera → Webcam USB (ligada neste servidor)*, escolha a webcam e a
+  resolução numa lista. Ela grava, aparece ao vivo e funciona com os analíticos, placas e rostos como as outras. Precisa
+  estar ligada no computador do servidor (Windows) e fechada nos outros programas. Sem som, até 15 quadros por segundo;
+  a conversão do vídeo usa o processador. Conta como uma câmera na licença.
+
 ## 2.0.3 — dezembro de 2026
 
 Foto de cada rosto que passa. Atualiza por cima da versão instalada; o banco ganha uma tabela, sem perder dados.
