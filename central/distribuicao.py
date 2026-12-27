@@ -233,10 +233,11 @@ class Distribuicao:
                     "grava = excluded.grava, ia = excluded.ia, carga = excluded.carga, "
                     "prioridade = excluded.prioridade, tarefas = excluded.tarefas, visto_em = now() "
                     # Depois de uma transferência, quem manda é o destino: a cópia antiga na origem (ainda não
-                    # desligada, ou religada à mão) não toma a câmera de volta no catálogo
+                    # desligada, ou religada à mão) não toma a câmera de volta no catálogo ("importando" com a câmera
+                    # já no destino: o instante entre a troca de dono e o pedido de desligar na origem)
                     "WHERE cameras.servidor_uid IS NULL OR cameras.servidor_uid = excluded.servidor_uid OR NOT EXISTS "
                     "(SELECT 1 FROM transferencias t WHERE t.camera_uid = cameras.uid AND t.destino_uid = "
-                    "cameras.servidor_uid AND t.estado IN ('liberando', 'concluida'))",
+                    "cameras.servidor_uid AND t.estado IN ('importando', 'liberando', 'concluida'))",
                     (cuid, uid, inst, uid, *campos))
             # Câmeras que este servidor tinha e não tem mais (apagadas lá): saem do catálogo, menos as que estão
             # indo para outro servidor agora

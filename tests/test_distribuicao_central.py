@@ -177,6 +177,23 @@ def test_transferencia_manual_config_cifrada_e_servidor_cheio(central, inst_d4):
     assert _onde(c, k2["uid"]) == b
 
 
+def test_inventario_antigo_durante_a_troca_nao_toma_a_camera_de_volta(central, inst_d4):
+    """O destino confirmou e a câmera já é dele no catálogo, mas a transferência ainda não passou a 'liberando': um
+    inventário da origem montado antes chega nesse instante. A câmera continua no destino e não some do catálogo."""
+    c = central["central"]
+    d = c.distribuicao
+    a, b = _servidor(c, inst_d4, "corrida-a", 10), _servidor(c, inst_d4, "corrida-b", 10)
+    k = _cam("Cam corrida")
+    _anunciar(c, a, [k])
+    t = d.transferir(k["uid"], b, "teste", "admin")
+    assert d.transferencia(t["id"])["estado"] == "importando"
+    c.banco.executar("UPDATE cameras SET servidor_uid = %s WHERE uid = %s", (b, k["uid"]))
+    c.inventario(a, {"cameras": [k]})
+    assert _onde(c, k["uid"]) == b
+    c.inventario(a, {"cameras": [{**k, "ativa": False, "transferida_para": "corrida-b"}]})
+    assert _onde(c, k["uid"]) == b
+
+
 def test_queda_redistribui_automatico_sem_passar_do_limite_e_recusa_do_destino(central):
     c = central["central"]
     inst = str(c.banco.um("INSERT INTO instalacoes (nome) VALUES ('Queda (teste)') RETURNING uid")["uid"])

@@ -139,14 +139,20 @@ def test_threads_por_fluxo_de_gravacao(monkeypatch, tmp_path):
     if not shutil.which("ffmpeg"):
         pytest.skip("sem ffmpeg")
     monkeypatch.setattr(config, "RECORDINGS_DIR", tmp_path)
-    antes = threading.active_count()
+    antes = set(threading.enumerate())
     ss = [stream.MainStream(9910 + i, "rtsp://192.0.2.1:9/nada", record=True) for i in range(6)]
     for s in ss:
         s.start()
     try:
         assert _wait(lambda: all(s.proc is not None for s in ss))
-        # 6 fluxos = 6 threads próprias (+ no máximo as 2 compartilhadas, se ainda não existiam)
-        assert threading.active_count() - antes <= 6 + 2
+        # 6 fluxos = 6 threads próprias (+ no máximo as 2 compartilhadas, se ainda não existiam). Só conta as threads
+        # criadas pelo vídeo: na suíte inteira, outros serviços do servidor de teste também abrem as deles.
+        # "vigia-acao" é passageira (espera um processo fechar).
+        novas = [t for t in threading.enumerate() if t not in antes and t.name != "vigia-acao"
+                 and getattr(getattr(t, "_target", None), "__module__", "") in ("app.stream", "app.vigia", "app.video")]
+        nomes = sorted(t.name for t in novas)
+        assert sum(n.startswith("main-991") for n in nomes) == 6, nomes
+        assert len(nomes) <= 6 + 2, nomes
         assert vigia.contagem()["tarefas"] >= 1
     finally:
         for s in ss:

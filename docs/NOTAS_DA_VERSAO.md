@@ -9,6 +9,8 @@ Webcam USB no servidor. Atualiza por cima da versão instalada; o banco de dados
   estar ligada no computador do servidor (Windows) e fechada nos outros programas. Sem som, até 15 quadros por segundo;
   a conversão do vídeo usa o processador. Conta como uma câmera na licença.
 
+- **Central:** corrigido um caso raro em que uma câmera transferida entre servidores podia sumir da lista da Central.
+
 ## 2.0.3 — dezembro de 2026
 
 Foto de cada rosto que passa. Atualiza por cima da versão instalada; o banco ganha uma tabela, sem perder dados.
