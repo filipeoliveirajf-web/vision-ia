@@ -1,6 +1,8 @@
 # Notas da versão
 
-## Próxima versão
+## 2.0.4 — dezembro de 2026
+
+Webcam USB no servidor. Atualiza por cima da versão instalada; o banco de dados não muda.
 
 - **Webcam USB como câmera.** Em *Câmeras → Nova câmera → Webcam USB (ligada neste servidor)*, escolha a webcam e a
   resolução numa lista. Ela grava, aparece ao vivo e funciona com os analíticos, placas e rostos como as outras. Precisa
