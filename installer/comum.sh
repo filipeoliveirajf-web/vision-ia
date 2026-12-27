@@ -9,7 +9,7 @@ baixar() {
     local url=$1 sha=$2 dest=$3
     if [ -s "$dest" ] && echo "$sha  $dest" | sha256sum -c --quiet - 2>/dev/null; then return 0; fi
     rm -f "$dest"
-    curl -sSfL --retry 3 -o "$dest.part" "$url" || { echo "!! não consegui baixar $url"; rm -f "$dest.part"; return 1; }
+    curl -sSfL --retry 6 --retry-delay 10 --retry-all-errors -o "$dest.part" "$url" || { echo "!! não consegui baixar $url"; rm -f "$dest.part"; return 1; }
     if ! echo "$sha  $dest.part" | sha256sum -c --quiet - 2>/dev/null; then
         echo "!! HASH DIFERENTE: $url"
         echo "   esperado $sha"

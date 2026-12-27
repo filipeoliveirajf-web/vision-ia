@@ -75,8 +75,8 @@ jobs:
           echo "healthcheck: $s"; test "$s" = healthy
           docker exec via python -c "import onnxruntime as o; print(o.get_available_providers())"
           docker exec via ls /app/models
-          # FFmpeg fixado (o mesmo 8.1.4 LGPL do Windows) e H.264 no processador sem libx264
-          docker exec via ffmpeg -hide_banner -version | head -1 | grep -F "$(sed -n 's/^FFMPEG_VERSION=//p' installer/versoes.env)"
+          # FFmpeg fixado (série 8.1 LGPL, como o do Windows) e H.264 no processador sem libx264
+          docker exec via ffmpeg -hide_banner -version | head -1 | grep -F "$(sed -n 's/^FFMPEG_LINUX_URL=.*ffmpeg-n\(.*\)-linux64.*/\1/p' installer/versoes.env)"
           docker exec via python -c "from app import hardware as h; import os, tempfile; p = os.path.join(tempfile.mkdtemp(), 'a.mp4'); e = h._make_sample(p); assert not e, e; print('H.264 no processador:', h.cpu_h264(), os.path.getsize(p), 'bytes')"
       - name: Validar Prometheus e compose
         run: |
@@ -104,6 +104,7 @@ jobs:
         with:
           path: build/windows/cache
           key: downloads-${{ hashFiles('installer/versoes.env') }}
+          restore-keys: downloads-
       - name: Dependências
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q nsis unzip osslsigncode mono-mcs libmono-system-windows-forms4.0-cil libmono-system-web-extensions4.0-cil

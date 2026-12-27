@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p models
-get() { [ -s "models/$1" ] && { echo "ok  $1"; return; }; echo "baixando $1"; curl -sSfL -o "models/$1" "$2"; }
+get() { [ -s "models/$1" ] && { echo "ok  $1"; return; }; echo "baixando $1"; curl -sSfL --retry 6 --retry-delay 10 --retry-all-errors -o "models/$1.part" "$2" && mv "models/$1.part" "models/$1"; }
 
 # Pessoas e veículos: YOLOX (Apache-2.0)
 get yolox_s.onnx    https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_s.onnx
