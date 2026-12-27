@@ -145,6 +145,23 @@ def present(url: str) -> str:
     return "" if f'"{name}"' in text else "webcam não encontrada: confira se está ligada na USB deste servidor"
 
 
+def probe(url: str) -> tuple[dict | None, str]:
+    """Abre a webcam e lê uma imagem. Com o FFmpeg: o ffprobe não aceita a escolha do formato (MJPEG) do DirectShow."""
+    cmd = [config.FFMPEG, "-hide_banner", "-loglevel", "error", *input_args(url), "-map", "0:v:0", "-frames:v", "1",
+           "-f", "image2pipe", "-c:v", "ppm", "pipe:1"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, timeout=20, stdin=subprocess.DEVNULL, creationflags=_NO_WINDOW)
+    except subprocess.TimeoutExpired:
+        return None, "a webcam não enviou imagem: confira o cabo USB e se outro programa a está usando"
+    except FileNotFoundError:
+        return None, "FFmpeg não encontrado"
+    m = re.match(rb"P6\s+(\d+)\s+(\d+)\s", r.stdout[:40])
+    if not m:
+        lines = [ln for ln in r.stderr.decode("utf-8", "replace").splitlines() if ln.strip()]
+        return None, friendly_error(lines) or (lines[-1] if lines else "a webcam não enviou imagem")
+    return {"codec_name": "h264", "width": int(m[1]), "height": int(m[2])}, ""      # o servidor a converte para H.264
+
+
 def friendly_error(lines: list[str]) -> str | None:
     """A causa vem no meio das mensagens do DirectShow (a última é genérica)."""
     text = "\n".join(lines).lower()

@@ -2458,6 +2458,8 @@ I18N.add({
 "a caminho": "en camino",
 "a webcam está em uso por outro programa ou o Windows bloqueou o acesso (Configurações → Privacidade → Câmera)": "la webcam está en uso por otro programa o Windows bloqueó el acceso (Configuración → Privacidad → Cámara)",
 "a webcam não aceita esta resolução: escolha outra": "la webcam no acepta esta resolución: elija otra",
+"a webcam não enviou imagem": "la webcam no envió imagen",
+"a webcam não enviou imagem: confira o cabo USB e se outro programa a está usando": "la webcam no envió imagen: compruebe el cable USB y si otro programa la está usando",
 "a webcam parou de enviar vídeo: confira o cabo USB": "la webcam dejó de enviar video: compruebe el cable USB",
 "a webcam só funciona no computador em que está ligada": "la webcam solo funciona en el equipo al que está conectada",
 "acelerador, filas e ritmo de cada câmera": "acelerador, colas y ritmo de cada cámara",

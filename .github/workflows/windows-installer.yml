@@ -536,6 +536,7 @@ jobs:
           leitor = stream.StreamReader(s, max_width=1280, max_fps=15); assert leitor.open()
           for n in range(30):
               f = leitor.read(); assert f is not None and f.shape == (720, 1280, 3), leitor.error
+          info, err = video.probe('webcam:Teste'); assert info and info['width'] == 1280, err
           assert s.codec == 'h264'; leitor.close(); s.stop()
           arqs = list(pathlib.Path(config.RECORDINGS_DIR).rglob('*.mp4')); assert arqs, 'não gravou'
           c = subprocess.run([config.FFPROBE, '-v', 'error', '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', str(arqs[0])], capture_output=True, text=True).stdout.strip()

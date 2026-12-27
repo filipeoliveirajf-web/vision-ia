@@ -32,13 +32,13 @@ _HW_FAILED: set[str] = set()
 def _probe_args(url: str) -> list[str]:
     args = [config.FFPROBE, "-v", "error", "-select_streams", "v:0",
             "-show_entries", "stream=width,height,codec_name", "-of", "json"]
-    if webcam.is_webcam(url):
-        return args + webcam.input_args(url)
     return args + timeout_args(url) + [url]
 
 
 def probe(url: str) -> tuple[dict | None, str]:
     """Devolve (informações do vídeo, mensagem de erro)."""
+    if webcam.is_webcam(url):
+        return webcam.probe(url)
     try:
         r = subprocess.run(_probe_args(url), capture_output=True, text=True, timeout=20, creationflags=NO_WINDOW)
     except subprocess.TimeoutExpired:
@@ -47,8 +47,6 @@ def probe(url: str) -> tuple[dict | None, str]:
         return None, "FFprobe não encontrado"
     if r.returncode != 0:
         lines = [ln for ln in r.stderr.strip().splitlines() if ln.strip()]
-        if webcam.is_webcam(url) and (causa := webcam.friendly_error(lines)):
-            return None, causa
         return None, friendly_error(lines[-1] if lines else "falha ao conectar")
     streams = json.loads(r.stdout or "{}").get("streams", [])
     if not streams or not streams[0].get("width"):

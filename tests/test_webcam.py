@@ -95,6 +95,16 @@ def test_uma_conversao_serve_gravacao_e_ao_vivo(tmp_path, monkeypatch, record):
         assert num / den < 16, "a gravação fica em até 15 quadros por segundo"
 
 
+def test_testar_conexao(monkeypatch):
+    from app import video
+
+    monkeypatch.setattr(webcam, "input_args", lambda url: ["-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30"])
+    assert video.probe("webcam:Teste") == ({"codec_name": "h264", "width": 1280, "height": 720}, "")
+    monkeypatch.setattr(webcam, "input_args", lambda url: ["-f", "lavfi", "-i", "nao_existe"])
+    info, err = video.probe("webcam:Teste")
+    assert info is None and err
+
+
 def test_cadastro_pela_api(app_client, monkeypatch):
     from app import distribuicao, main, ptz, saude
     from fastapi import HTTPException
