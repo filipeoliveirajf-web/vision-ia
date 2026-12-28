@@ -947,8 +947,8 @@ def test_31_juntar_as_fotos_repetidas_ja_guardadas(face, cams):
     db.execute("UPDATE face_captures SET ts = ts - 7200, last_ts = ts - 7200 WHERE id = ?", (c["id"],))
     assert merge()["removed"] == 0
     assert db.one("SELECT 1 FROM audit WHERE action = 'face_capturas_juntadas'")
-    # só quem gerencia pode apagar as repetidas; o tempo de junção é validado
-    new_user(face, "cap_op2", "leitura", PW)
+    # só quem configura o módulo apaga em lote (o operador não); o tempo de junção é validado
+    new_user(face, "cap_op2", "operador", PW)
     try:
         login(face, "cap_op2", PW)
         assert face.post("/api/face/captures/merge").status_code == 403

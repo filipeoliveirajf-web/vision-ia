@@ -1067,12 +1067,12 @@ def captures_list(start: str = "", end: str = "", camera: int | None = None, per
 
 
 @router.get("/api/face/captures/merge")
-def captures_merge_status(ctx=need("face.manage")):
+def captures_merge_status(ctx=need("face.config")):
     return capturas.job
 
 
 @router.post("/api/face/captures/merge")
-def captures_merge(ctx=need("face.manage")):
+def captures_merge(ctx=need("face.config")):
     """Junta as capturas repetidas que já estavam guardadas: fica a melhor foto de cada pessoa por câmera e período."""
     _svc()
     s_, a_ = ctx.camera_sql()

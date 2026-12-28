@@ -254,7 +254,7 @@ FC_VIEWS.capturas = async (body) => {
       <label>Mostrar<select name="kind"><option value="">Todas as capturas</option>${Object.entries(FC_CAP_KINDS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label></form>
     <div class="fc-caps" id="fc-cl"></div>
     <div class="toolbar"><span class="muted" id="fc-cn1"></span><button id="fc-cp" disabled>Anterior</button><button id="fc-cx" disabled>Próxima</button>
-      ${can("face.manage") ? `<button id="fc-cm">Juntar fotos repetidas</button><span class="muted" id="fc-cms"></span>` : ""}</div>
+      ${can("face.config") ? `<button id="fc-cm">Juntar fotos repetidas</button><span class="muted" id="fc-cms"></span>` : ""}</div>
     <p class="muted" id="fc-cret" style="font-size:12px;margin:0"></p></div>`));
   const LIM = 60;
   let offset = 0, seq = 0, last = "";

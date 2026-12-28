@@ -10,7 +10,8 @@ Uma foto por pessoa nas capturas de rosto. Atualiza por cima da versão instalad
 - **Tempo de junção.** Por padrão, 30 minutos sem aparecer (e no máximo um dia). Muda em *Reconhecimento Facial →
   Configurações → Juntar capturas da mesma pessoa por (min)*.
 - **Limpar as que já estão salvas.** *Reconhecimento Facial → Capturas → Juntar fotos repetidas* deixa a melhor de cada
-  pessoa, por câmera e período, e apaga as outras. Capturas já conferidas por um operador não são trocadas.
+  pessoa, por câmera e período, e apaga as outras. Capturas já conferidas por um operador não são trocadas. O botão
+  aparece só para o administrador.
 
 ## 2.0.4 — dezembro de 2026
 
