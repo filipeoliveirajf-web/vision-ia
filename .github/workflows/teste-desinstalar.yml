@@ -18,5 +18,15 @@ jobs:
           Start-Sleep 5
           .github\ci\desinstalar-cliente.ps1 -Setup $s
       - if: always()
-        uses: actions/upload-artifact@v4
-        with: { name: fotos, path: 'C:\fotos-*.png' }
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          $visto = @{}
+          foreach ($i in 1..70) {
+            if (-not (Test-Path "C:\fotos-$i.png")) { continue }
+            $h = (Get-FileHash "C:\fotos-$i.png").Hash; if ($visto[$h]) { continue }; $visto[$h] = 1
+            $m = [Drawing.Bitmap]::FromFile("C:\fotos-$i.png")
+            $r = New-Object Drawing.Rectangle ([int](($m.Width-560)/2)), ([int](($m.Height-460)/2)), 560, 460
+            $m.Clone($r, $m.PixelFormat).Save("C:\c.jpg", [Drawing.Imaging.ImageFormat]::Jpeg)
+            Write-Host "FOTO $i $([Convert]::ToBase64String([IO.File]::ReadAllBytes('C:\c.jpg')))"
+          }

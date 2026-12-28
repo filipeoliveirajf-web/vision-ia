@@ -45,7 +45,7 @@ public static class Tela {
 '@
 function Clicar([int]$id, [string]$texto, [string]$passo) {
   foreach ($i in 1..60) {
-    if ([Tela]::Clicar($id, $(if ($texto) { $texto } else { [NullString]::Value }))) { Write-Host "ok: $passo"; Start-Sleep -Milliseconds 800; return }
+    if ([Tela]::Clicar($id, $(if ($texto) { $texto } else { [NullString]::Value }))) { Write-Host "ok: $passo"; Start-Sleep -Milliseconds 1500; return }
     Start-Sleep -Milliseconds 500
   }
   [Tela]::Botoes() | Out-Host
