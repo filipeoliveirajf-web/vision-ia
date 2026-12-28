@@ -94,6 +94,7 @@ Var hComp3
 Var hIaEnd
 
 !insertmacro MUI_PAGE_WELCOME
+Page custom JaInstaladoPage JaInstaladoPageLeave
 !insertmacro MUI_PAGE_LICENSE "${STAGE}\LICENCAS.txt"
 !insertmacro MUI_PAGE_DIRECTORY
 Page custom ComponentesPage ComponentesPageLeave
@@ -105,6 +106,10 @@ Page custom ConfigPage ConfigPageLeave
 !insertmacro MUI_UNPAGE_INSTFILES
 
 !insertmacro MUI_LANGUAGE "PortugueseBR"
+
+!define PRODUTO_PAGINA "${PRODUCT}"
+!define JA_MANTEM "Mantém câmeras, usuários, gravações e configurações."
+!include /CHARSET=UTF8 "${COMUM}/ja_instalado.nsh"
 
 ; ------------------------------------------------------------------ verificações
 Function .onInit
@@ -542,6 +547,7 @@ Section "Vision IA" SecMain
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\vision-ia.ico"
   WriteRegStr HKLM "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKLM "${UNINST_KEY}" "UninstallString" '"$INSTDIR\Desinstalar.exe"'
+  WriteRegStr HKLM "${UNINST_KEY}" "QuietUninstallString" '"$INSTDIR\Desinstalar.exe" /S'
   WriteRegDWORD HKLM "${UNINST_KEY}" "NoModify" 1
   WriteRegDWORD HKLM "${UNINST_KEY}" "NoRepair" 1
 SectionEnd

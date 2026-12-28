@@ -1,5 +1,17 @@
 # Notas da versão
 
+## 2.0.7 — dezembro de 2026
+
+Desinstalar ficou mais fácil. Atualiza por cima da versão instalada; o banco de dados não muda.
+
+- **Desinstalar pelo instalador.** Aberto num computador que já tem o programa, o instalador do Servidor, do Cliente ou
+  da Central pergunta se é para instalar por cima ou desinstalar. Os caminhos de antes continuam: Aplicativos do
+  Windows e o atalho *Desinstalar* no menu Iniciar.
+- **Cliente sem sobras.** O desinstalador do Cliente pergunta se também deve apagar a lista de servidores, as
+  preferências e o acesso salvo.
+- **Servidor com a janela aberta.** A desinstalação fecha a janela do programa, que antes podia deixar arquivos para trás.
+- **Servidor e Central no mesmo computador.** Atualizar ou desinstalar o Servidor não encerra mais processos da Central.
+
 ## 2.0.6 — dezembro de 2026
 
 Senha de usuário mais simples. Atualiza por cima da versão instalada; o banco de dados não muda.

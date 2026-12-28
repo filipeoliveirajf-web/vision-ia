@@ -65,6 +65,7 @@ Var AutoOpen
 Var FullScreen
 
 !insertmacro MUI_PAGE_WELCOME
+Page custom JaInstaladoPage JaInstaladoPageLeave
 !insertmacro MUI_PAGE_LICENSE "${STAGE}\LICENCAS.txt"
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
@@ -74,6 +75,10 @@ Var FullScreen
 !insertmacro MUI_UNPAGE_INSTFILES
 
 !insertmacro MUI_LANGUAGE "PortugueseBR"
+
+!define PRODUTO_PAGINA "${APP}"
+!define JA_MANTEM "Mantém a lista de servidores e as preferências."
+!include /CHARSET=UTF8 "${COMUM}/ja_instalado.nsh"
 
 Function .onInit
   ${IfNot} ${RunningX64}
@@ -184,6 +189,7 @@ Section "Vision IA Cliente" SecMain
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\vision-ia.ico"
   WriteRegStr HKLM "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKLM "${UNINST_KEY}" "UninstallString" '"$INSTDIR\Desinstalar.exe"'
+  WriteRegStr HKLM "${UNINST_KEY}" "QuietUninstallString" '"$INSTDIR\Desinstalar.exe" /S'
   WriteRegDWORD HKLM "${UNINST_KEY}" "EstimatedSize" 200
   WriteRegDWORD HKLM "${UNINST_KEY}" "NoModify" 1
   WriteRegDWORD HKLM "${UNINST_KEY}" "NoRepair" 1
@@ -206,4 +212,14 @@ Section "Uninstall"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP}"
   RMDir /r "$INSTDIR"
   DeleteRegKey HKLM "${UNINST_KEY}"
+
+  ; Dados de quem está desinstalando (os de outros usuários do Windows ficam)
+  SetShellVarContext current
+  ${If} ${FileExists} "$APPDATA\${APP}\*.*"
+  ${OrIf} ${FileExists} "$LOCALAPPDATA\${APP}\*.*"
+    MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Apagar também a lista de servidores, as preferências e o acesso salvo deste usuário do Windows?$\r$\n$\r$\nEscolha Não para manter e reaproveitar numa nova instalação." /SD IDNO IDNO keep
+      RMDir /r "$APPDATA\${APP}"
+      RMDir /r "$LOCALAPPDATA\${APP}"
+    keep:
+  ${EndIf}
 SectionEnd

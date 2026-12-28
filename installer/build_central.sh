@@ -109,7 +109,7 @@ mcs -target:exe -platform:x64 -codepage:utf8 -optimize+ -nologo -nostdlib -nocon
 { printf '\xEF\xBB\xBF'; cat installer/vision-ia-central.nsi; } > "$BUILD/vision-ia-central.nsi"
 OUT="$ROOT/dist/VisionIA-Central-Setup-$VERSION.exe"
 SIGNDEF=(); [ -n "${VMS_ASSINATURA_PFX:-}" ] && SIGNDEF=(-DASSINAR="$ROOT/installer/assinar.sh")
-makensis -V2 "${SIGNDEF[@]}" -DVERSION="$VERSION" -DSTAGE="$STAGE" -DOUTFILE="$OUT" "$BUILD/vision-ia-central.nsi"
+makensis -V2 "${SIGNDEF[@]}" -DCOMUM="$ROOT/installer" -DVERSION="$VERSION" -DSTAGE="$STAGE" -DOUTFILE="$OUT" "$BUILD/vision-ia-central.nsi"
 "$ROOT/installer/assinar.sh" "$OUT"
 ls -la "$OUT"
 sha256sum "$OUT" | tee "$OUT.sha256"

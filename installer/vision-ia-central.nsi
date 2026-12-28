@@ -92,6 +92,7 @@ Var hGrpc
 Var hAddr
 
 !insertmacro MUI_PAGE_WELCOME
+Page custom JaInstaladoPage JaInstaladoPageLeave
 !insertmacro MUI_PAGE_LICENSE "${STAGE}\LICENCAS.txt"
 !insertmacro MUI_PAGE_DIRECTORY
 Page custom ConfigPage ConfigPageLeave
@@ -103,6 +104,10 @@ Page custom ConfigPage ConfigPageLeave
 !insertmacro MUI_UNPAGE_INSTFILES
 
 !insertmacro MUI_LANGUAGE "PortugueseBR"
+
+!define PRODUTO_PAGINA "${APP}"
+!define JA_MANTEM "Mantém o banco de dados, os certificados e os servidores registrados."
+!include /CHARSET=UTF8 "${COMUM}/ja_instalado.nsh"
 
 ; ------------------------------------------------------------------ verificações
 Function .onInit
@@ -400,6 +405,7 @@ Section "Vision IA Central" SecMain
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\vision-ia.ico"
   WriteRegStr HKLM "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKLM "${UNINST_KEY}" "UninstallString" '"$INSTDIR\Desinstalar.exe"'
+  WriteRegStr HKLM "${UNINST_KEY}" "QuietUninstallString" '"$INSTDIR\Desinstalar.exe" /S'
   WriteRegDWORD HKLM "${UNINST_KEY}" "NoModify" 1
   WriteRegDWORD HKLM "${UNINST_KEY}" "NoRepair" 1
 SectionEnd

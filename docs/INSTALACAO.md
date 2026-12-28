@@ -25,6 +25,22 @@ pasta de dados separada do programa, que é o que precisa de backup.
 Instalação silenciosa: `VisionIA-Servidor-Setup-<versão>.exe /S /PASSWORD=SenhaForte2026`. Opções:
 `/PORT=` (porta de acesso), `/HTTPSPORT=` (porta do HTTPS) e `/FIREWALL=todas|privadas|nao`.
 
+### Desinstalar
+
+Servidor, Cliente e Central têm desinstalador. Há três caminhos, todos com o mesmo resultado:
+
+- **Configurações do Windows → Aplicativos**, escolha o programa e *Desinstalar*;
+- **menu Iniciar**, na pasta do programa, atalho *Desinstalar*;
+- **o próprio instalador** (a partir da 2.0.7): aberto num computador que já tem o programa, ele pergunta se é para
+  instalar por cima ou desinstalar.
+
+O programa, o serviço, os atalhos e as regras do Firewall são removidos. Os dados (gravações, cadastros, banco da
+Central, lista de servidores do Cliente) só são apagados se você responder *Sim* à pergunta do desinstalador.
+Em vários computadores, sem perguntas e mantendo os dados: `"C:\Program Files\Vision IA Cliente\Desinstalar.exe" /S`.
+
+O Gerador de Licenças não é instalado: para removê-lo, apague a pasta dele, depois de guardar cópia de *Licenças
+emitidas* e de `licencas-emitidas.csv`.
+
 ### Componentes: um servidor completo ou funções separadas
 
 Na instalação nova, a tela *Componentes* pergunta o que o computador vai fazer:

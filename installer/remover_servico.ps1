@@ -22,10 +22,12 @@ if ($svc) {
 & schtasks.exe /End /TN $TaskName 2>&1 | Out-Null
 & schtasks.exe /Delete /F /TN $TaskName 2>&1 | Out-Null
 
-# Encerra processos que tenham sobrado desta instalação (Python e FFmpeg)
+# Encerra processos que tenham sobrado desta instalação (Python, FFmpeg e janelas do programa)
+# (com a barra no fim: sem ela, "Vision IA" pegaria também "Vision IA Central" e "Vision IA Cliente")
 $prefix = (Resolve-Path $InstallDir).Path
 if ($prefix) {
-    Get-Process python, pythonw, ffmpeg, ffprobe, VisionIA-Servico |
+    $prefix = $prefix.TrimEnd('\') + '\'
+    Get-Process python, pythonw, ffmpeg, ffprobe, VisionIA-Servico, VisionIA-Cliente |
         Where-Object { $_.Path -and $_.Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) } |
         Stop-Process -Force
 }

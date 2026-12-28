@@ -126,7 +126,7 @@ BOOTSHA=$(sha256sum "$STAGE/programa/MicrosoftEdgeWebview2Setup.exe" 2>/dev/null
 { printf '\xEF\xBB\xBF'; cat installer/vision-ia.nsi; } > "$BUILD/vision-ia.nsi"
 OUT="$ROOT/dist/VisionIA-Servidor-Setup-$VERSION.exe"
 SIGNDEF=(); [ -n "${VMS_ASSINATURA_PFX:-}" ] && SIGNDEF=(-DASSINAR="$ROOT/installer/assinar.sh")
-makensis -V2 "${SIGNDEF[@]}" -DVERSION="$VERSION" -DSTAGE="$STAGE" -DOUTFILE="$OUT" "$BUILD/vision-ia.nsi"
+makensis -V2 "${SIGNDEF[@]}" -DCOMUM="$ROOT/installer" -DVERSION="$VERSION" -DSTAGE="$STAGE" -DOUTFILE="$OUT" "$BUILD/vision-ia.nsi"
 "$ROOT/installer/assinar.sh" "$OUT"
 ls -la "$OUT"
 sha256sum "$OUT" | tee "$OUT.sha256"

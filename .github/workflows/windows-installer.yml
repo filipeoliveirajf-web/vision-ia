@@ -829,7 +829,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: src
-          sparse-checkout: scripts
+          sparse-checkout: |
+            scripts
+            .github/ci
       - name: Testar o Gerador de Licenças (Windows, sem Python)
         shell: pwsh
         run: |
@@ -867,10 +869,21 @@ jobs:
         if: always()
         shell: pwsh
         run: Get-Content 'C:\ProgramData\Vision IA\logs\vision-ia.log' -ErrorAction SilentlyContinue
+      - name: Desinstalar o Cliente pelo próprio instalador
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist\VisionIA-Cliente-Setup-*.exe | Select-Object -First 1
+          & src\.github\ci\desinstalar-cliente.ps1 -Setup $setup.FullName
+          if (-not (Get-Service -Name 'Vision IA' -ErrorAction SilentlyContinue)) { throw 'Desinstalar o Cliente mexeu no servidor' }
       - name: Desinstalar
         shell: pwsh
         run: |
+          # Com a janela do programa aberta: ela é fechada e não pode deixar arquivos para trás
+          Start-Process -FilePath 'C:\Program Files\Vision IA\programa\VisionIA-Cliente.exe' -ArgumentList '--servidores'
+          Start-Sleep 5
+          if (-not (Get-Process VisionIA-Cliente -ErrorAction SilentlyContinue)) { throw 'A janela do programa não abriu' }
           Start-Process -Wait -FilePath 'C:\Program Files\Vision IA\Desinstalar.exe' -ArgumentList '/S', '_?=C:\Program Files\Vision IA'
+          if (Test-Path 'C:\Program Files\Vision IA\programa') { throw 'A desinstalação deixou arquivos do programa' }
           if (Get-ScheduledTask -TaskName 'Vision IA' -ErrorAction SilentlyContinue) { throw 'Serviço não foi removido' }
           if (Get-Process ffmpeg -ErrorAction SilentlyContinue) { throw 'FFmpeg ficou rodando' }
           if (Get-NetFirewallRule -DisplayName 'Vision IA*' -ErrorAction SilentlyContinue) { throw 'A desinstalação deixou regras no firewall' }
