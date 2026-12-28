@@ -1,0 +1,22 @@
+name: Teste rápido do desinstalador (temporário)
+on:
+  push:
+    branches: [claude/teste-desinstalar]
+jobs:
+  t:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $s = (Resolve-Path teste\cliente.exe).Path
+          Start-Process -Wait $s '/S'
+          New-Item -ItemType Directory -Force "$env:APPDATA\Vision IA Cliente", "$env:LOCALAPPDATA\Vision IA Cliente\programa" | Out-Null
+          'x' > "$env:APPDATA\Vision IA Cliente\servidores.txt"
+          $foto = Start-Job { Add-Type -AssemblyName System.Windows.Forms, System.Drawing; foreach ($i in 1..70) { $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $m = New-Object Drawing.Bitmap $b.Width, $b.Height; [Drawing.Graphics]::FromImage($m).CopyFromScreen(0,0,0,0,$b.Size); $m.Save("C:\fotos-$i.png"); Start-Sleep -Milliseconds 400 } }
+          Start-Sleep 5
+          .github\ci\desinstalar-cliente.ps1 -Setup $s
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: fotos, path: 'C:\fotos-*.png' }
