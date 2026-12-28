@@ -1,5 +1,15 @@
 # Notas da versão
 
+## 2.0.6 — dezembro de 2026
+
+Senha de usuário mais simples. Atualiza por cima da versão instalada; o banco de dados não muda.
+
+- **A senha que você digita é a que vale.** Ao criar um usuário, o administrador escolhe a senha e a pessoa entra direto
+  com ela. A troca no primeiro acesso só é pedida se a opção for marcada.
+- **Definir senha.** Substitui o *Redefinir senha*, que só gerava senhas temporárias: agora o administrador escolhe a nova
+  senha, com as opções *Mostrar senha* e *Gerar uma senha*.
+- **Primeiro acesso.** Quando a troca é pedida, a tela não exige mais digitar de novo a senha usada para entrar.
+
 ## 2.0.5 — dezembro de 2026
 
 Uma foto por pessoa nas capturas de rosto. Atualiza por cima da versão instalada.

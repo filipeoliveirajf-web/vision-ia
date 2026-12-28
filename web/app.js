@@ -120,12 +120,14 @@ $("#login-form").addEventListener("submit", async (e) => {
     $("#login-info").textContent = "";
     $("#login-code-wrap").classList.add("hidden");
     e.target.code.value = "";
-    boot();
+    state.loginPassword = f.get("password");   // só até entrar: a troca obrigatória não a pede de novo
+    await boot();
+    state.loginPassword = null;
   } catch (err) { $("#login-error").textContent = err.message; }
 });
 $("#login-forgot").addEventListener("click", (e) => {
   e.preventDefault();
-  $("#login-info").innerHTML = "Peça ao administrador para redefinir sua senha em <b>Usuários → Redefinir senha</b>. " +
+  $("#login-info").innerHTML = "Peça ao administrador para redefinir sua senha em <b>Usuários → Definir senha</b>. " +
     "Se for o único administrador, no computador servidor abra o <b>Prompt de Comando</b> na pasta do Vision IA e rode " +
     "<code>VisionIA.exe --redefinir-senha seu_usuario</code>: será gerada uma senha temporária.";
 });

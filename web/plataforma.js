@@ -90,12 +90,13 @@ async function setupCompanySwitch() {
 
 // ------------------------------------------------------------------ troca de senha obrigatória
 function forcePasswordChange() {
+  const known = state.loginPassword;       // acabou de entrar com ela
   $("#login").classList.add("hidden");
   $("#shell").classList.remove("hidden");
   const body = openModal(`<h3>Defina uma nova senha</h3>
-    <p class="muted">Por segurança, troque a senha ${state.user.username === "admin" ? "inicial " : "temporária "}antes de continuar.
-      Use pelo menos 8 caracteres, com letras e números.</p>
-    <form id="fp" class="stack"><label>Senha atual<input type="password" name="current" required autocomplete="current-password"></label>
+    <p class="muted">Este é o seu primeiro acesso com esta senha. Crie a sua própria para continuar.</p>
+    <p class="muted">Mínimo de 8 caracteres, com letras e números.</p>
+    <form id="fp" class="stack">${known ? "" : `<label>Senha usada para entrar<input type="password" name="current" required autocomplete="current-password"></label>`}
       <label>Nova senha<input type="password" name="new" required minlength="8" autocomplete="new-password"></label>
       <label>Repita a nova senha<input type="password" name="again" required minlength="8" autocomplete="new-password"></label>
       <button class="primary">Salvar e entrar</button><p class="error" id="fp-err"></p></form>`);
@@ -105,11 +106,35 @@ function forcePasswordChange() {
     const f = Object.fromEntries(new FormData(e.target));
     if (f.new !== f.again) { $("#fp-err").textContent = "As senhas não conferem"; return; }
     try {
-      await api("/api/me/password", { method: "POST", body: { current: f.current, new: f.new } });
+      await api("/api/me/password", { method: "POST", body: { current: known || f.current, new: f.new } });
       $(".modal-close").classList.remove("hidden");
       closeModal();
       boot();
     } catch (err) { $("#fp-err").textContent = err.message; }
+  });
+}
+
+// ------------------------------------------------------------------ senha definida pelo administrador
+function passwordFields() {
+  return `<div class="row"><label>Senha<input name="password" type="password" required minlength="8" maxlength="200" autocomplete="new-password"></label>
+      <label>Repita a senha<input name="again" type="password" required maxlength="200" autocomplete="new-password"></label></div>
+    <div class="row"><label class="inline"><input type="checkbox" name="show"> Mostrar senha</label><button type="button" data-gen>Gerar uma senha</button></div>
+    <small class="muted">Mínimo de 8 caracteres, com letras e números.</small>
+    <label class="inline"><input type="checkbox" name="must_change"> Pedir para a pessoa trocar a senha no primeiro acesso</label>`;
+}
+function bindPasswordFields(f) {
+  const show = () => { f.password.type = f.again.type = f.show.checked ? "text" : "password"; };
+  const check = () => f.again.setCustomValidity(f.again.value === f.password.value ? "" : t("As senhas não conferem"));
+  f.show.addEventListener("change", show);
+  f.password.addEventListener("input", check);
+  f.again.addEventListener("input", check);
+  $("[data-gen]", f).addEventListener("click", () => {
+    // sem letras e números que se confundem (0/O, 1/l/I); sempre com os dois tipos
+    const pick = (abc, n) => [...crypto.getRandomValues(new Uint32Array(n))].map((x) => abc[x % abc.length]).join("");
+    f.password.value = f.again.value = pick("ABCDEFGHJKMNPQRSTUVWXYZ", 1) + pick("abcdefghjkmnpqrstuvwxyz", 6) + pick("23456789", 4);
+    f.show.checked = true;
+    show();
+    check();
   });
 }
 
@@ -200,7 +225,7 @@ routes["usuarios"] = async () => {
     ["scope", "Acesso a câmeras", (v) => esc(scopeText(v))],
     ["active", "Situação", (v, u) => (v ? `<span class="badge ok">ativo</span>` : `<span class="badge">inativo</span>`) + (u.mfa_enabled ? ' <span class="badge">2 etapas</span>' : "") + (u.must_change ? ' <span class="badge warn">trocar senha</span>' : "")],
     ["last_login", "Último acesso", (v) => (v ? fmtTime(v) : "—")],
-    ["id", "", (v, u) => manage && u.id !== state.user.id ? `<button data-edit="${v}">Editar</button> <button data-reset="${v}">Redefinir senha</button> <button data-more="${v}">…</button>` : ""],
+    ["id", "", (v, u) => manage && u.id !== state.user.id ? `<button data-edit="${v}">Editar</button> <button data-reset="${v}">Definir senha</button> <button data-more="${v}">…</button>` : ""],
   ], users);
   // Matriz de permissões dos perfis
   const perms = rolesInfo.permissions;
@@ -221,7 +246,8 @@ routes["usuarios"] = async () => {
           <label title="Simples: só Monitoramento com os alertas ao lado, Eventos e Reprodução, sem telas de configuração. Não muda as permissões.">Interface<select name="interface">
             <option value="">Conforme o perfil</option><option value="simples" ${u.interface === "simples" ? "selected" : ""}>Simples (operador)</option><option value="completa" ${u.interface === "completa" ? "selected" : ""}>Completa</option></select></label>
           ${state.user.superadmin && state.user.multiempresa && comps.length ? `<label>Empresa<select name="company_id">${comps.map((c) => `<option value="${c.id}" ${c.id === u.company_id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>` : ""}
-          ${u.id ? `<label class="inline"><input type="checkbox" name="active" ${u.active ? "checked" : ""}> Ativo</label>` : `<label>Senha (vazio = gerar temporária)<input name="password" type="password" autocomplete="new-password"></label>`}</div>
+          ${u.id ? `<label class="inline"><input type="checkbox" name="active" ${u.active ? "checked" : ""}> Ativo</label>` : ""}</div>
+        ${u.id ? "" : passwordFields()}
         <fieldset><legend>Câmeras que pode ver (vazio = todas da empresa)</legend>
           <label>Setores<select name="sectors" multiple size="4">${org.sectors.map((s) => `<option ${sc.sectors?.includes(s) ? "selected" : ""}>${esc(s)}</option>`).join("")}</select></label>
           <label>Unidades<select name="units" multiple size="3">${org.units.map((x) => `<option value="${x.id}" ${sc.units?.includes(x.id) ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
@@ -231,6 +257,7 @@ routes["usuarios"] = async () => {
           <p class="muted"><small>Parte do perfil escolhido. Marque ou desmarque para liberar ou bloquear algo só para este usuário.</small></p><div id="pf-up"></div></details>
         <p class="muted" style="margin:0"><small>Interface simples: o usuário vê só Monitoramento (com os alertas ao lado), Eventos e Reprodução. Quem administra usuários, perfis, licença ou o servidor usa sempre a completa.</small></p>
         <button class="primary">Salvar</button></form>`);
+    if (!u.id) bindPasswordFields($("#uf", body));
     const roleOf = (id) => roles.find((r) => r.id === id);
     const ifaceHint = () => { $("select[name=interface] option", body).textContent = `Conforme o perfil (${roleOf($("select[name=role]", body).value)?.interface === "simples" ? "simples" : "completa"})`; };
     ifaceHint();
@@ -261,10 +288,9 @@ routes["usuarios"] = async () => {
       try {
         if (u.id) { b.active = f.active.checked; await api(`/api/users/${u.id}`, { method: "PUT", body: b }); toast("Usuário atualizado"); }
         else {
-          Object.assign(b, { username: f.username.value, password: f.password.value });
-          const r = await api("/api/users", { method: "POST", body: b });
-          if (r.temporary_password) alert(`Senha temporária de ${b.username}: ${r.temporary_password}\n\nO sistema pedirá uma senha nova no primeiro acesso.`);
-          else toast("Usuário criado");
+          Object.assign(b, { username: f.username.value, password: f.password.value, must_change: f.must_change.checked });
+          await api("/api/users", { method: "POST", body: b });
+          toast("Usuário criado");
         }
         closeModal(); renderTab(state.active);
       } catch (err) { showError(err); }
@@ -272,10 +298,21 @@ routes["usuarios"] = async () => {
   };
   $("#u-new", el).addEventListener("click", () => form());
   $$("[data-edit]", el).forEach((b) => b.addEventListener("click", () => form(users.find((u) => u.id === Number(b.dataset.edit)))));
-  $$("[data-reset]", el).forEach((b) => b.addEventListener("click", async () => {
+  $$("[data-reset]", el).forEach((b) => b.addEventListener("click", () => {
     const u = users.find((x) => x.id === Number(b.dataset.reset));
-    if (!confirm(`Gerar uma senha temporária para ${u.username}? As sessões dele serão encerradas.`)) return;
-    try { const r = await api(`/api/users/${u.id}/reset`, { method: "POST" }); alert(`Senha temporária de ${u.username}: ${r.temporary_password}`); renderTab(state.active); } catch (err) { showError(err); }
+    const body = openModal(`<h3>Definir senha de ${esc(u.username)}</h3><form id="up" class="stack">${passwordFields()}
+      <small class="muted">Se a pessoa estiver com o sistema aberto, terá de entrar de novo com a senha nova.</small>
+      <button class="primary">Salvar senha</button></form>`);
+    const f = $("#up", body);
+    bindPasswordFields(f);
+    f.password.focus();
+    f.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        await api(`/api/users/${u.id}/reset`, { method: "POST", body: { password: f.password.value, must_change: f.must_change.checked } });
+        toast("Senha definida"); closeModal(); renderTab(state.active);
+      } catch (err) { showError(err); }
+    });
   }));
   $$("[data-more]", el).forEach((b) => b.addEventListener("click", async () => {
     const u = users.find((x) => x.id === Number(b.dataset.more));

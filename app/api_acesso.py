@@ -345,14 +345,23 @@ def update_user(uid: int, body: UserUpdate, ctx=need("users.manage")):
     return _user_out(db.one("SELECT * FROM users WHERE id = ?", (uid,)))
 
 
+class ResetIn(BaseModel):
+    password: str = Field("", max_length=200)      # vazia = o servidor gera uma temporária
+    must_change: bool = True
+
+
 @router.post("/api/users/{uid}/reset")
-def reset_user_password(uid: int, ctx=need("users.manage")):
-    """Recuperação de senha pelo administrador: gera uma senha temporária (troca obrigatória no acesso)."""
+def reset_user_password(uid: int, body: ResetIn = ResetIn(), ctx=need("users.manage")):
+    """O administrador define a senha de outro usuário (ou gera uma temporária, com troca obrigatória no acesso)."""
     u = _target_user(ctx, uid)
-    temp = "Vi" + seguranca.new_recovery_codes(1)[0].replace("-", "") + "7"
-    db.execute("UPDATE users SET password_hash = ?, must_change = 1 WHERE id = ?", (auth.hash_password(temp), uid))
+    temp = "" if body.password else "Vi" + seguranca.new_recovery_codes(1)[0].replace("-", "") + "7"
+    if body.password and (problem := seguranca.password_problem(body.password, u["username"])):
+        raise HTTPException(400, problem)
+    must = body.must_change or bool(temp)
+    db.execute("UPDATE users SET password_hash = ?, must_change = ?, password_changed_at = ? WHERE id = ?",
+               (auth.hash_password(body.password or temp), int(must), time.time(), uid))
     auth.revoke_user(uid)
-    auditoria.log_action(ctx, "senha_redefinida", u["username"])
+    auditoria.log_action(ctx, "senha_redefinida", u["username"], {"troca_no_acesso": must})
     return {"temporary_password": temp}
 
 

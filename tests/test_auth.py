@@ -38,6 +38,34 @@ def test_password_policy_and_must_change(admin):
     assert admin.get("/api/cameras").status_code == 200
 
 
+def test_administrador_escolhe_a_senha(admin):
+    from conftest import ADMIN as adm
+
+    r = admin.post("/api/users", json={"username": "direto", "password": "Portaria2026", "role": "operador",
+                                       "must_change": False})
+    assert r.status_code == 200 and not r.json()["temporary_password"]
+    uid = r.json()["id"]
+    assert login(admin, "direto", "Portaria2026").json()["must_change"] is False      # entra direto
+    assert admin.get("/api/cameras").status_code == 200
+    old = admin.cookies.get("vms_session") or next(iter(admin.cookies.values()))
+    login(admin, *adm)
+    assert admin.post(f"/api/users/{uid}/reset", json={"password": "123", "must_change": False}).status_code == 400
+    r = admin.post(f"/api/users/{uid}/reset", json={"password": "Recepcao2026", "must_change": False})
+    assert r.status_code == 200 and not r.json()["temporary_password"]
+    admin.cookies.clear()
+    admin.cookies.set("vms_session", old)
+    assert admin.get("/api/me").status_code == 401                                    # a sessão antiga caiu
+    assert login(admin, "direto", "Portaria2026").status_code == 401
+    assert login(admin, "direto", "Recepcao2026").json()["must_change"] is False
+    # com a troca pedida, e o modo antigo (sem corpo: o servidor gera)
+    login(admin, *adm)
+    admin.post(f"/api/users/{uid}/reset", json={"password": "Entrada2026"})
+    assert login(admin, "direto", "Entrada2026").json()["must_change"] is True
+    login(admin, *adm)
+    temp = admin.post(f"/api/users/{uid}/reset").json()["temporary_password"]
+    assert temp and login(admin, "direto", temp).json()["must_change"] is True
+
+
 def test_logout_revokes_session(app_client):
     login(app_client, *ADMIN)
     token = app_client.cookies.get("vms_session") or next(iter(app_client.cookies.values()))

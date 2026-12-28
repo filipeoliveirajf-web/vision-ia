@@ -98,10 +98,10 @@ do Vision IA Cliente*, e no botão *Servidores* da tela de espera, quando o serv
   (TOTP). Gera 8 códigos de recuperação de uso único.
 - Sessões: 12 horas (30 dias com "manter conectado"); o usuário vê e encerra as suas sessões em
   Minha conta; o administrador pode encerrar as de outros. Desativar um usuário encerra as sessões.
-- **Esqueci a senha**: o administrador redefine em Usuários → Redefinir senha (gera senha temporária
-  com troca obrigatória). Se o único administrador perder o acesso, no próprio servidor use o atalho
+- **Esqueci a senha**: o administrador escolhe outra em Usuários → Definir senha. A pessoa entra direto com ela; a
+  troca no primeiro acesso só é pedida se o administrador marcar essa opção. Se o único administrador perder o acesso, no próprio servidor use o atalho
   **Redefinir senha de usuário do Vision IA** (menu Iniciar) ou `vision_ia.py --redefinir-senha admin`.
-  A senha temporária vale para um acesso, desliga o MFA do usuário e encerra as sessões dele.
+  Esse atalho gera uma senha temporária, que vale para um acesso, desliga o MFA do usuário e encerra as sessões dele.
 
 ## Licença
 
