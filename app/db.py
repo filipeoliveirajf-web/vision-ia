@@ -585,6 +585,8 @@ MIGRATIONS = [
     # 1.7 (D4): câmera transferida para outro servidor pela Central (fica desligada aqui, com as gravações)
     ("cameras", "transferida_para", "TEXT"),
     ("cameras", "transferida_em", "REAL"),
+    # 2.0.5: o momento da foto escolhida (a captura junta as passagens seguidas da mesma pessoa)
+    ("face_captures", "photo_ts", "REAL"),
 ]
 
 # UUID versão 4 gerado pelo próprio SQLite (cada randomblob é sorteado por linha)

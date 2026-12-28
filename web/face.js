@@ -138,7 +138,7 @@ FC_VIEWS.painel = async (body) => {
     const kpi = (label, val, foot, color) => `<div class="card kpi c-${color}"><div class="kpi-label">${label}</div><div class="kpi-value">${val}</div><div class="kpi-foot">${foot}</div></div>`;
     $("#fc-k", body).innerHTML = [
       kpi("Câmeras com reconhecimento", `${s.cameras_online}<small>/${s.cameras_enabled}</small>`, s.cameras_offline ? `${s.cameras_offline} sem imagem` : "todas com imagem", "blue"),
-      kpi("Rostos capturados hoje", s.captures_today, "uma foto por passagem", "cyan"),
+      kpi("Rostos capturados hoje", s.captures_today, "a melhor foto de cada pessoa", "cyan"),
       kpi("Pessoas cadastradas (ativas)", s.persons, `limite da licença: ${s.license?.max_cadastros || "sem limite"}`, "violet"),
       kpi("Ocorrências hoje", s.events_today, `${s.reviewed_today} revisadas`, "cyan"),
       kpi("Aguardando revisão", s.pending, "últimos 30 dias", s.pending ? "red" : "green"),
@@ -171,10 +171,14 @@ let fcReason = "";   // justificativa das buscas desta sessão (cada busca vai p
 function fcCapHtml(c) {
   const who = c.person ? esc(c.person) : c.comparable ? "Sem cadastro" : "Sem qualidade para comparar";
   const sim = c.search_similarity ?? (c.person ? c.similarity : null);
-  return `<button type="button" class="fc-cap" data-cap="${c.id}"><img src="/api/face/captures/${c.id}/photo" loading="lazy" alt="">
+  return `<button type="button" class="fc-cap" data-cap="${c.id}"><img src="/api/face/captures/${c.id}/photo?v=${c.photo_ts}" loading="lazy" alt="">
     <span><b class="${c.person ? "" : "muted"}">${who}</b>${sim != null ? ` <small>${fcPct(sim)}</small>` : ""}
     ${c.status === "confirmado" ? `<span class="badge ok">Conferida</span>` : ""}
-    <small class="muted">${esc(c.camera)}</small><small class="muted">${fmtTime(c.ts)}</small></span></button>`;
+    <small class="muted">${esc(c.camera)}</small><small class="muted">${fcSeen(c)}</small></span></button>`;
+}
+// uma captura junta as passagens seguidas da mesma pessoa: mostra o período
+function fcSeen(c) {
+  return c.last_ts - c.ts < 60 ? fmtTime(c.ts) : `${fmtTime(c.ts)} – ${fmtTime(c.last_ts).split(" ").pop()}`;
 }
 function fcCapBind(box, onChange) {
   $$("[data-cap]", box).forEach((b) => b.addEventListener("click", () => fcCapModal(Number(b.dataset.cap), onChange).catch(showError)));
@@ -184,8 +188,8 @@ async function fcCapModal(cid, onChange) {
   const c = await api(`/api/face/captures/${cid}`);
   const search = can("face.forensics") && c.comparable;
   const body = openModal(`<h3>Rosto capturado</h3>
-    <p class="muted">${esc(c.camera)} · ${fmtTime(c.ts)}</p>
-    <div class="fc-compare"><figure><img src="/api/face/captures/${c.id}/photo" alt=""><figcaption>Câmera</figcaption></figure>
+    <p class="muted">${esc(c.camera)} · ${fcSeen(c)}${c.seen > 1 ? ` · Passagens: ${c.seen}` : ""}</p>
+    <div class="fc-compare"><figure><img src="/api/face/captures/${c.id}/photo?v=${c.photo_ts}" alt=""><figcaption>Câmera</figcaption></figure>
       <div class="stack"><p style="margin:0"><b>Pessoa sugerida:</b> ${c.person ? `${esc(c.person)} ${c.similarity != null ? fcPct(c.similarity) : ""} ${fcList(c.person_list)}` : `<span class="muted">nenhuma</span>`}</p>
         ${c.operator ? `<p class="muted" style="margin:0">Conferida por ${esc(c.operator)} em ${fmtTime(c.reviewed_ts)}</p>` : ""}
         ${c.comparable ? "" : `<p class="warn-text" style="margin:0">A qualidade desta foto não permite comparar.</p>`}
@@ -224,7 +228,7 @@ async function fcCapModal(cid, onChange) {
       <div class="fc-caps">${r.results.map(fcCapHtml).join("")}</div>`);
     fcCapBind(out, onChange);
   });
-  $("#fc-crec", body)?.addEventListener("click", () => { closeModal(); location.hash = `#/gravacoes?camera=${c.camera_id}&date=${dayStr(new Date(c.ts * 1000))}&ts=${c.ts - 10}`; });
+  $("#fc-crec", body)?.addEventListener("click", () => { closeModal(); location.hash = `#/gravacoes?camera=${c.camera_id}&date=${dayStr(new Date(c.photo_ts * 1000))}&ts=${c.photo_ts - 10}`; });
   $("#fc-cd", body)?.addEventListener("click", async () => {
     if (!confirm("Excluir esta captura? A foto e a assinatura são apagadas.")) return;
     try { await api(`/api/face/captures/${cid}`, { method: "DELETE" }); done("Captura excluída"); } catch (e) { showError(e); }
@@ -249,7 +253,8 @@ FC_VIEWS.capturas = async (body) => {
       <label>Câmera<select name="camera"><option value="">Todas</option>${state.cameras.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select></label>
       <label>Mostrar<select name="kind"><option value="">Todas as capturas</option>${Object.entries(FC_CAP_KINDS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label></form>
     <div class="fc-caps" id="fc-cl"></div>
-    <div class="toolbar"><span class="muted" id="fc-cn1"></span><button id="fc-cp" disabled>Anterior</button><button id="fc-cx" disabled>Próxima</button></div>
+    <div class="toolbar"><span class="muted" id="fc-cn1"></span><button id="fc-cp" disabled>Anterior</button><button id="fc-cx" disabled>Próxima</button>
+      ${can("face.manage") ? `<button id="fc-cm">Juntar fotos repetidas</button><span class="muted" id="fc-cms"></span>` : ""}</div>
     <p class="muted" id="fc-cret" style="font-size:12px;margin:0"></p></div>`));
   const LIM = 60;
   let offset = 0, seq = 0, last = "";
@@ -259,7 +264,7 @@ FC_VIEWS.capturas = async (body) => {
     const r = await api(`/api/face/captures?${new URLSearchParams({ ...f, limit: LIM, offset, quiet })}`);
     if (my !== seq) return;
     // só redesenha quando mudou: as fotos não piscam a cada atualização
-    const sig = JSON.stringify(r.rows.map((c) => [c.id, c.score, c.person, c.status]));
+    const sig = JSON.stringify(r.rows.map((c) => [c.id, c.score, c.last_ts, c.person, c.status]));
     if (sig !== last || !r.rows.length) {
       last = sig;
       const list = $("#fc-cl", body);
@@ -275,7 +280,28 @@ FC_VIEWS.capturas = async (body) => {
   $("#fc-cf", body).addEventListener("change", () => { offset = 0; load().catch(showError); });
   $("#fc-cp", body).addEventListener("click", () => { offset = Math.max(0, offset - LIM); load().catch(showError); });
   $("#fc-cx", body).addEventListener("click", () => { offset += LIM; load().catch(showError); });
+  const btn = $("#fc-cm", body);
+  const follow = async () => {      // acompanha a junção até o fim
+    btn.disabled = true;
+    try {
+      let j;
+      while ((j = await api("/api/face/captures/merge")).running) {
+        $("#fc-cms", body).textContent = `Analisando ${j.done} de ${j.total}…`;
+        await new Promise((ok) => setTimeout(ok, 1000));
+        if (!body.isConnected) return;
+      }
+      $("#fc-cms", body).textContent = j.error ? "" : `Fotos repetidas removidas: ${j.removed}`;
+      if (j.error) showError(new Error(j.error));
+      offset = 0;
+      await load(true);
+    } finally { btn.disabled = false; }
+  };
+  btn?.addEventListener("click", async () => {
+    if (!confirm("Juntar as fotos repetidas da mesma pessoa? Fica a melhor foto de cada uma, por câmera e período. As outras são apagadas e não podem ser recuperadas.")) return;
+    try { await api("/api/face/captures/merge", { method: "POST" }); await follow(); } catch (e) { showError(e); }
+  });
   await load();
+  if (btn) api("/api/face/captures/merge").then((j) => { if (j.running) return follow(); }).catch(() => {});
   const t = setInterval(() => { if (!offset && !offscreen(body)) load(true).catch(() => {}); }, 5000);
   return () => clearInterval(t);
 };
@@ -660,6 +686,7 @@ FC_VIEWS.config = async (body) => {
         <label>Guardar ocorrências por (dias)<input type="number" name="match_retention_days" min="1" max="3650" value="${s.match_retention_days}" ${ro}></label>
         <label>Limite de espaço das evidências (MB)<input type="number" name="storage_limit_mb" min="100" max="1000000" value="${s.storage_limit_mb}" ${ro}></label>
         <label>Guardar capturas de rosto por (dias)<input type="number" name="capture_retention_days" min="1" max="3650" value="${s.capture_retention_days}" ${ro}></label>
+        <label>Juntar capturas da mesma pessoa por (min)<input type="number" name="capture_merge_min" min="1" max="1440" value="${s.capture_merge_min}" ${ro}></label>
         <label>Limite de espaço das capturas (MB)<input type="number" name="capture_storage_mb" min="64" max="1000000" value="${s.capture_storage_mb}" ${ro}></label></div>
         <label class="inline"><input type="checkbox" name="store_match_templates" ${s.store_match_templates ? "checked" : ""} ${ro}> Guardar a assinatura cifrada das ocorrências e capturas (permite a busca forense)</label>
         <label class="inline"><input type="checkbox" name="alerts.popup" ${s.alerts?.popup ? "checked" : ""} ${ro}> Mostrar alerta na tela ao encontrar alguém de coleção com alerta</label>`).outerHTML}
@@ -674,7 +701,7 @@ FC_VIEWS.config = async (body) => {
     const data = { detector: f.detector.value, recognizer: f.recognizer.value, candidates: n("candidates"), detect_conf: n("detect_conf"),
       analysis_fps: n("analysis_fps"), max_attempts: n("max_attempts"), queue_per_camera: n("queue_per_camera"), workers: n("workers"),
       unknown_dedup_s: n("unknown_dedup_s"), match_retention_days: n("match_retention_days"), storage_limit_mb: n("storage_limit_mb"),
-      capture_retention_days: n("capture_retention_days"), capture_storage_mb: n("capture_storage_mb"),
+      capture_retention_days: n("capture_retention_days"), capture_storage_mb: n("capture_storage_mb"), capture_merge_min: n("capture_merge_min"),
       store_match_templates: f.store_match_templates.checked, alerts: { ...s.alerts, popup: f.elements["alerts.popup"].checked },
       thresholds: { ...s.thresholds, [f.recognizer.value]: n("threshold") }, quality: {} };
     for (const k of Object.keys(q)) data.quality[k] = n(`q.${k}`);

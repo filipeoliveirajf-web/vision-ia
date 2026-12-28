@@ -1,5 +1,17 @@
 # Notas da versão
 
+## 2.0.5 — dezembro de 2026
+
+Uma foto por pessoa nas capturas de rosto. Atualiza por cima da versão instalada.
+
+- **Só a melhor foto de cada pessoa.** Quem aparece várias vezes na mesma câmera fica numa captura só, com a foto mais de
+  frente, inteira e nítida. As fotos borradas ou de lado da mesma passagem deixam de virar capturas separadas. A captura
+  mostra o período e quantas vezes a pessoa passou.
+- **Tempo de junção.** Por padrão, 30 minutos sem aparecer (e no máximo um dia). Muda em *Reconhecimento Facial →
+  Configurações → Juntar capturas da mesma pessoa por (min)*.
+- **Limpar as que já estão salvas.** *Reconhecimento Facial → Capturas → Juntar fotos repetidas* deixa a melhor de cada
+  pessoa, por câmera e período, e apaga as outras. Capturas já conferidas por um operador não são trocadas.
+
 ## 2.0.4 — dezembro de 2026
 
 Webcam USB no servidor. Atualiza por cima da versão instalada; o banco de dados não muda.

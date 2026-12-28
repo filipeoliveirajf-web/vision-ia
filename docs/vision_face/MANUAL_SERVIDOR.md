@@ -40,6 +40,7 @@ pip install -r requirements.txt
 | Retenção das ocorrências | 90 dias | A política da empresa pode encurtar |
 | Espaço máximo das evidências | 2048 MB | As mais antigas saem primeiro |
 | Guardar capturas de rosto por | 30 dias | A política da empresa pode encurtar |
+| Juntar capturas da mesma pessoa por | 30 min | Tempo sem aparecer na câmera para virar outra captura (no mínimo uma por dia) |
 | Limite de espaço das capturas | 2048 MB | As mais antigas saem primeiro |
 
 **Capturas.** Por padrão, toda câmera com reconhecimento facial guarda a foto de quem passa, **inclusive de pessoas não

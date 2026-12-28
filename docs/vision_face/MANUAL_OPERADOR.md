@@ -20,8 +20,10 @@ seu perfil.
 
 ## Capturas
 
-Como no registro de placas, toda pessoa que passa por uma câmera com reconhecimento facial deixa **uma foto por
-passagem** (a mais nítida), mesmo sem cadastro. Filtre por dia, câmera e tipo e clique numa foto para:
+Como no registro de placas, toda pessoa que passa por uma câmera com reconhecimento facial deixa **uma foto**, a
+melhor dela, mesmo sem cadastro. Se voltar à mesma câmera em até 30 minutos (ajustável), continua na mesma captura, que
+mostra o período e o número de passagens. **Juntar fotos repetidas** (permissão `face.manage`) faz o mesmo com as capturas
+já guardadas: fica a melhor foto e as outras são apagadas, sem volta. Filtre por dia, câmera e tipo e clique numa foto para:
 
 - **Comparar com o cadastro**: mostra as pessoas cadastradas mais parecidas, com a similaridade. *É esta pessoa* registra
   a sua conferência (permissão `face.validate`);

@@ -46,6 +46,7 @@ DEFAULTS: dict = {
     "store_match_templates": True,  # guarda a assinatura (cifrada) das correspondências para a busca forense
     "capture_retention_days": 30,   # capturas de rosto (a política da empresa pode encurtar)
     "capture_storage_mb": 2048,     # espaço máximo das capturas de rosto
+    "capture_merge_min": 30,        # a mesma pessoa de volta à câmera neste tempo fica numa captura só
     "unknown_dedup_s": 120,
     "alerts": {"popup": True, "priority_watchlist": "alta"},
 }
@@ -119,6 +120,8 @@ def validate(new: dict) -> dict:
         raise ValueError("Prazo das capturas entre 1 e 3650 dias")
     if not 64 <= int(s["capture_storage_mb"]) <= 1_000_000:
         raise ValueError("Limite de espaço das capturas inválido")
+    if not 1 <= int(s["capture_merge_min"]) <= 1440:
+        raise ValueError("Tempo para juntar as capturas da mesma pessoa entre 1 e 1440 minutos")
     s["gpu_devices"] = [int(x) for x in s["gpu_devices"]]
     return s
 

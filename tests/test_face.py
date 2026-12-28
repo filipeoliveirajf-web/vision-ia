@@ -855,3 +855,104 @@ def test_29_capturas_respeitam_camera_e_permissao(face, cams):
         login(face, *ADMIN)
     assert face.delete(f"/api/face/captures/{seen}").status_code == 200
     assert face.get(f"/api/face/captures/{seen}").status_code == 404
+
+
+@needs_models
+@needs_video
+def test_30_mesma_pessoa_fica_com_a_melhor_foto(face, cams):
+    from app import config, db
+    from app.face import capturas
+    from app.face.pipeline import FacePipeline
+
+    def later(st, seconds):
+        st.tracks.clear()
+        st.face_tracks.clear()
+        for c in st.recent_caps:
+            c.ts, c.visit_ts = c.ts - seconds, c.visit_ts - seconds
+
+    p = FacePipeline()
+    blurred = cv2.GaussianBlur(frame(SAME_A), (0, 0), 0.6)
+    st = _run(p, cams[0], [blurred])
+    first = _caps(cams[0])
+    assert len(first) == 1
+    # volta 10 minutos depois, com imagem melhor: a mesma captura, com a foto trocada
+    later(st, 600)
+    _run(p, cams[0], [frame(SAME_B)])
+    (c,) = _caps(cams[0])
+    assert c["id"] == first[0]["id"] and c["seen"] == 2 and c["score"] > first[0]["score"]
+    assert c["photo"] != first[0]["photo"] and c["photo_ts"] > first[0]["photo_ts"]
+    assert not (config.FACE_CAPTURES_DIR / first[0]["photo"]).exists()
+    # volta com imagem pior: a foto boa continua
+    later(st, 600)
+    _run(p, cams[0], [blurred])
+    assert [(r["photo"], r["seen"]) for r in _caps(cams[0])] == [(c["photo"], 3)]
+    # outras pessoas não entram na captura dela
+    _run(p, cams[0], [frame(OTHER)])
+    assert len(_caps(cams[0])) == 3
+    # depois do tempo de junção é outra captura
+    later(st, 31 * 60)
+    _run(p, cams[0], [frame(SAME_B)])
+    assert len(_caps(cams[0])) == 4
+    # captura excluída pelo operador: a próxima passagem é gravada de novo, não some junto
+    capturas.delete("camera_id = ?", (cams[0],))
+    later(st, 60)
+    _run(p, cams[0], [frame(SAME_B)])
+    (c,) = _caps(cams[0])
+    # captura já conferida pelo operador: a foto não muda mais
+    db.execute("UPDATE face_captures SET status = 'confirmado' WHERE id = ?", (c["id"],))
+    capturas.improve(c["id"], time.time(), b"x", {"score": 1}, None, "m", "1", comparable=True)
+    assert _caps(cams[0])[0]["photo"] == c["photo"]
+
+
+@needs_models
+@needs_video
+def test_31_juntar_as_fotos_repetidas_ja_guardadas(face, cams):
+    from app import config, db
+    from app.face import ajustes
+    from app.face.pipeline import FacePipeline
+
+    def merge():
+        assert face.post("/api/face/captures/merge").status_code == 200
+        end = time.time() + 30
+        while (j := face.get("/api/face/captures/merge").json())["running"] and time.time() < end:
+            time.sleep(0.1)
+        assert not j["running"] and not j["error"], j
+        return j
+
+    blurred = cv2.GaussianBlur(frame(SAME_A), (0, 0), 0.6)
+    for f in (blurred, frame(SAME_A), frame(SAME_B), frame(OTHER)):      # pipelines novos: não lembram das anteriores
+        _run(FacePipeline(), cams[0], [f])
+    _run(FacePipeline(), cams[1], [frame(SAME_A)])
+    rows = _caps(cams[0])
+    assert len(rows) == 5
+    # como as gravadas na 2.0.4: sem o momento da foto e com a nota antiga; uma delas sem qualidade para comparar
+    db.execute("UPDATE face_captures SET photo_ts = NULL, score = 0.99 WHERE id = ?", (rows[0]["id"],))
+    db.execute("UPDATE face_captures SET comparable = 0, template = NULL WHERE id = ?", (rows[0]["id"],))
+    best = max(rows[1:3], key=lambda r: r["score"])
+    j = merge()
+    assert j["removed"] == 2
+    left = _caps(cams[0])
+    assert len(left) == 3 and len(_caps(cams[1])) == 1, "junta por câmera e não mistura pessoas"
+    c = left[0]
+    assert c["photo"] == best["photo"] and c["comparable"] == 1 and c["template"] and c["seen"] == 3
+    assert c["ts"] == rows[0]["ts"] and c["last_ts"] >= rows[2]["ts"]
+    assert len(list(config.FACE_CAPTURES_DIR.rglob(f"{cams[0]}_*.vfi"))) == 3
+    assert merge()["removed"] == 0
+    # as que o operador conferiu não são juntadas entre si, nem as de períodos distantes
+    _run(FacePipeline(), cams[0], [frame(SAME_A)])
+    new = _caps(cams[0])[-1]
+    db.execute("UPDATE face_captures SET status = 'confirmado' WHERE id IN (?, ?)", (c["id"], new["id"]))
+    assert merge()["removed"] == 0
+    db.execute("UPDATE face_captures SET status = '' WHERE id IN (?, ?)", (c["id"], new["id"]))
+    db.execute("UPDATE face_captures SET ts = ts - 7200, last_ts = ts - 7200 WHERE id = ?", (c["id"],))
+    assert merge()["removed"] == 0
+    assert db.one("SELECT 1 FROM audit WHERE action = 'face_capturas_juntadas'")
+    # só quem gerencia pode apagar as repetidas; o tempo de junção é validado
+    new_user(face, "cap_op2", "leitura", PW)
+    try:
+        login(face, "cap_op2", PW)
+        assert face.post("/api/face/captures/merge").status_code == 403
+    finally:
+        login(face, *ADMIN)
+    with pytest.raises(ValueError):
+        ajustes.validate({**ajustes.get(), "capture_merge_min": 0})

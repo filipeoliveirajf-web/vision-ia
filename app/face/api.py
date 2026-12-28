@@ -1019,6 +1019,7 @@ def _captures_out(rows: list[dict]) -> list[dict]:
     for r in rows:
         r = {k: v for k, v in r.items() if k not in ("template", "photo", "bytes")}
         r["quality"] = json.loads(r["quality"] or "{}")
+        r["photo_ts"] = r["photo_ts"] or r["ts"]
         r["camera"] = names.get(r["camera_id"], "")
         # a conclusão da revisão da ocorrência vale para a captura da mesma passagem
         r["status"] = r["status"] or {"confirmado": "confirmado", "nao_correspondente": "descartado"}.get(
@@ -1044,7 +1045,7 @@ def captures_list(start: str = "", end: str = "", camera: int | None = None, per
     cs_, ca_ = ctx.company_sql()
     where, args = "WHERE 1=1" + s_ + cs_ + _CAPTURE_KINDS.get(kind, ""), [*a_, *ca_]
     if start:
-        where += " AND ts >= ?"
+        where += " AND last_ts >= ?"
         args.append(_day(start))
     if end:
         where += " AND ts < ?"
@@ -1056,13 +1057,33 @@ def captures_list(start: str = "", end: str = "", camera: int | None = None, per
         where += " AND person_id = ?"
         args.append(person)
     total = db.one(f"SELECT COUNT(*) AS n FROM face_captures {where}", tuple(args))["n"]
-    rows = db.query(f"SELECT * FROM face_captures {where} ORDER BY ts DESC LIMIT ? OFFSET ?",
+    rows = db.query(f"SELECT * FROM face_captures {where} ORDER BY last_ts DESC, id DESC LIMIT ? OFFSET ?",
                     (*args, max(1, min(limit, 200)), max(0, offset)))
     if not quiet:       # quiet: a tela aberta se atualizando sozinha (a consulta já foi registrada)
         auditoria.log_action(ctx, "face_consulta", "capturas", {"filtro": {
             "inicio": start, "fim": end, "camera": camera, "pessoa": person, "tipo": kind}, "itens": len(rows)})
     return {"total": total, "rows": _captures_out(rows), "retention_days": capturas.retention_days(
         ctx.company_id or empresas.default_company_id())}
+
+
+@router.get("/api/face/captures/merge")
+def captures_merge_status(ctx=need("face.manage")):
+    return capturas.job
+
+
+@router.post("/api/face/captures/merge")
+def captures_merge(ctx=need("face.manage")):
+    """Junta as capturas repetidas que já estavam guardadas: fica a melhor foto de cada pessoa por câmera e período."""
+    _svc()
+    s_, a_ = ctx.camera_sql()
+    cs_, ca_ = ctx.company_sql()
+
+    def end(job):
+        auditoria.log_action(ctx, "face_capturas_juntadas", f"{job['removed']} de {job['total']} capturas", {
+            "analisadas": job["done"], "repetidas_removidas": job["removed"], "erro": job["error"]})
+    if not capturas.start_merge("1=1" + s_ + cs_, (*a_, *ca_), end):
+        raise HTTPException(409, "As capturas repetidas já estão sendo juntadas")
+    return capturas.job
 
 
 @router.get("/api/face/captures/{cid}")

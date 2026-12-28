@@ -1,7 +1,8 @@
 """Capturas de rosto: a foto de cada passagem nas câmeras com reconhecimento facial (como o registro de placas).
 
-Uma linha por passagem, com o melhor quadro (a foto é trocada quando aparece uma mais nítida). Guarda também quem
-não está no cadastro e, quando nenhum quadro serviu para comparar, a melhor foto disponível (marcada como tal).
+Uma linha por pessoa e câmera, com o melhor quadro (a foto é trocada quando aparece uma melhor): quem volta à mesma
+câmera dentro de "capture_merge_min" minutos continua na mesma captura (no mínimo uma por dia). Guarda também quem não
+está no cadastro e, quando nenhum quadro serviu para comparar, a melhor foto disponível (marcada como tal).
 
 A foto (recorte da cabeça e dos ombros) e a assinatura ficam cifradas, fora do backup, com prazo e espaço próprios.
 Capturar não cadastra ninguém nem gera alerta: quem compara, confirma ou cadastra é o operador.
@@ -25,6 +26,12 @@ from . import licenca as face_lic
 log = logging.getLogger("vms.face")
 MARGIN = 0.9            # margem em volta do rosto, em larguras do rosto (cabeça e ombros)
 MAX_SIDE = 640          # lado maior da foto guardada
+# Semelhança acima do limiar do modelo para dizer que duas capturas são da mesma pessoa. Juntar errado perde a foto de
+# alguém, então na dúvida ficam as duas. Medido com o SFace em pares de fotos públicas: com qualidade, nenhum par de
+# pessoas diferentes passou de 0,34; em rostos de 30 px borrados, nenhum passou de 0,51 (limiar do modelo: 0,42).
+SAME_MARGIN = 0.05
+SAME_MARGIN_LOW = 0.10  # uma das duas fotos não tem qualidade para comparar
+PHOTO_MUCH_BETTER = 2.0
 CHECK_EVERY = 100       # a cada tantas capturas novas, confere o limite de espaço
 STATUSES = {"": "Não conferida", "confirmado": "Confirmada pelo operador", "descartado": "Não é a pessoa"}
 
@@ -47,6 +54,33 @@ def crop(frame: np.ndarray, box: np.ndarray) -> bytes | None:
     return buf.tobytes() if ok else None
 
 
+def photo_score(m: dict, inside: float, min_px: int) -> float:
+    """Nota 0..1 da foto para uma pessoa olhar: de frente, inteira na imagem, nítida e grande, nesta ordem.
+    (A nota de qualidade serve para comparar assinaturas e favorece o rosto maior, mesmo de lado e cortado.)
+    `m`: medidas da qualidade; `inside`: fração da cabeça que ficou dentro da imagem."""
+    front = max(0.0, 1 - abs(m["yaw"]) / 70) * max(0.0, 1 - abs(m["pitch"]) / 70)
+    sharp = min(m["sharpness"] / (ajustes.get()["quality"]["min_sharpness"] * 4), 1.0) ** 0.5
+    size = min(m["face_px"] / (min_px * 2.5), 1.0) ** 0.5
+    light = min(1.0, m["brightness"] / 80) * (1 - min(1.0, m["clipped"]))
+    return float(front * inside ** 2 * sharp * size * light * (1 - m["occlusion"]) * m["det_score"])
+
+
+def inside_frame(box: np.ndarray, shape: tuple) -> float:
+    x1, y1, x2, y2 = [float(v) for v in box]
+    pad = 0.35 * max(x2 - x1, y2 - y1)
+    w = min(shape[1], x2 + pad) - max(0.0, x1 - pad)
+    h = min(shape[0], y2 + pad) - max(0.0, y1 - pad)
+    return max(0.0, w) * max(0.0, h) / max(1.0, (x2 - x1 + 2 * pad) * (y2 - y1 + 2 * pad))
+
+
+def better_photo(ok: bool, score: float, than_ok: bool, than_score: float) -> bool:
+    """A foto que serve para comparar vem antes, a não ser que a outra seja muito melhor de ver (o dobro da nota):
+    nesse caso fica a foto melhor com a assinatura da que serve para comparar."""
+    if bool(ok) == bool(than_ok):
+        return score > than_score
+    return score * PHOTO_MUCH_BETTER >= than_score if ok else score > than_score * PHOTO_MUCH_BETTER
+
+
 def _store(jpeg: bytes, camera_id: int, ts: float) -> tuple[str, int]:
     name = f"{datetime.fromtimestamp(ts):%Y%m%d}/{camera_id}_{int(ts * 1000)}_{os.urandom(3).hex()}.vfi"
     path = config.FACE_CAPTURES_DIR / name
@@ -67,16 +101,18 @@ def _template(emb: np.ndarray | None, model: str, company_id: int | None) -> byt
 
 def create(ts: float, camera_id: int, company_id: int | None, jpeg: bytes, quality: dict, emb: np.ndarray | None,
            model: str, model_version: str, person_id: int | None = None, similarity: float | None = None,
-           match_id: int | None = None) -> int:
+           match_id: int | None = None, photo_ts: float | None = None) -> int:
+    """`emb` e a foto podem vir de quadros diferentes da mesma passagem (a melhor assinatura e a melhor foto)."""
     global _since_check
     photo, size = _store(jpeg, camera_id, ts)
     try:
         cid = db.execute(
             "INSERT INTO face_captures (ts, last_ts, camera_id, company_id, person_id, match_id, similarity, comparable, "
-            "score, quality, model, model_version, template, photo, bytes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (ts, ts, camera_id, company_id, person_id, match_id, _num(similarity), int(bool(quality.get("ok"))),
+            "score, quality, model, model_version, template, photo, bytes, photo_ts) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (ts, ts, camera_id, company_id, person_id, match_id, _num(similarity), int(bool(quality.get("ok")) or emb is not None),
              _num(quality.get("score")), json.dumps(quality, ensure_ascii=False), model, model_version,
-             _template(emb, model, company_id), photo, size))
+             _template(emb, model, company_id), photo, size, photo_ts or ts))
     except Exception:
         remove_file(photo)       # sem a linha no banco a foto ficaria órfã (e o reenvio gravaria outra)
         raise
@@ -90,21 +126,168 @@ def create(ts: float, camera_id: int, company_id: int | None, jpeg: bytes, quali
     return cid
 
 
-def improve(cid: int, ts: float, jpeg: bytes, quality: dict, emb: np.ndarray | None, model: str, model_version: str):
-    """Apareceu um quadro melhor da mesma passagem: troca a foto e a assinatura."""
-    r = db.one("SELECT camera_id, company_id, photo FROM face_captures WHERE id = ?", (cid,))
+def improve(cid: int, ts: float, jpeg: bytes | None, quality: dict | None, emb: np.ndarray | None, model: str,
+            model_version: str, comparable: bool = False):
+    """Apareceu um quadro melhor da mesma pessoa: troca a foto (jpeg), a assinatura (comparable) ou as duas.
+    A captura que o operador já conferiu não muda."""
+    r = db.one("SELECT camera_id, company_id, photo FROM face_captures WHERE id = ? AND status = ''", (cid,))
     if not r:
         return
-    photo, size = _store(jpeg, r["camera_id"], ts)
-    db.execute("UPDATE face_captures SET last_ts = MAX(last_ts, ?), comparable = ?, score = ?, quality = ?, model = ?, "
-               "model_version = ?, template = ?, photo = ?, bytes = ? WHERE id = ?",
-               (ts, int(bool(quality.get("ok"))), _num(quality.get("score")), json.dumps(quality, ensure_ascii=False),
-                model, model_version, _template(emb, model, r["company_id"]), photo, size, cid))
-    remove_file(r["photo"])
+    sets, args = "last_ts = MAX(last_ts, ?)", [ts]
+    if comparable:
+        sets += ", comparable = 1, model = ?, model_version = ?, template = ?"
+        args += [model, model_version, _template(emb, model, r["company_id"])]
+    if jpeg is not None:
+        photo, size = _store(jpeg, r["camera_id"], ts)
+        sets += ", photo = ?, bytes = ?, photo_ts = ?, score = ?, quality = ?"
+        args += [photo, size, ts, _num(quality.get("score")), json.dumps(quality, ensure_ascii=False)]
+    db.execute(f"UPDATE face_captures SET {sets} WHERE id = ?", (*args, cid))
+    if jpeg is not None:
+        remove_file(r["photo"])
 
 
 def seen_again(cid: int, ts: float):
     db.execute("UPDATE face_captures SET seen = seen + 1, last_ts = MAX(last_ts, ?) WHERE id = ?", (ts, cid))
+
+
+def last_seen(cid: int, ts: float):
+    db.execute("UPDATE face_captures SET last_ts = MAX(last_ts, ?) WHERE id = ?", (ts, cid))
+
+
+def status(cid: int) -> str | None:
+    """Decisão do operador sobre a captura; None = foi apagada."""
+    r = db.one("SELECT status FROM face_captures WHERE id = ?", (cid,))
+    return r["status"] if r else None
+
+
+def merge(keep: int, drop: int) -> int | None:
+    """Duas capturas da mesma pessoa viram uma, com a melhor foto. Devolve a que ficou; None = não juntou."""
+    a, b = (db.one("SELECT * FROM face_captures WHERE id = ?", (i,)) for i in (keep, drop))
+    if not a or not b or a["id"] == b["id"]:
+        return None
+    if b["status"] and not a["status"]:
+        a, b = b, a
+    # decisões do operador e sugestões de pessoas diferentes nunca são misturadas
+    if b["status"] or (a["camera_id"], a["company_id"]) != (b["camera_id"], b["company_id"]) or \
+            (a["person_id"] and b["person_id"] and (a["person_id"] != b["person_id"] or a["status"] == "descartado")):
+        return None
+    best = sign = a
+    if not a["status"]:
+        sa, sb = a["score"] or 0, b["score"] or 0
+        if better_photo(b["comparable"], sb, a["comparable"], sa):
+            best = b
+        if (b["comparable"], bool(b["template"]), sb) > (a["comparable"], bool(a["template"]), sa):
+            sign = b
+    who = a if a["person_id"] or a["status"] else b
+    with db.transaction() as c:
+        c.execute("DELETE FROM face_captures WHERE id = ?", (b["id"],))
+        c.execute("UPDATE face_captures SET ts = ?, last_ts = ?, seen = ?, person_id = ?, similarity = ?, match_id = ?, "
+                  "comparable = ?, score = ?, quality = ?, model = ?, model_version = ?, template = ?, photo = ?, "
+                  "bytes = ?, photo_ts = ? WHERE id = ?",
+                  (min(a["ts"], b["ts"]), max(a["last_ts"], b["last_ts"]), a["seen"] + b["seen"], who["person_id"],
+                   who["similarity"], who["match_id"], sign["comparable"], best["score"], best["quality"], sign["model"],
+                   sign["model_version"], sign["template"], best["photo"], best["bytes"],
+                   best["photo_ts"] or best["ts"], a["id"]))
+    remove_file((b if best is a else a)["photo"])
+    return a["id"]
+
+
+# ---------------------------------------------------------------- juntar as repetidas que já estavam guardadas
+_job_lock = threading.Lock()
+job: dict = {"running": False, "total": 0, "done": 0, "removed": 0, "error": ""}
+
+
+def start_merge(where: str, args: tuple, on_end=None) -> bool:
+    """Junta em segundo plano as capturas repetidas (mesma pessoa, câmera e período). `where` é texto fixo do código."""
+    with _job_lock:
+        if job["running"]:
+            return False
+        job.update(running=True, total=0, done=0, removed=0, error="")
+
+    def run():
+        try:
+            _merge_repeated(where, args)
+        except Exception as e:  # noqa: BLE001 - a tela mostra o motivo
+            log.exception("Vision Face: junção das capturas repetidas")
+            job["error"] = str(e)[:300] or type(e).__name__
+        finally:
+            job["running"] = False
+            if on_end:
+                on_end(dict(job))
+    threading.Thread(target=run, name="face-juntar", daemon=True).start()
+    return True
+
+
+def _row_embedding(r: dict, service) -> np.ndarray | None:
+    if r["template"] and r["model"] == service.model:
+        try:
+            return cripto.open_template(r["template"], r["model"])
+        except cripto.CryptoError:
+            pass
+    data = read_photo(r["photo"])
+    img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR) if data else None
+    found = service.analyze(img, embed=False, only_best=True) if img is not None else []
+    return service.embed(found[0].aligned) if found else None
+
+
+def _rescore(r: dict):
+    """Capturas da 2.0.3 e 2.0.4 têm a nota antiga: recalcula para escolher a melhor foto na mesma régua."""
+    if r["photo_ts"] or not (data := read_photo(r["photo"])):
+        return
+    try:
+        h, w = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR).shape[:2]
+        # o recorte é quase quadrado; mais estreito ou baixo que isso = a cabeça estava na borda da imagem
+        q = json.loads(r["quality"] or "{}")
+        q["score"] = round(photo_score(q, min(1.0, 1.15 * min(w, h) / max(w, h)),
+                                       int(ajustes.get()["quality"]["min_face_px"])), 3)
+    except (KeyError, ValueError, AttributeError):
+        return
+    db.execute("UPDATE face_captures SET score = ?, quality = ?, photo_ts = ts WHERE id = ?",
+               (q["score"], json.dumps(q, ensure_ascii=False), r["id"]))
+
+
+def _merge_repeated(where: str, args: tuple):
+    from .pipeline import pipeline
+    from .servico import service
+
+    service.ensure()
+    thr, window = ajustes.threshold(service.model), int(ajustes.get()["capture_merge_min"]) * 60
+    live = pipeline.live_captures()      # estas o reconhecimento ainda está atualizando
+    ids = [r["id"] for r in db.query(f"SELECT id FROM face_captures WHERE {where} ORDER BY camera_id, company_id, ts, id",
+                                     args) if r["id"] not in live]
+    job["total"] = len(ids)
+    groups: list[dict] = []
+    place = None
+    for cid in ids:
+        job["done"] += 1
+        r = db.one("SELECT * FROM face_captures WHERE id = ?", (cid,))
+        if not r:
+            continue
+        if place != (r["camera_id"], r["company_id"]):
+            place, groups = (r["camera_id"], r["company_id"]), []
+        day = f"{datetime.fromtimestamp(r['ts']):%Y%m%d}"
+        groups = [g for g in groups if r["ts"] - g["last"] <= window and g["day"] == day]
+        _rescore(r)
+        emb = _row_embedding(r, service)
+        if emb is None:
+            continue
+        best, best_sim = None, 0.0
+        for g in groups:
+            if r["ts"] in g["starts"]:   # gravadas no mesmo quadro: são duas pessoas
+                continue
+            for e, ok in g["embs"]:
+                sim = float(e @ emb) - (SAME_MARGIN if ok and r["comparable"] else SAME_MARGIN_LOW)
+                if sim >= thr and sim > best_sim:
+                    best, best_sim = g, sim
+        kept = merge(best["id"], cid) if best else None
+        if kept:
+            job["removed"] += 1
+            best.update(id=kept, last=max(best["last"], r["last_ts"]))
+            best["starts"].add(r["ts"])
+            best["embs"] = [*best["embs"], (emb, bool(r["comparable"]))][-8:]
+        else:
+            groups.append({"id": cid, "last": r["last_ts"], "day": day, "starts": {r["ts"]},
+                           "embs": [(emb, bool(r["comparable"]))]})
 
 
 def identified(cid: int, person_id: int, similarity: float | None, match_id: int | None):
@@ -200,6 +383,9 @@ def _remove_orphans(now: float) -> int:
 
 def forget_person(pid: int, with_occurrences: bool):
     """Cadastro eliminado: apaga as capturas da pessoa ou tira delas o vínculo e a assinatura."""
+    from .pipeline import pipeline
+
+    pipeline.forget_captures({r["id"] for r in db.query("SELECT id FROM face_captures WHERE person_id = ?", (pid,))})
     if with_occurrences:
         return delete("person_id = ?", (pid,))
     db.execute("UPDATE face_captures SET person_id = NULL, similarity = NULL, match_id = NULL, template = NULL, "
