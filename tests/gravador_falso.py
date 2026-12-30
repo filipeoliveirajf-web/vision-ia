@@ -17,10 +17,10 @@ def _nals(data: bytes):
     return [n for n in out if n]
 
 
-def video(ffmpeg: str, seconds: int) -> list[list[bytes]]:
+def video(ffmpeg: str, seconds: int, gop: int = 10) -> list[list[bytes]]:
     """Quadros (listas de NAL) de um vídeo de teste."""
     raw = subprocess.run([ffmpeg, "-loglevel", "error", "-f", "lavfi", "-i", f"testsrc2=size=160x120:rate={FPS}", "-t", str(seconds),
-                          "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-bf", "0", "-g", "10",
+                          "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-bf", "0", "-g", str(gop), "-sc_threshold", "0",
                           "-bsf:v", "dump_extra", "-f", "h264", "-"], capture_output=True, check=True).stdout
     frames, cur = [], []
     for n in _nals(raw):
@@ -95,7 +95,8 @@ class GravadorFalso:
                     reply(extra="Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n")
                 elif method == "PLAY":
                     m = re.search(r"(?im)^scale: *([\d.]+)", head)
-                    self.pedidos.append((re.search(r"starttime=(\w+)", uri).group(1), m and m.group(1)))
+                    ini = re.search(r"starttime=(\w+)", uri)
+                    self.pedidos.append((ini.group(1) if ini else "", m and m.group(1)))
                     if m and self.modo == "recusa":
                         reply("457 Invalid Range")
                         continue

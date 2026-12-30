@@ -764,7 +764,7 @@ class TileTimeline {
     if (!this.tile || !this.cv) return;
     const w = this.tile.clientWidth, hgt = this.tile.clientHeight;
     this.tile.dataset.tlsize = w < 560 || hgt < 250 ? "s" : w < 1000 ? "m" : "l";
-    this.tile.dataset.tlxs = w < 440 ? "1" : "0";
+    this.tile.dataset.tlxs = w < 440 || (w >= 560 && w < 800) ? "1" : "0";     // sem espaço para tudo
     const box = $(".tl-trackbox", this.panel);
     const dpr = window.devicePixelRatio || 1;
     const cw = Math.max(40, box.clientWidth), ch = Math.max(18, box.clientHeight);

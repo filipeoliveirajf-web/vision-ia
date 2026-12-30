@@ -179,7 +179,7 @@ const liveDirect = {
     img.after(...(canvas ? [video, canvas] : [video]));
     img.style.display = "none";
     const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/cameras/${camId}/live/ts${hd ? "?hd=1" : ""}`;
-    let player = null, stopped = false, playing = false, retries = 0, wait = null, lastT = -1, lastMove = Date.now(), meta = null;
+    let player = null, stopped = false, playing = false, retries = 0, wait = null, lastT = -1, lastMove = Date.now(), got = false, meta = null;
     const close = () => {
       if (!player) return;
       try { player.pause(); player.unload(); player.detachMediaElement(); player.destroy(); } catch { /* já encerrado */ }
@@ -193,7 +193,7 @@ const liveDirect = {
     };
     const fail = () => { if (stopped) return; stop(); onFail?.(); };
     const open = () => {
-      lastMove = Date.now();
+      lastMove = Date.now(); got = false;
       player = mpegts.createPlayer({ type: "mpegts", isLive: true, url }, {
         enableWorker: true, enableStashBuffer: false, lazyLoad: false,
         autoCleanupSourceBuffer: true, autoCleanupMaxBackwardDuration: 8, autoCleanupMinBackwardDuration: 4,
@@ -211,11 +211,13 @@ const liveDirect = {
     video.addEventListener("error", () => { if (!player) return; if (!playing) fail(); else retry(); });
     const timer = setInterval(() => {
       if (video.currentTime !== lastT && video.readyState >= 2) {
-        lastT = video.currentTime; lastMove = Date.now();
+        lastT = video.currentTime; lastMove = Date.now(); got = true;
         if (!playing) { playing = true; retries = 0; }
         box?.classList.remove("live-stalled");
         onFrame?.();
-      } else if (Date.now() - lastMove > 8000) {
+      // Antes da primeira imagem espera mais: câmeras com H.264+/H.265+ mandam um quadro-chave a cada 10 s ou mais, e
+      // reconectar recomeçava a espera do zero ("conectando e caindo" sem fim). O servidor manda o vídeo assim que houver.
+      } else if (Date.now() - lastMove > (got ? 8000 : 30000)) {
         if (playing) box?.classList.add("live-stalled");
         retry();
       }
@@ -420,7 +422,7 @@ const NAV = [
 ];
 // Interface simples (operador): o menu inteiro são estas telas; "Minha conta" abre pelo nome, no alto.
 // Placas e Faces só aparecem com a permissão e a licença do módulo (sem elas, somem do menu).
-const SIMPLE_NAV = [[null, ["visualizacao", "eventos", "gravacoes", "placas", "pessoas"]]];
+const SIMPLE_NAV = [[null, ["visualizacao", "eventos", "gravacoes", "marcadores", "placas", "pessoas"]]];
 const SIMPLE_MODULES = new Set([...SIMPLE_NAV[0][1], "conta"]);
 // Tela de entrada: na interface simples, a primeira que o perfil pode abrir
 function homeModule() {
@@ -565,14 +567,14 @@ function renderNav() {
         const fam = familyOf(name);
         const label = (!simpleUI() && fam && FAMILY_LABEL[fam]) || (simpleUI() && m.short ? m.short : m.title);
         const locked = moduleState(name) === "locked";
-        const b = h(`<button class="nav-item ${locked ? "locked" : ""}" data-mod="${name}" data-fam="${fam || name}" title="${esc(label)}${locked ? " (não licenciado)" : ""}"><span class="ico" data-icon="${m.icon}"></span><span>${esc(label)}</span>${locked ? '<span class="nav-lock" title="Módulo não licenciado">🔒</span>' : ""}${name === "eventos" ? '<span class="nav-badge hidden" id="nav-badge"></span>' : ""}</button>`);
+        const b = h(`<button class="nav-item ${locked ? "locked" : ""}" data-mod="${name}" data-fam="${(!simpleUI() && fam) || name}" title="${esc(label)}${locked ? " (não licenciado)" : ""}"><span class="ico" data-icon="${m.icon}"></span><span>${esc(label)}</span>${locked ? '<span class="nav-lock" title="Módulo não licenciado">🔒</span>' : ""}${name === "eventos" ? '<span class="nav-badge hidden" id="nav-badge"></span>' : ""}</button>`);
         b.addEventListener("click", () => openModule(name, new URLSearchParams(), name === "painel"));
         nav.append(b);
       }
     }
     paintIcons(nav);
   }
-  const act = state.active ? (familyOf(state.active.name) || state.active.name) : null;
+  const act = state.active ? ((!simpleUI() && familyOf(state.active.name)) || state.active.name) : null;   // no menu simples cada tela tem a sua entrada
   $$(".nav-item", nav).forEach((b) => b.classList.toggle("on", b.dataset.fam === act));
 }
 function closeMenu() { $("#shell")?.classList.remove("menu-open"); }

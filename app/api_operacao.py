@@ -205,6 +205,8 @@ def devices(ctx=need("cameras.view")):
     states = (saude.last().get("camera_states") or {})
     units = {u["id"]: u["name"] for u in db.query("SELECT id, name FROM units")}
     since = time.time() - 86400
+    from .camera import manager as camera_manager
+
     cams = []
     for c in db.query("SELECT c.id, c.name, c.enabled, c.record, c.group_name, c.recorder_id, c.company_id, "
                       "c.unit_id, c.building, c.floor, c.sector, c.area, c.purpose, c.location FROM cameras c "
@@ -214,6 +216,9 @@ def devices(ctx=need("cameras.view")):
                   "availability_24h": av["availability"], "drops_24h": av["drops"],
                   "latency_ms": av["latency_now"], "latency_avg_ms": av["latency_avg_ms"],
                   "latency_error": av["latency_error"]})
+        w = camera_manager.get(c["id"])
+        st = w.status() if w else {}
+        c.update({k: st.get(k) for k in ("drops_1h", "drop_reason", "live_note", "audio_off")})
         cams.append(c)
     rs, ra = ctx.company_sql("company_id")
     recs = db.query("SELECT id, name, brand, host, model FROM recorders WHERE 1=1" + rs, tuple(ra))

@@ -11,6 +11,16 @@ Atualiza por cima da versão instalada, mantendo câmeras, gravações e usuári
   acelerar, o sistema avisa e a imagem avança aos saltos, no ritmo escolhido.
 - **A linha do tempo começa sempre às 0h.** Ao abrir, a barra mostra o dia inteiro e a reprodução começa na primeira
   gravação a partir da meia-noite. Escolher outra data também começa às 0h desse dia. **Voltar ao vivo** continua no lugar.
+- **Marcadores no menu do operador.** A lista de momentos marcados fica na barra lateral da interface simples, com
+  **Abrir no mosaico**.
+- **Câmeras que ficavam conectando e caindo.** Corrigidas quatro causas:
+  - câmera que anuncia som e não envia: a gravação não era criada e a conexão acabava caindo. Agora grava sem som;
+  - câmera com quadros-chave espaçados (H.264+/H.265+): a tela desistia antes de a imagem chegar e recomeçava do zero;
+  - aparelho que recusa ou derruba a segunda conexão: depois de três quedas seguidas do fluxo extra, o sistema usa o
+    principal e tenta o extra de novo em 5 minutos;
+  - reconexão rápida (até 15 segundos) não aparece mais como *sem sinal*.
+- **Câmeras → Saúde das câmeras** mostra as reconexões da última hora e o motivo da última. Senha errada, rede ruim e
+  limite de conexões do aparelho continuam dependendo de ajuste no local, e agora dá para ver qual é o caso.
 
 ## 2.0.10 — dezembro de 2026
 

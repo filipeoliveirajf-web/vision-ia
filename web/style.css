@@ -584,7 +584,8 @@ legend { color: var(--muted); font-size: 12px; padding: 0 6px; }
 .vtile[data-tlsize="m"] .tl-mark span, .vtile[data-tlsize="s"] .tl-mark span { display: none; }
 .vtile[data-tlsize="s"] .tl-when, .vtile[data-tlsize="s"] .tl-zoom, .vtile[data-tlsize="s"] .tl-time, .vtile[data-tlsize="s"] .tl-src { display: none; }
 /* quadro pequeno: a velocidade continua à mão; sai o que se repete em outro lugar (o botão Voltar ao vivo já diz que é gravação) */
-.vtile[data-tlsize="s"] .tl-badge.rec, .vtile[data-tlxs="1"] .tl-mark, .vtile[data-tlxs="1"] .tl-fs { display: none; }
+.vtile[data-tlsize="s"] .tl-badge.rec, .vtile[data-tlsize="m"][data-tlxs="1"] .tl-badge.rec, .vtile[data-tlsize="m"][data-tlxs="1"] .tl-time,
+.vtile[data-tlsize="s"][data-tlxs="1"] .tl-mark, .vtile[data-tlsize="s"][data-tlxs="1"] .tl-fs { display: none; }
 .vtile[data-tlsize="s"] .tl-bar { gap: 4px; }
 .vtile[data-tlsize="m"] .tl-when .tl-date, .vtile[data-tlsize="m"] .tl-zoom { display: none; }
 .tl-bar > *, .tl-ctl > * { flex: none; }

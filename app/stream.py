@@ -34,6 +34,9 @@ TS = 188
 VIDEO_PID = 0x100   # PIDs padrão do FFmpeg ao gerar MPEG-TS
 PMT_PID = 0x1000
 GOP_LIMIT = 24 << 20  # guarda no máximo 24 MB do trecho atual
+SHORT_RUN = 60        # conexão que cai antes disso é "curta"
+SHORT_LIMIT = 3       # quedas curtas seguidas: o fluxo é instável
+AUDIO_WAIT = 15       # vídeo chegando e nenhum arquivo gravado depois disso: o áudio da câmera está segurando a gravação
 IDLE_STOP = 15        # sem gravação e sem ninguém usando: fecha a conexão após esse tempo
 # Tipo do vídeo no MPEG-TS (tabela PMT) -> nome usado pelo FFmpeg e pelo navegador
 STREAM_TYPES = {0x1B: "h264", 0x24: "hevc"}
@@ -162,10 +165,14 @@ class MainStream:
         self.key_seq = 0            # conta os quadros-chave recebidos (miniaturas sem decodificar o vídeo)
         self._key_t = 0.0           # quando chegou o último
         self._stderr: deque[str] = deque(maxlen=30)
+        self.drops: deque[tuple[float, str]] = deque(maxlen=500)   # (quando, motivo) das quedas de conexão
+        self.short_drops = 0        # quedas curtas seguidas
+        self.audio = True           # grava o som; desligado quando o áudio da câmera impede a gravação
         # A thread só existe enquanto o fluxo é usado (gravação, ao vivo, analíticos): o fluxo extra de uma câmera
         # que ninguém assiste não ocupa thread nenhuma
         self.thread: threading.Thread | None = None
         self._thread_lock = threading.Lock()
+        self._restart_silent = False
         self._started = False
 
     # ------------------------------------------------------------------ estado
@@ -201,6 +208,15 @@ class MainStream:
     def recording(self) -> bool:
         return self.record and self.alive
 
+    @property
+    def unstable(self) -> bool:
+        """A câmera aceita a conexão ou responde, mas o fluxo cai logo, várias vezes seguidas."""
+        return self.short_drops >= SHORT_LIMIT
+
+    def recent_drops(self, seconds: float = 3600) -> list[tuple[float, str]]:
+        t = time.time() - seconds
+        return [d for d in list(self.drops) if d[0] >= t]
+
     def _wanted(self) -> bool:
         return self.record or bool(self.consumers) or time.time() < self.used_until
 
@@ -213,7 +229,7 @@ class MainStream:
             pattern = str(self.folder / "%Y%m%d" / "%H%M%S.mp4")
             cmd += [
                 "-map", "0:v:0", "-c:v", "copy",
-                "-map", "0:a:0?", "-c:a", "aac", "-b:a", "64k",
+                *(["-map", "0:a:0?", "-c:a", "aac", "-b:a", "64k"] if self.audio else ["-an"]),
                 "-f", "segment", "-segment_time", str(config.SEGMENT_SECONDS),
                 "-segment_atclocktime", "1", "-reset_timestamps", "1", "-strftime", "1",
                 "-segment_format", "mp4",
@@ -265,18 +281,23 @@ class MainStream:
                 break
             if not self._wanted():
                 continue  # fechou por falta de uso
+            if self._restart_silent:       # reabre já, sem o som: não é queda da câmera
+                self._restart_silent = False
+                continue
             err = [ln for ln in self._stderr if ln]
             if webcam.is_webcam(self.url) and (causa := webcam.friendly_error(err)):
                 err = [causa]
             self.last_error = friendly_error(err[-1]) if err else f"FFmpeg encerrou (código {self.proc.returncode})"
             log.warning("câmera %s: fluxo %s caiu: %s", self.camera_id, self.label, self.last_error)
+            self.drops.append((time.time(), self.last_error))
+            self.short_drops = self.short_drops + 1 if time.time() - self.started < SHORT_RUN else 0
             backoff = 2 if time.time() - self.started > 60 else min(backoff * 2, 8)
             self.stop_event.wait(backoff)
 
     def _housekeeping_tick(self, proc):
         """Pastas do dia seguinte, câmera muda (sem dados) e fechamento por falta de uso, a cada 2 s na thread
         compartilhada (vigia). Encerrar o processo pode levar segundos: vai para uma thread curta."""
-        state = {"idle_since": None, "day": ""}
+        state = {"idle_since": None, "day": "", "video": 0.0, "file": False}
 
         def tick():
             if proc.poll() is not None or self.stop_event.is_set() or proc is not self.proc:
@@ -291,6 +312,15 @@ class MainStream:
                 self._stderr.append("a câmera parou de enviar vídeo")
                 vigia.em_segundo_plano(self._end_process)
                 return False
+            if self.last_data > self.started:
+                state["video"] = state["video"] or time.time()
+                if time.time() - self.started > SHORT_RUN:
+                    self.short_drops = 0
+            if self._audio_blocks(state):
+                log.warning("câmera %s: anuncia som mas não envia, e isso impedia a gravação; gravando sem som", self.camera_id)
+                self.audio, self._restart_silent = False, True
+                vigia.em_segundo_plano(self._end_process)
+                return False
             if not self._wanted():
                 state["idle_since"] = state["idle_since"] or time.time()
                 if time.time() - state["idle_since"] > IDLE_STOP:
@@ -301,6 +331,19 @@ class MainStream:
             return True
 
         return tick
+
+    def _audio_blocks(self, state: dict) -> bool:
+        """Câmera que anuncia som e não manda: o FFmpeg espera o som para criar o arquivo, nada é gravado e, quando a
+        fila enche, a conexão cai. Percebe pela falta do arquivo com o vídeo chegando."""
+        if not self.record or not self.audio or state["file"] or not state["video"] or webcam.is_webcam(self.url) \
+                or time.time() - state["video"] < AUDIO_WAIT:
+            return False
+        state["file"] = any(f.stat().st_mtime >= self.started - 1 for day in self._day_folders() for f in day.glob("*.mp4"))
+        return not state["file"]
+
+    def _day_folders(self):
+        days = {datetime.fromtimestamp(t).strftime("%Y%m%d") for t in (self.started, time.time())}
+        return [self.folder / d for d in days if (self.folder / d).is_dir()]
 
     def _end_process(self):
         proc = self.proc
@@ -418,9 +461,10 @@ class MainStream:
     def subscribe(self, consumer: _Consumer | None = None) -> _Consumer:
         c = consumer or _Consumer()
         with self.lock:
-            if self._psi and self._gop and len(self._gop) < c.q.maxsize - 20:
-                for piece in [self._psi, *self._gop]:
-                    c.q.put_nowait(piece)
+            if self._psi and self._gop:
+                # de uma vez só: câmeras com quadros-chave raros (H.264+/H.265+ "inteligente") têm muitos pedaços aqui e
+                # quem começava a assistir ficava sem imagem até o quadro-chave seguinte
+                c.q.put_nowait(b"".join([self._psi, *self._gop]))
             else:
                 c.resync = True
             self.consumers.add(c)

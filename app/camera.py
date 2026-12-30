@@ -242,9 +242,27 @@ class CameraWorker:
             return StreamReader(self.sub, max_width=1280, max_fps=fps)
         return FFmpegReader(self.view_url, max_width=1280, max_fps=fps)
 
+    def _avoid_bad_sub(self):
+        """Fluxo extra que cai logo, várias vezes seguidas, com o principal em ordem: usa o principal por um tempo.
+        Acontece com aparelhos que recusam ou derrubam a segunda conexão (limite de conexões do DVR ou da câmera)."""
+        if self.sub_fallback_until and time.time() > self.sub_fallback_until:      # hora de tentar o extra de novo
+            self.sub_fallback_until = 0.0
+            self.view_url, self.live_note = self.sub_url, ""
+            if self.sub:
+                self.sub.short_drops = 0
+            return
+        if self.sub and self.view_url == self.sub_url and self.sub.unstable and \
+                (self.main.alive or not (self.record_enabled or any(
+                    k in self.sub.last_error for k in ("tempo esgotado", "inacessível", "recusada")))):
+            self.live_note = f"fluxo extra indisponível ({self.sub.last_error or 'cai a toda hora'}); usando o principal por enquanto"
+            log.warning("câmera %s: %s", self.id, self.live_note)
+            self.view_url = self.main_url
+            self.sub_fallback_until = time.time() + SUB_RETRY
+
     # ------------------------------------------------------------------ ao vivo direto (sem recodificar)
     def ts_source(self, hd: bool = False) -> MainStream:
         """Fluxo repassado ao navegador: o extra (leve) ou o principal (HD, ou quando o extra falhou)."""
+        self._avoid_bad_sub()
         if hd or not self.sub or self.view_url == self.main_url:
             return self.main
         return self.sub
@@ -267,10 +285,7 @@ class CameraWorker:
                         return
                 continue
             self.decoding = True
-            # Voltou a hora de tentar o fluxo extra de novo
-            if self.sub_fallback_until and time.time() > self.sub_fallback_until:
-                self.sub_fallback_until = 0.0
-                self.view_url, self.live_note = self.sub_url, ""
+            self._avoid_bad_sub()
             fps = self._wanted_fps()
             reader = self._open_view(fps)
             if not reader.open():
@@ -361,8 +376,10 @@ class CameraWorker:
                 events.record(self.id, "camera_online", f"{self.name}: sinal restabelecido")
 
     def _mark_offline(self):
+        if time.time() - max(self.frame_ts, self.seen_ts) <= OFFLINE_AFTER:
+            return                         # reconexão rápida: a câmera não pisca como "sem sinal"
         self.online = False
-        if not self.offline_reported and time.time() - max(self.frame_ts, self.seen_ts) > OFFLINE_AFTER:
+        if not self.offline_reported:
             self.offline_reported = True
             self._health(False, self.live_error)
             self._close_offline()          # um alerta aberto por câmera, mesmo que ela caia várias vezes
@@ -587,7 +604,10 @@ class CameraWorker:
         return img
 
     def status(self) -> dict:
+        drops = sorted(self.main.recent_drops() + (self.sub.recent_drops() if self.sub else []))
         return {
+            "drops_1h": len(drops), "drop_reason": drops[-1][1] if drops else "",
+            "audio_off": self.record_enabled and not self.main.audio,
             "id": self.id, "online": self.online, "fps": round(self.fps, 1),
             "resolution": list(self.resolution), "last_frame": self.frame_ts,
             "recording": self.main.recording,

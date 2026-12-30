@@ -706,6 +706,7 @@ routes["dispositivos"] = async () => {
       ["sector", "Local", (v, c) => esc(loc(c) || c.location || "—")],
       ["availability_24h", "Disponível (24 h)", (v) => pct(v)],
       ["drops_24h", "Quedas (24 h)"],
+      ["drops_1h", "Reconexões (1 h)", (v, c) => `${v ? `<span class="badge ${v >= 5 ? "warn" : ""}">${v}</span>` : "0"}${[v ? c.drop_reason : "", c.live_note, c.audio_off ? "gravando sem som: a câmera anuncia som, mas não envia" : ""].filter(Boolean).map((t) => `<br><small class="muted">${esc(t)}</small>`).join("")}`],
       ["latency_ms", "Latência", (v, c) => (v != null ? `${v} ms` : `<span class="muted" title="${esc(c.latency_error || "")}">—</span>`)],
       ["latency_avg_ms", "Latência média", (v) => (v != null ? `${v} ms` : "—")],
       ["id", "", (v) => `<button data-h="${v}">Histórico</button>`],

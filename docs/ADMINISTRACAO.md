@@ -21,7 +21,10 @@ O menu esconde o que o perfil não pode usar, mas a proteção de verdade são a
   Windows. Se aparecer *acesso bloqueado*, libere em *Configurações do Windows → Privacidade → Câmera* (inclusive para
   aplicativos da área de trabalho). Sem som, até 15 quadros por segundo; a conversão para H.264 usa o processador, então
   prefira 720p. A webcam não pode ser transferida para outro servidor pela Central.
-- **Saúde das câmeras**: latência e disponibilidade (%) de cada câmera e o motivo quando está sem sinal.
+- **Saúde das câmeras**: latência e disponibilidade (%) de cada câmera, o motivo quando está sem sinal e as
+  reconexões da última hora (quantas e por quê). Muitas reconexões com a câmera ligada: veja o motivo. *Limite de conexões*:
+  feche outros programas que usam a câmera ou o DVR, ou deixe só o fluxo principal. *Tempo esgotado* ou *encerrou a
+  conexão*: confira cabo, Wi-Fi, fonte e a banda da rede.
 - **Unidades** (*Administração → Unidades*): locais e prédios (matriz, filial, condomínio…).
 
 ## Cercas e analíticos

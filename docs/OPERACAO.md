@@ -202,7 +202,7 @@ registrada na auditoria.
 
 O perfil **Operador de CFTV** abre numa tela enxuta, feita para vigiar e atender:
 
-- **Menu:** Monitoramento, Eventos, Gravações, **Placas** ( capturas de placas,
+- **Menu:** Monitoramento, Eventos, Gravações, Marcadores, **Placas** ( capturas de placas,
   listas e entradas e saídas) e **Faces** (reconhecimento facial: monitoramento, histórico, cadastro de pessoas e
   coleções, identificação 1:N e busca forense). Placas e Faces só aparecem quando o módulo está licenciado. *Minha
   conta* (trocar a senha) abre clicando no nome, no alto. Não aparecem o Painel geral, Veículos, Fluxo e circulação,

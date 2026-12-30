@@ -720,9 +720,11 @@ async def live_ts(ws: WebSocket, cid: int, hd: bool = False):
             try:
                 piece = await asyncio.wait_for(consumer.q.get(), timeout=2)
             except asyncio.TimeoutError:
-                if not watch.alive() or w.stop_event.is_set():
+                if not watch.alive() or w.stop_event.is_set() or w.ts_source(hd) is not stream:
                     break
                 continue
+            if w.ts_source(hd) is not stream:
+                break  # o fluxo extra ficou instável (ou voltou): o navegador reconecta no fluxo certo
             pieces = [piece, *consumer.q.get_ready()]
             data = b"".join(p for p in pieces if p)
             if data:
