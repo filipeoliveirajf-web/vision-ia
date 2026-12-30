@@ -5,9 +5,25 @@ pasta de dados separada do programa, que é o que precisa de backup.
 
 | Forma | Para quem | Pasta de dados |
 |---|---|---|
-| Instalador Windows (`VisionIA-Servidor-Setup-<versão>.exe`) | Uso normal, um servidor Windows 10/11 64 bits | `C:\ProgramData\Vision IA` |
+| Instalador Windows (`VisionIA-Servidor-Setup-<versão>.exe`) | Uso normal, um servidor Windows de 64 bits (versões abaixo) | `C:\ProgramData\Vision IA` |
 | Docker (`docker compose`) | Servidores Linux, ambientes com Prometheus/Grafana | volume `vision-ia-dados` (`/data` no contêiner) |
 | Código-fonte (Linux/Windows com Python 3.13) | Desenvolvimento e testes | `data/` ou `VMS_DATA_DIR` |
+
+## Versões do Windows (64 bits)
+
+| Windows | Servidor | Central | Cliente |
+|---|---|---|---|
+| 11, 10, Server 2016, 2019, 2022 e 2025 | sim | sim | sim |
+| 8.1 e Server 2012 R2 | sim, IA só no processador | sim | sim |
+| 8 e Server 2012 | não | não | sim |
+| 7, Server 2008 R2 e anteriores; qualquer um de 32 bits | não | não | não |
+
+- **Testado de verdade** a cada versão: Windows Server 2022 e 2025. Nos outros, a montagem confere que nenhum programa do
+  instalador exige uma função que falte no 8.1, mas a instalação completa não é testada neles.
+- O 8, o 8.1, o Server 2012 e o 2012 R2 **não recebem mais correções de segurança** da Microsoft. Use-os só numa rede
+  protegida e planeje a troca.
+- No 8.1 e no 2012 R2 é preciso ter a atualização **KB2999226** (vem pelo Windows Update); o instalador avisa se faltar.
+- No 8 dá para instalar de graça o 8.1, que aceita também o Servidor.
 
 ## 1. Windows (instalador)
 
@@ -104,7 +120,7 @@ lista arquivos faltando ou alterados; o pacote de suporte leva o `MANIFESTO.txt`
 ## 1b. Central de Infraestrutura (opcional)
 
 A Central acompanha vários servidores Vision IA num só lugar (situação, recursos, alertas, versões). **Quem tem um
-servidor só não precisa dela.** Instale num computador Windows 10/11 ou Windows Server 2016+ de 64 bits que fique
+servidor só não precisa dela.** Instale num computador Windows (versões na tabela acima) que fique
 ligado e que os servidores dos outros locais alcancem pela rede (VPN, rede da empresa ou porta liberada no roteador).
 
 1. Execute `VisionIA-Central-Setup-<versão>.exe` como administrador. Na página de configuração, confira o

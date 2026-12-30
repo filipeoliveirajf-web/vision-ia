@@ -68,7 +68,7 @@ Instalação silenciosa do Cliente em vários computadores:
 
 ## Instalação do Servidor no Windows
 
-Baixe `VisionIA-Servidor-Setup-<versão>.exe` e execute (Windows 10 ou 11, 64 bits). Se já houver uma versão
+Baixe `VisionIA-Servidor-Setup-<versão>.exe` e execute (Windows 8.1, 10 ou 11, ou Server 2012 R2 ou mais novo, 64 bits). Se já houver uma versão
 anterior do Vision IA, ela é atualizada mantendo câmeras, usuários e gravações. O instalador:
 
 - traz tudo embutido (Python, bibliotecas, FFmpeg e modelos de IA): não precisa instalar mais nada;

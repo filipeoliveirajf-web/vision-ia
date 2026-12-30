@@ -1048,6 +1048,77 @@ jobs:
   # Central de Infraestrutura instalada de verdade no Windows: serviço com o PostgreSQL próprio, firewall,
   # primeiro acesso, registro de um servidor Vision IA instalado na mesma máquina, parada controlada,
   # senha pelo console, atualização por cima (mantém banco e certificados) e desinstalação.
+  # O Windows mais novo: instala os três, confere o vídeo, a IA e a janela do programa, e desinstala
+  test-2025:
+    needs: build
+    runs-on: windows-2025
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: instalador-windows
+          path: dist
+      - name: Instalar o Servidor, a Central e o Cliente
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Write-Host ([Environment]::OSVersion.VersionString)
+          $s = (Get-ChildItem dist\VisionIA-Servidor-Setup-*.exe | Select-Object -First 1).FullName
+          $c = (Get-ChildItem dist\VisionIA-Central-Setup-*.exe | Select-Object -First 1).FullName
+          $k = (Get-ChildItem dist\VisionIA-Cliente-Setup-*.exe | Select-Object -First 1).FullName
+          Start-Process -Wait -FilePath $s -ArgumentList '/S', '/PASSWORD=TesteCI12345'
+          Start-Process -Wait -FilePath $c -ArgumentList '/S', '/ENDERECO=127.0.0.1'
+          Start-Process -Wait -FilePath $k -ArgumentList '/S'
+          foreach ($n in 'Vision IA', 'Vision IA Central') {
+            if ((Get-Service -Name $n).Status -ne 'Running') { throw "Serviço $n parado" }
+          }
+          if (-not (Select-String 'C:\ProgramData\Vision IA Central\logs\instalacao.log' -Pattern 'OK: Central respondendo' -Quiet)) { throw 'A Central não respondeu' }
+      - name: Câmera, gravação e IA
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = 'http://localhost:37080'
+          $ok = $false
+          foreach ($i in 1..90) { try { Invoke-RestMethod "$base/api/info" | Out-Host; $ok = $true; break } catch { Start-Sleep 2 } }
+          if (-not $ok) { throw 'O servidor não respondeu' }
+          $s = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+          Invoke-RestMethod "$base/api/login" -Method Post -WebSession $s -ContentType 'application/json' -Body '{"username":"admin","password":"TesteCI12345"}' | Out-Null
+          & 'C:\Program Files\Vision IA\ffmpeg\ffmpeg.exe' -hide_banner -loglevel error -f lavfi -i 'testsrc=size=640x360:rate=10' -t 300 -c:v mpeg4 -q:v 5 'C:\video.mp4'
+          if ($LASTEXITCODE) { throw 'FFmpeg falhou' }
+          $cam = Invoke-RestMethod "$base/api/cameras" -Method Post -WebSession $s -ContentType 'application/json' -Body (@{ name = 'Camera 2025'; main_url = 'C:\video.mp4' } | ConvertTo-Json)
+          $n = 0
+          foreach ($i in 1..40) {
+            Start-Sleep 3
+            $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+            $n = (Invoke-RestMethod "$base/api/cameras/$($cam.id)/timeline?start=$($now - 3600)&end=$($now + 60)" -WebSession $s).local.Count
+            if ($n -ge 1) { break }
+          }
+          if ($n -lt 1) { throw 'A câmera não gravou' }
+          Push-Location 'C:\Program Files\Vision IA'
+          & .\python\python.exe -c "from app.ai import runtime; s = runtime.session('yolox_tiny_lote.onnx', cpu_only=True); print('IA:', runtime.providers(), s.get_providers())"
+          if ($LASTEXITCODE) { throw 'A IA não abriu' }
+          Pop-Location
+      - name: Janela do programa e desinstalação
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $p = Start-Process -PassThru -FilePath 'C:\Program Files\Vision IA\programa\VisionIA-Cliente.exe' -ArgumentList '--servidores'
+          Start-Sleep 6
+          if ($p.HasExited) { throw "O Cliente fechou sozinho (código $($p.ExitCode))" }
+          Stop-Process -Id $p.Id -Force
+          foreach ($d in 'Vision IA', 'Vision IA Central', 'Vision IA Cliente') {
+            $u = "C:\Program Files\$d\Desinstalar.exe"
+            if (-not (Test-Path $u)) { throw "Sem desinstalador: $d" }
+            Start-Process -Wait -FilePath $u -ArgumentList '/S', "_?=C:\Program Files\$d"
+          }
+          foreach ($n in 'Vision IA', 'Vision IA Central') { if (Get-Service -Name $n -ErrorAction SilentlyContinue) { throw "Sobrou o serviço $n" } }
+          Write-Host 'Windows Server 2025 OK'
+      - name: Logs (em caso de falha)
+        if: failure()
+        shell: pwsh
+        run: |
+          Get-ChildItem 'C:\ProgramData\Vision IA\logs\*.log', 'C:\ProgramData\Vision IA Central\logs\*.log' -ErrorAction SilentlyContinue |
+            ForEach-Object { Write-Host "==== $($_.FullName)"; Get-Content $_.FullName -Tail 60 }
+
   test-central:
     needs: build
     runs-on: windows-2022

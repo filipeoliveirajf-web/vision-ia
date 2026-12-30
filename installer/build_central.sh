@@ -92,7 +92,7 @@ cp "$PG"/*.txt "$STAGE/licencas/PostgreSQL/"
 { printf '\xEF\xBB\xBF'; sed "s/{VERSION}/$VERSION/; s/{PG_VERSION}/$PG_VERSION/" installer/LICENCAS-central.txt; } > "$STAGE/LICENCAS.txt"
 
 # 6) Serviço do Windows "Vision IA Central" (o mesmo programa do servidor, com --central)
-preparar_netfx "$CACHE"
+preparar_netfx45 "$CACHE"
 mkdir -p "$STAGE/servico"
 sed "s/0\.9\.0\.0/$VERSION.0/g" servico/ServicoVisionIA.cs > "$BUILD/ServicoVisionIA.cs"
 mcs -target:exe -platform:x64 -codepage:utf8 -optimize+ -nologo -nostdlib -noconfig \
@@ -100,10 +100,13 @@ mcs -target:exe -platform:x64 -codepage:utf8 -optimize+ -nologo -nostdlib -nocon
     -win32icon:"$STAGE/vision-ia.ico" -out:"$STAGE/servico/VisionIA-Servico.exe" "$BUILD/ServicoVisionIA.cs"
 "$ROOT/installer/assinar.sh" "$STAGE/servico/VisionIA-Servico.exe"
 
+# Nada do que vai na Central (nem o PostgreSQL) pode exigir Windows 10: ela roda também no 8.1 e no Server 2012 R2
+"$ROOT/.venv/bin/python" installer/windows_antigo.py conferir "$STAGE"
+
 # 7) Manifesto: versões de tudo o que vai no instalador e o hash de cada arquivo
 "$ROOT/.venv/bin/python" installer/manifesto.py "$STAGE" "Vision IA Central" "$VERSION" \
     "Python=$PY_VERSION (NuGet, SHA-256 $PY_SHA256)" "PostgreSQL=$PG_VERSION (EDB, SHA-256 do pacote $PG_SHA256)" \
-    "Runtime do Visual C++=$MSVC_RUNTIME_VERSION" ".NET Framework (referências)=4.8 ($NETFX_REF_VERSION)"
+    "Runtime do Visual C++=$MSVC_RUNTIME_VERSION" ".NET Framework (referências)=4.5 ($NETFX45_REF_VERSION)"
 
 # 8) Instalador
 { printf '\xEF\xBB\xBF'; cat installer/vision-ia-central.nsi; } > "$BUILD/vision-ia-central.nsi"

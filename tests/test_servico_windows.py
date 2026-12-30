@@ -74,13 +74,13 @@ def test_codigo_do_servico():
     assert "Register-ScheduledTask" in ps   # a tarefa agendada continua como alternativa
 
 
-REF = ROOT / "build" / "windows" / "cache" / "netfx48-ref" / "build" / ".NETFramework" / "v4.8"
+REF = ROOT / "build" / "windows" / "cache" / "netfx45-ref" / "build" / ".NETFramework" / "v4.5"
 
 
 @pytest.mark.skipif(not shutil.which("mcs") or not (REF / "System.ServiceProcess.dll").exists(),
-                    reason="mcs (mono-mcs) ou as definições do .NET 4.8 (baixadas pelo build_windows.sh) ausentes")
+                    reason="mcs (mono-mcs) ou as definições do .NET 4.5 (baixadas pelo build_windows.sh) ausentes")
 def test_servico_compila(tmp_path):
-    """Compila contra as definições oficiais do .NET Framework 4.8 (o que existe no Windows do cliente)."""
+    """Compila contra as definições oficiais do .NET Framework 4.5 (o que existe no Windows do cliente)."""
     out = tmp_path / "VisionIA-Servico.exe"
     r = subprocess.run(["mcs", "-target:exe", "-platform:x64", "-codepage:utf8", "-nologo", "-nostdlib", "-noconfig",
                         f"-r:{REF / 'mscorlib.dll'}", f"-r:{REF / 'System.dll'}", f"-r:{REF / 'System.ServiceProcess.dll'}",

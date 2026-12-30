@@ -71,6 +71,14 @@ def describe(index: int, desc_name: str, vendor_id: int, device_id: int, vram: i
             "luid": luid_key(*luid)}
 
 
+def directml_disponivel() -> bool:
+    """O DirectML precisa do DirectX 12, que só vem do Windows 10 / Server 2016 em diante. Sem ele, abrir uma sessão
+    com o DirectML pode derrubar o processo: a IA vai direto para o processador."""
+    if os.name != "nt":
+        return True
+    return os.path.exists(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "d3d12.dll"))
+
+
 def adapters(include_software: bool = False) -> list[dict]:
     """Placas na ordem do DirectML: index (o device_id), name, vendor, vram_mb (memória dedicada), software."""
     if os.name != "nt":

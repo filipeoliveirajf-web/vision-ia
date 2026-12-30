@@ -56,6 +56,8 @@ baixar "$FFMPEG_URL" "$FFMPEG_SHA256" "$FFZIP"
 rm -rf "$CACHE/ffmpeg" && mkdir -p "$CACHE/ffmpeg" && unzip -q "$FFZIP" -d "$CACHE/ffmpeg"
 mkdir -p "$STAGE/ffmpeg"
 cp "$CACHE"/ffmpeg/*/bin/ffmpeg.exe "$CACHE"/ffmpeg/*/bin/ffprobe.exe "$CACHE"/ffmpeg/*/bin/*.dll "$STAGE/ffmpeg/"
+# Este FFmpeg pede uma função que falta no Windows 8.1, no Server 2012 R2 e no Server 2016 (ver o script)
+"$ROOT/.venv/bin/python" installer/windows_antigo.py corrigir "$STAGE/ffmpeg"
 cp "$CACHE"/ffmpeg/*/LICENSE.txt "$STAGE/ffmpeg/LICENSE.txt" 2>/dev/null || true
 
 # 4) Programa, interface e modelos de IA
@@ -104,7 +106,7 @@ if command -v mcs >/dev/null; then
     [ -s "$CL/MicrosoftEdgeWebview2Setup.exe" ] && cp "$CL/MicrosoftEdgeWebview2Setup.exe" "$STAGE/programa/"
     cp "$CACHE/wv2/LICENSE.txt" "$STAGE/licencas/Microsoft.Web.WebView2-LICENSE.txt"
     # Serviço do Windows (no lugar da tarefa agendada): parada controlada, recuperação e vigia de respostas
-    REF="$CACHE/netfx48-ref/build/.NETFramework/v4.8"
+    preparar_netfx45 "$CACHE"
     mkdir -p "$STAGE/servico"
     sed "s/0\.9\.0\.0/$VERSION.0/g" servico/ServicoVisionIA.cs > "$BUILD/ServicoVisionIA.cs"
     mcs -target:exe -platform:x64 -codepage:utf8 -optimize+ -nologo -nostdlib -noconfig \
@@ -115,12 +117,15 @@ else
     echo "AVISO: mcs (mono-mcs) não encontrado; sem o programa (abre no Edge/Chrome), sem o instalador do Cliente e sem o Serviço do Windows (usa a tarefa agendada)."
 fi
 
+# Nada do que vai no instalador pode exigir Windows 10: o servidor roda também no 8.1 e no Server 2012 R2
+"$ROOT/.venv/bin/python" installer/windows_antigo.py conferir "$STAGE"
+
 # 7) Manifesto: versões de tudo o que vai no instalador e o hash de cada arquivo (conferência no suporte)
 BOOTSHA=$(sha256sum "$STAGE/programa/MicrosoftEdgeWebview2Setup.exe" 2>/dev/null | cut -d' ' -f1 || true)
 "$ROOT/.venv/bin/python" installer/manifesto.py "$STAGE" "Vision IA Servidor" "$VERSION" \
     "Python=$PY_VERSION (NuGet, SHA-256 $PY_SHA256)" "FFmpeg=$FFMPEG_VERSION LGPL (SHA-256 do pacote $FFMPEG_SHA256)" \
     "Runtime do Visual C++=$MSVC_RUNTIME_VERSION" "WebView2 SDK=$WEBVIEW2_VERSION" \
-    "Instalador do WebView2 Runtime=${BOOTSHA:-não incluído}" ".NET Framework (referências)=4.8 ($NETFX_REF_VERSION)"
+    "Instalador do WebView2 Runtime=${BOOTSHA:-não incluído}" ".NET Framework (referências)=4.5 ($NETFX45_REF_VERSION)"
 
 # 8) Instalador
 { printf '\xEF\xBB\xBF'; cat installer/vision-ia.nsi; } > "$BUILD/vision-ia.nsi"

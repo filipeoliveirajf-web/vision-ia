@@ -243,6 +243,16 @@ const liveDirect = {
 };
 
 // Desenha caixas, cercas e linhas dos analíticos sobre o vídeo (o mesmo que o servidor desenha no JPEG)
+// Imagem preenchendo o quadro (sem faixas pretas). Quando isso deformaria demais (câmera em pé, linha do tempo aberta num
+// quadro baixo), a imagem mantém a proporção dela.
+const fillTiles = () => loadLocal("vision.fill") !== false;
+function fitTile(m) {
+  const w = m.naturalWidth || m.videoWidth, hh = m.naturalHeight || m.videoHeight;
+  if (!w || !hh || !m.clientWidth || !m.clientHeight) return;
+  const r = (w / hh) / (m.clientWidth / m.clientHeight);
+  m.classList.toggle("keep", r > 1.7 || r < 1 / 1.7);
+}
+
 function drawOverlay(canvas, video, m) {
   const dpr = window.devicePixelRatio || 1;
   const cw = canvas.clientWidth, ch = canvas.clientHeight;
@@ -253,9 +263,10 @@ function drawOverlay(canvas, video, m) {
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.clearRect(0, 0, canvas.width, canvas.height);
   if (!m.on || !video.videoWidth) return;
-  // Área em que a imagem aparece (object-fit: contain)
+  // Área em que a imagem aparece: o quadro inteiro ou só a parte dela, mantendo a proporção (object-fit)
+  const fill = fillTiles() && !video.classList.contains("keep");
   const sc = Math.min(cw / video.videoWidth, ch / video.videoHeight);
-  const W = video.videoWidth * sc, H = video.videoHeight * sc, ox = (cw - W) / 2, oy = (ch - H) / 2;
+  const W = fill ? cw : video.videoWidth * sc, H = fill ? ch : video.videoHeight * sc, ox = (cw - W) / 2, oy = (ch - H) / 2;
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.font = "12px system-ui, sans-serif";
   g.lineWidth = 2;
@@ -810,6 +821,9 @@ routes["visualizacao"] = async (params) => {
   </div>`);
   page().append(el);
   const grid = $("#vgrid", el), tree = $("#tree", el), bar = $("#bar", el), ptzBox = $("#ptz", el);
+  grid.classList.toggle("fill", fillTiles());
+  for (const ev of ["load", "loadedmetadata", "resize"]) grid.addEventListener(ev, (e) => fitTile(e.target), true);
+  new ResizeObserver(() => $$(".vtile img, .vtile video", grid).forEach(fitTile)).observe(grid);   // a janela mudou
   $$(".sect-head", el).forEach((b) => b.addEventListener("click", () => b.parentElement.classList.toggle("closed")));
 
   // ---------------- lista de câmeras
@@ -1018,6 +1032,9 @@ routes["visualizacao"] = async (params) => {
     const ov = h(`<label class="inline"><input type="checkbox" ${v.overlay ? "checked" : ""}> Mostrar analíticos</label>`);
     $("input", ov).addEventListener("change", (e) => { v.overlay = e.target.checked; save(); renderGrid(); });
     bar.append(ov);
+    const fl = h(`<label class="inline" title="A imagem ocupa o quadro inteiro, sem faixas pretas. Desmarque para ver na proporção original da câmera."><input type="checkbox" ${fillTiles() ? "checked" : ""}> Preencher quadros</label>`);
+    $("input", fl).addEventListener("change", (e) => { saveLocal("vision.fill", e.target.checked); grid.classList.toggle("fill", e.target.checked); });
+    bar.append(fl);
     if (liveDirect.supported() && !simple) {
       const dm = h(`<label class="inline" title="O vídeo da câmera vai direto para esta tela, sem o servidor converter em imagens: menos carga no servidor e imagem mais fluida. Desmarque se este computador tiver dificuldade para mostrar muitas câmeras."><input type="checkbox" ${liveDirect.enabled() ? "checked" : ""}> Vídeo direto</label>`);
       $("input", dm).addEventListener("change", (e) => { saveLocal("vision.liveMode", e.target.checked ? "auto" : "jpeg"); liveDirect.failed.clear(); renderGrid(); });

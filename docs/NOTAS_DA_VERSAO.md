@@ -2,8 +2,15 @@
 
 ## 2.0.8 — dezembro de 2026
 
-O operador cria os próprios mosaicos e registrar o servidor na Central ficou mais fácil. Atualiza por cima da versão instalada; o banco de dados não muda.
+Mais versões do Windows, mosaicos do operador e mensagens mais claras. Atualiza por cima da versão instalada, mantendo câmeras,
+gravações e usuários.
 
+- **Mais versões do Windows.** O Servidor e a Central instalam do Windows 8.1 e do Server 2012 R2 em diante; o Cliente, do
+  Windows 8 e do Server 2012 em diante. No 8.1 e no 2012 R2 a IA usa só o processador. Ver a tabela em *Instalação*.
+- **Windows Server 2016 corrigido.** O instalador aceitava esse Windows, mas o FFmpeg não abria nele: sem vídeo e sem
+  gravação. A montagem agora confere todos os programas e para se algum exigir um Windows mais novo.
+- **Câmeras preenchendo o quadro.** As faixas pretas ao lado da imagem saíram do mosaico. Quem preferir a proporção original
+  desmarca *Preencher quadros*, embaixo das câmeras. Câmera instalada em pé mantém a proporção, para não deformar.
 - **Criar mosaico na interface simples.** O botão que desenha um formato próprio de mosaico só aparecia na interface
   completa. Agora o operador também o tem, na barra embaixo das câmeras; cada um vê só os mosaicos que criou.
 - **Montar o mosaico sem trocar câmera.** Depois de arrastar uma câmera, o duplo clique na próxima vai para o quadro vazio

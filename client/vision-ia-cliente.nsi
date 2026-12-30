@@ -85,8 +85,8 @@ Function .onInit
     MessageBox MB_ICONSTOP "O ${APP} requer Windows de 64 bits."
     Abort
   ${EndIf}
-  ${IfNot} ${AtLeastWin10}
-    MessageBox MB_ICONSTOP "O ${APP} requer Windows 10 ou 11."
+  ${IfNot} ${AtLeastWin8}
+    MessageBox MB_ICONSTOP "O ${APP} requer Windows 8, 8.1, 10 ou 11, ou Windows Server 2012 ou mais novo (64 bits)." /SD IDOK
     Abort
   ${EndIf}
   SetRegView 64
@@ -132,7 +132,8 @@ Section "Vision IA Cliente" SecMain
   File "${STAGE}\Microsoft.Web.WebView2.WinForms.dll"
   File "${STAGE}\WebView2Loader.dll"
 !ifdef WV2BOOT
-  ; WebView2 Runtime: o Windows 11 já tem; no Windows 10 sem ele, instala (precisa de internet).
+  ; WebView2 Runtime: o Windows 11 já tem; nos outros sem ele, instala (precisa de internet). No Windows 8, 8.1 e
+  ; Server 2012 a Microsoft entrega a versão 109, a última para eles.
   ; Sem ele o programa continua funcionando, abrindo no Edge/Chrome.
   ReadRegStr $0 HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
   ${If} $0 == ""

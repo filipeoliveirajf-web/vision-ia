@@ -56,7 +56,9 @@ _inv_t = 0.0
 
 
 def available_providers() -> list[str]:
-    return list(ort.get_available_providers())
+    from .. import dxgi
+
+    return [p for p in ort.get_available_providers() if p != DML or dxgi.directml_disponivel()]
 
 
 def _openvino_devices() -> list[str]:

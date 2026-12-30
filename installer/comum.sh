@@ -20,7 +20,16 @@ baixar() {
     mv "$dest.part" "$dest"
 }
 
-# Referências do .NET Framework 4.8 (para compilar com o mcs) — define REF
+# Referências do .NET Framework 4.5 (Cliente e Serviço, do Windows 8 em diante) — define REF
+preparar_netfx45() {
+    local cache=$1
+    baixar "https://api.nuget.org/v3-flatcontainer/microsoft.netframework.referenceassemblies.net45/$NETFX45_REF_VERSION/microsoft.netframework.referenceassemblies.net45.$NETFX45_REF_VERSION.nupkg" \
+        "$NETFX45_REF_SHA256" "$cache/netfx45-ref.nupkg"
+    mkdir -p "$cache/netfx45-ref" && unzip -oq "$cache/netfx45-ref.nupkg" -d "$cache/netfx45-ref"
+    REF="$cache/netfx45-ref/build/.NETFramework/v4.5"
+}
+
+# Referências do .NET Framework 4.8 (Gerador) — define REF
 preparar_netfx() {
     local cache=$1
     baixar "https://api.nuget.org/v3-flatcontainer/microsoft.netframework.referenceassemblies.net48/$NETFX_REF_VERSION/microsoft.netframework.referenceassemblies.net48.$NETFX_REF_VERSION.nupkg" \

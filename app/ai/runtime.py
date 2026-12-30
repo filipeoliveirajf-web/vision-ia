@@ -40,7 +40,11 @@ def default_device(provider: str) -> int:
 
 
 def providers() -> list[str]:
+    from .. import dxgi
+
     available = set(ort.get_available_providers())
+    if not dxgi.directml_disponivel():
+        available.discard("DmlExecutionProvider")
     return [p for p in _PREFERRED if p in available]
 
 

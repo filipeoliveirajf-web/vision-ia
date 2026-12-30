@@ -1,4 +1,4 @@
-; Instalador do Vision IA Servidor para Windows 10/11 (64 bits)
+; Instalador do Vision IA Servidor para Windows 8.1/10/11 e Windows Server 2012 R2 ou mais novo (64 bits)
 ; (mesma pasta, serviço e registro das versões anteriores: atualiza sem perder câmeras e gravações)
 ; Gerado por installer/build_windows.sh. Defina VERSION e STAGE ao chamar o makensis.
 
@@ -117,9 +117,19 @@ Function .onInit
     MessageBox MB_ICONSTOP "O ${APP} requer Windows de 64 bits."
     Abort
   ${EndIf}
-  ${IfNot} ${AtLeastWin10}
-    MessageBox MB_ICONSTOP "O ${APP} requer Windows 10 ou 11."
+  ; O Python embutido e a IA funcionam do Windows 8.1 / Server 2012 R2 em diante (montagem: windows_antigo.py)
+  ${IfNot} ${AtLeastWin8.1}
+    MessageBox MB_ICONSTOP "O ${APP} requer Windows 8.1, 10 ou 11, ou Windows Server 2012 R2 ou mais novo (64 bits)." /SD IDOK
     Abort
+  ${EndIf}
+  ${IfNot} ${AtLeastWin10}
+    ; Biblioteca C da Microsoft: já vem no Windows 10; no 8.1 e no 2012 R2 chega pelo Windows Update
+    ${IfNot} ${FileExists} "$SYSDIR\ucrtbase.dll"
+      MessageBox MB_ICONSTOP "Falta neste Windows a atualização KB2999226 da Microsoft (Universal C Runtime).$\r$\n$\r$\nInstale-a pelo Windows Update, ou baixe no site da Microsoft, e abra este instalador de novo." /SD IDOK
+      Abort
+    ${EndIf}
+    MessageBox MB_ICONINFORMATION|MB_OKCANCEL "Este Windows não recebe mais atualizações de segurança da Microsoft.$\r$\n$\r$\nO ${APP} pode ser instalado, mas a IA usa só o processador (sem placa de vídeo). Prefira o Windows 10 ou 11, ou o Server 2016 ou mais novo, quando puder." /SD IDOK IDOK +2
+      Abort
   ${EndIf}
   SetRegView 64
   SetShellVarContext all
