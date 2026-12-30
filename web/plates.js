@@ -38,7 +38,7 @@ routes["placas"] = async (params) => {
       <tbody id="ptb"></tbody></table></div>
     <p class="muted" style="font-size:12px;margin:0">Cada placa aparece uma vez por dia, com a primeira e a última leitura e a foto mais nítida. A busca tolera trocas comuns da leitura automática (O/0, I/1, B/8, S/5).</p>
   </div>`));
-  const listName = { permitida: "Permitida", bloqueada: "Bloqueada", monitorada: "Monitorada" };
+  const listName = { permitida: "Liberada", bloqueada: "Bloqueada", monitorada: "Suspeita", visitante: "Visitante" };
   const qs = () => {
     const p = new URLSearchParams({ q: $("#pq", box).value.trim(), since: $("#pfrom", box).value, until: $("#pto", box).value });
     if ($("#pcam", box).value) p.set("camera_id", $("#pcam", box).value);
@@ -72,7 +72,7 @@ routes["placas"] = async (params) => {
         location.hash = `#/gravacoes?camera=${cam}&date=${r.day}&ts=${Math.floor(r.last_ts) - 10}`;
       });
       $(".add", tr)?.addEventListener("click", async () => {
-        const list = await askText(`Lista da placa ${r.plate}`, "permitida", [["permitida", "Permitida"], ["bloqueada", "Bloqueada"], ["monitorada", "Monitorada"]]);
+        const list = await askText(`Lista da placa ${r.plate}`, "permitida", [["permitida", "Liberada"], ["monitorada", "Suspeita"], ["bloqueada", "Bloqueada"]]);
         if (!list) return;
         try { await api("/api/plates", { method: "POST", body: { plate: r.plate, list } }); toast("Placa cadastrada"); search(); } catch (e) { showError(e); }
       });

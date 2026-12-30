@@ -345,10 +345,17 @@ class CameraWorker:
         except Exception:  # noqa: BLE001 - câmera removida ou banco ocupado: o vídeo não pode parar por isso
             pass
 
+    def _close_offline(self):
+        try:
+            events.close_offline(self.id)
+        except Exception:  # noqa: BLE001 - banco ocupado: o vídeo não pode parar por isso
+            log.exception("câmera %s: encerrar alertas sem sinal", self.id)
+
     def _mark_online(self):
         if not self.online:
             self.online = True
             self._health(True)
+            self._close_offline()
             if self.offline_reported:
                 self.offline_reported = False
                 events.record(self.id, "camera_online", f"{self.name}: sinal restabelecido")
@@ -358,6 +365,7 @@ class CameraWorker:
         if not self.offline_reported and time.time() - max(self.frame_ts, self.seen_ts) > OFFLINE_AFTER:
             self.offline_reported = True
             self._health(False, self.live_error)
+            self._close_offline()          # um alerta aberto por câmera, mesmo que ela caia várias vezes
             events.record(self.id, "camera_offline", f"{self.name}: sem sinal")
 
     # ------------------------------------------------------------------ analíticos

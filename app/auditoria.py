@@ -35,7 +35,7 @@ ACTIONS = {
     "face_politica": "Política LGPD do reconhecimento facial alterada",
     "placa_cadastrada": "Veículo cadastrado", "placa_alterada": "Veículo alterado", "placa_excluida": "Veículo excluído",
     "placa_corrigida": "Leitura de placa corrigida", "regra_lpr": "Regra de placas alterada",
-    "evento_status": "Atendimento de evento", "evento_encaminhado": "Evento encaminhado",
+    "evento_status": "Atendimento de evento", "eventos_encerrados": "Alertas encerrados de uma vez", "evento_encaminhado": "Evento encaminhado",
     "marcador_criado": "Marcador de gravação criado", "marcador_alterado": "Marcador alterado",
     "marcador_excluido": "Marcador excluído", "video_exportado": "Vídeo exportado", "captura_exportada": "Imagem (JPG) exportada", "relatorio_exportado": "Relatório exportado",
     "configuracao": "Configuração alterada", "backup": "Backup",

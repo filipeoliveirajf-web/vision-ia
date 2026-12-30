@@ -210,6 +210,9 @@ O perfil **Operador de CFTV** abre numa tela enxuta, feita para vigiar e atender
   graves primeiro. Clique no alerta para abrir o atendimento (comentar, mudar a situação, ver a gravação). O botão do
   olho mostra a câmera do alerta no mosaico. O sino do painel recolhe e reabre a lista; o número é a quantidade de
   alertas abertos (vermelho quando há algum de prioridade alta).
+- **Encerrar todos** tira da lista, de uma vez, todos os alertas abertos ou só os de câmera sem sinal. Eles continuam no
+  histórico. Alerta que chega depois de abrir a pergunta não é encerrado.
+- **Engrenagem do painel** (*Alertas e sons*): aviso, pop-up e som de cada tipo de alerta, neste computador.
 - **Barra do mosaico** sem a opção técnica *Vídeo direto*. Formatos de mosaico, *Criar mosaico* (desenhar um formato
   próprio), favoritos, tour, PTZ, *Nova janela* e *Tela cheia* continuam. Cada operador vê só os mosaicos que criou.
 - **Em tela cheia** os alertas continuam aparecendo sobre o mosaico.

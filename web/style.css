@@ -961,8 +961,18 @@ body.ui-simples #top-settings { display: none; }
 .ar-empty .ico { width: 26px; height: 26px; opacity: .6; }
 .ar-empty small { font-size: 11.5px; }
 .ar-more { margin: 4px 0; text-align: center; color: var(--muted); font-size: 11.5px; }
-.ar-all { margin: 8px; flex: 0 0 auto; }
-.rail-closed .ar-title, .rail-closed .ar-list, .rail-closed .ar-all { display: none; }
+.ar-all { margin: 8px; flex: 0 0 auto; display: flex; gap: 6px; }
+.ar-all button { flex: 1 1 auto; padding: 7px 8px; font-size: 12.5px; white-space: nowrap; }
+.ar-gear { margin-left: auto; padding: 6px; border-radius: 8px; background: none; border: 1px solid transparent; color: var(--muted); flex: 0 0 auto; }
+.ar-gear:hover { background: var(--panel-2); color: var(--text); }
+.ar-gear .ico { width: 17px; height: 17px; display: block; }
+.as-table td, .as-table th { padding: 5px 8px; vertical-align: middle; }
+.as-table td:nth-child(2), .as-table td:nth-child(3), .as-table thead th:nth-child(2), .as-table thead th:nth-child(3) { text-align: center; }
+.as-table .as-group th { text-align: left; padding-top: 12px; color: var(--muted); font-size: 12px; }
+.as-snd { display: flex; gap: 5px; align-items: center; }
+.as-snd select { width: auto; min-width: 150px; margin: 0; }
+.as-snd button { padding: 4px 9px; }
+.rail-closed .ar-title, .rail-closed .ar-gear, .rail-closed .ar-list, .rail-closed .ar-all { display: none; }
 .rail-closed .ar-head { justify-content: center; padding: 10px 0; border-bottom: 0; }
 /* As notificações do canto não cobrem o painel de alertas */
 body:has(.tab-panel:not(.hidden) .viewer.has-rail:not(.rail-closed)) .notifs { right: 332px; }

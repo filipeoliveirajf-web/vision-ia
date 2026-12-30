@@ -650,7 +650,7 @@ class CameraAnalytics:
         direction = self.cfg["lpr"].get("direction") or "ambos"
         r = lpr_regras.evaluate(self.camera_id, text, direction)
         info, lst = r["info"], r["list"]
-        title = f"Placa {text}" + (f" ({lst})" if lst else " (não cadastrada)")
+        title = f"Placa {text}" + (f" ({lpr_regras.LIST_NAMES.get(lst, lst)})" if lst else " (não cadastrada)")
         if info and info.get("owner"):
             title += f" - {info['owner']}"
         if r["rule"]:

@@ -6,6 +6,8 @@ import time
 
 from . import db, events
 
+LIST_NAMES = {"permitida": "liberada", "monitorada": "suspeita"}     # nome na tela; no banco ficam os antigos
+
 _rules_cache: tuple[float, list[dict]] = (0.0, [])
 _cam_cache: dict[int, tuple[float, dict]] = {}
 

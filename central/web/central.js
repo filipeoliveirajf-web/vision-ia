@@ -2024,7 +2024,7 @@ function buscaPlacas(corpo) {
       saida.replaceChildren(situacaoServidores(r.servidores), r.resultados.length ? h('div', { class: 'table-wrap' }, h('table', {},
         h('thead', {}, h('tr', {}, h('th', {}, 'Foto'), h('th', {}, 'Placa'), h('th', {}, 'Onde'), h('th', {}, 'Primeira'), h('th', {}, 'Última'), h('th', { class: 'num' }, 'Leituras'), h('th', { class: 'num' }, 'Confiança'))),
         h('tbody', {}, r.resultados.map(x => h('tr', {}, h('td', {}, fotoServidor(a, x.s, x.foto, x.placa)),
-          h('td', {}, h('b', { class: 'op-placa' }, x.placa), x.exata ? null : h('div', { class: 'muted' }, 'parecida'), x.lista ? h('span', { class: 'badge ' + (x.lista === 'bloqueada' ? 'danger' : x.lista === 'monitorada' ? 'warn' : 'ok') }, x.lista) : null),
+          h('td', {}, h('b', { class: 'op-placa' }, x.placa), x.exata ? null : h('div', { class: 'muted' }, 'parecida'), x.lista ? h('span', { class: 'badge ' + (x.lista === 'bloqueada' ? 'danger' : x.lista === 'monitorada' ? 'warn' : 'ok') }, { permitida: 'liberada', monitorada: 'suspeita' }[x.lista] || x.lista) : null),
           h('td', {}, x.camera || (x.cameras || []).map(c => c.nome).join(', ') || '—', h('div', { class: 'muted' }, [x.instalacao, x.setor].filter(Boolean).join(' · '))),
           h('td', { class: 'muted' }, quando(x.primeira)), h('td', { class: 'muted' }, quando(x.ultima)),
           h('td', { class: 'num' }, num(x.leituras)), h('td', { class: 'num' }, pct((x.confianca || 0) * 100))))))) : h('p', { class: 'empty' }, 'Nenhuma placa encontrada nos locais que responderam.'));

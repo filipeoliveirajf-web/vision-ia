@@ -239,7 +239,7 @@ function showEvent(ev) {
     catch (e) { showError(e); }
   });
   $("#ev-plate", body)?.addEventListener("click", async () => {
-    const list = await askText("Lista desta placa", "permitida", [["permitida", "Permitida"], ["bloqueada", "Bloqueada"], ["monitorada", "Monitorada"]]);
+    const list = await askText("Lista desta placa", "permitida", [["permitida", "Liberada"], ["monitorada", "Suspeita"], ["bloqueada", "Bloqueada"]]);
     if (!list) return;
     try { await api("/api/plates", { method: "POST", body: { plate: ev.data.plate, list } }); toast("Placa cadastrada"); closeModal(); }
     catch (e) { showError(e); }
@@ -364,7 +364,7 @@ routes["contagem"] = async () => {
 // (O editor de Cercas e Analíticos fica em cercas.js)
 
 // ------------------------------------------------------------------ Placas
-const LISTS_V = { permitida: "Permitida", monitorada: "Monitorada", bloqueada: "Bloqueada" };
+const LISTS_V = { permitida: "Liberada", monitorada: "Suspeita", bloqueada: "Bloqueada", visitante: "Visitante" };
 routes["placas"] = async () => {
   const isAdmin = can("lpr.manage");
   const plates = await api("/api/plates");

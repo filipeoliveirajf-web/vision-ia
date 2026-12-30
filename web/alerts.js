@@ -2,24 +2,71 @@
 // Alertas: pop-up na tela (rostos e cercas virtuais), notificações no canto direito,
 // som e notificação do Windows. Preferências salvas por computador.
 
-const POPUP_GROUPS = [
-  ["Rostos", ["rosto_bloqueado", "rosto_conhecido", "rosto_desconhecido"]],
-  ["Cercas virtuais", ["intrusao", "permanencia", "linha", "lotacao"]],
-  ["Placas", ["placa_bloqueada", "placa"]],
-  ["Câmeras", ["camera_offline"]],
+// Tipos de alerta: [chave, nome, aviso no canto, pop-up, som]. Cada computador guarda a própria escolha.
+const ALERT_GROUPS = [
+  ["Placas", [
+    ["placa_bloqueada", "Placa bloqueada", true, true, "sirene"],
+    ["placa_suspeita", "Placa suspeita", true, false, "alarme"],
+    ["placa_liberada", "Placa liberada", true, false, "suave"],
+    ["placa_nao_autorizada", "Veículo não autorizado (regra ou cadastro vencido)", true, false, "bipe"],
+    ["placa_sem_cadastro", "Placa sem cadastro", false, false, ""],
+  ]],
+  ["Rostos", [
+    ["rosto_bloqueado", "Pessoa bloqueada", true, true, "sirene"],
+    ["rosto_suspeito", "Pessoa suspeita", true, true, "alarme"],
+    ["rosto_liberado", "Pessoa liberada", true, true, "suave"],
+    ["rosto_desconhecido", "Rosto não cadastrado", true, true, "bipe"],
+  ]],
+  ["Cercas virtuais", [
+    ["intrusao", "Intrusão em área", true, true, "sirene"],
+    ["permanencia", "Permanência em área", true, true, "bipe"],
+    ["linha", "Cruzamento de linha", true, true, "suave"],
+    ["lotacao", "Lotação excedida", true, true, "bipe"],
+  ]],
+  ["Equipamentos", [
+    ["camera_offline", "Câmera sem sinal", true, false, ""],
+    ["sistema", "Gravação, disco, licença e servidor", true, false, "bipe"],
+  ]],
 ];
-const ALERT_DEFAULTS = {
-  popup: ["rosto_bloqueado", "rosto_conhecido", "rosto_desconhecido", "intrusao", "permanencia", "linha", "lotacao"],
-  notify: true,
-  soundMode: "todos", // "todos" (pop-ups e notificações), "popup" ou "nenhum"
-  volume: 0.7,
-  desktop: false,
-};
-const alertPrefs = Object.assign({}, ALERT_DEFAULTS, loadLocal("vision.alerts") || {});
-if ("sound" in alertPrefs) { // preferência da versão anterior
-  if (alertPrefs.sound === false) alertPrefs.soundMode = "nenhum";
-  delete alertPrefs.sound;
+const ALERT_KINDS = ALERT_GROUPS.flatMap(([, l]) => l);
+
+// O tipo do alerta: as placas e os rostos seguem a lista do cadastro
+function alertKind(ev) {
+  const list = ev.data?.list;
+  if (ev.type === "veiculo_divergencia") return "placa_nao_autorizada";
+  if (ev.type?.startsWith("placa")) {
+    return { bloqueada: "placa_bloqueada", monitorada: "placa_suspeita", permitida: "placa_liberada", visitante: "placa_liberada", vencida: "placa_nao_autorizada" }[list]
+      || (ev.type === "placa" ? "placa_sem_cadastro" : ev.type === "placa_monitorada" ? "placa_suspeita" : ev.type);
+  }
+  if (ev.type?.startsWith("rosto")) {
+    if (ev.type === "rosto_desconhecido") return ev.type;
+    return { bloqueado: "rosto_bloqueado", suspeito: "rosto_suspeito" }[list] || (ev.type === "rosto_bloqueado" ? "rosto_suspeito" : "rosto_liberado");
+  }
+  return ALERT_KINDS.some(([k]) => k === ev.type) ? ev.type : "sistema";
 }
+const alertSev = (ev) => ({ critica: "alta" }[ev.priority] || ev.priority || SEVERITY[ev.type] || "baixa");
+
+const alertPrefs = (() => {
+  const kinds = Object.fromEntries(ALERT_KINDS.map(([k, , notify, popup, sound]) => [k, { notify, popup, sound }]));
+  const old = loadLocal("vision.alerts") || {};
+  const p = { v: 2, kinds, mute: false, volume: old.volume ?? 0.7, desktop: !!old.desktop };
+  if (old.v === 2) {
+    p.mute = !!old.mute;
+    for (const k in kinds) Object.assign(kinds[k], old.kinds?.[k]);
+    return p;
+  }
+  // escolhas feitas até a 2.0.9: mantém o que a pessoa mudou do padrão
+  p.mute = old.soundMode === "nenhum" || old.sound === false;
+  const before = ["rosto_bloqueado", "rosto_conhecido", "rosto_desconhecido", "intrusao", "permanencia", "linha", "lotacao"];
+  const was = { rosto_suspeito: "rosto_bloqueado", rosto_liberado: "rosto_conhecido", placa_sem_cadastro: "placa" };
+  const custom = old.popup && [...old.popup].sort().join() !== [...before].sort().join();
+  for (const k in kinds) {
+    if (custom && k !== "placa_sem_cadastro") kinds[k].popup = old.popup.includes(was[k] || k);
+    if (old.notify === false) kinds[k].notify = false;
+    if (old.soundMode === "popup" && !kinds[k].popup) kinds[k].sound = "";
+  }
+  return p;
+})();
 const saveAlertPrefs = () => saveLocal("vision.alerts", alertPrefs);
 let alertMutedUntil = 0;
 
@@ -52,24 +99,29 @@ function tone(ctx, start, freq, dur, type, vol, freqEnd) {
   o.stop(start + dur + 0.02);
 }
 
-function alertSound(sev, force = false) {
-  if (!force && Date.now() - lastSoundAt < SOUND_GAP_MS) return false;
+// Sons à escolha, criados na hora: (contexto, início, volume)
+const ALERT_SOUNDS = {
+  sirene: ["Sirene", (c, t, v) => { for (let i = 0; i < 3; i++) tone(c, t + i * 0.32, 650, 0.3, "sawtooth", v * 0.6, 1250); }],
+  sirene2: ["Sirene de dois tons", (c, t, v) => { for (let i = 0; i < 4; i++) tone(c, t + i * 0.28, i % 2 ? 620 : 830, 0.27, "square", v * 0.45); }],
+  alarme: ["Alarme rápido", (c, t, v) => { for (let i = 0; i < 6; i++) tone(c, t + i * 0.13, 1320, 0.08, "square", v * 0.45); }],
+  buzina: ["Buzina", (c, t, v) => { for (const d of [0, 0.36]) { tone(c, t + d, 311, 0.28, "sawtooth", v * 0.5); tone(c, t + d, 392, 0.28, "sawtooth", v * 0.4); } }],
+  bipe: ["Bipe duplo", (c, t, v) => { tone(c, t, 880, 0.18, "square", v * 0.45); tone(c, t + 0.22, 880, 0.18, "square", v * 0.45); }],
+  campainha: ["Campainha", (c, t, v) => { tone(c, t, 659, 0.45, "triangle", v); tone(c, t + 0.42, 523, 0.7, "triangle", v); }],
+  sino: ["Sino", (c, t, v) => { tone(c, t, 1175, 0.9, "sine", v * 0.8); tone(c, t, 2350, 0.5, "sine", v * 0.3); }],
+  suave: ["Aviso suave", (c, t, v) => { tone(c, t, 784, 0.16, "sine", v); tone(c, t + 0.17, 1047, 0.26, "sine", v); }],
+};
+const SEV_RANK = { baixa: 0, media: 1, alta: 2 };
+let lastSoundRank = 0;
+
+// Toca o som; um alerta mais grave toca mesmo logo depois de outro
+function alertSound(name, sev = "baixa", force = false) {
+  const s = ALERT_SOUNDS[name], rank = SEV_RANK[sev] ?? 0;
+  if (!s || (!force && Date.now() - lastSoundAt < SOUND_GAP_MS && rank <= lastSoundRank)) return false;
   const ctx = audio();
   if (!ctx) return false;
-  lastSoundAt = Date.now();
-  alertSound.count = (alertSound.count || 0) + 1;
-  const vol = 0.35 * Math.max(0, Math.min(1, alertPrefs.volume));
-  const t = ctx.currentTime + 0.02;
-  if (sev === "alta") {
-    // sirene: três subidas rápidas
-    for (let i = 0; i < 3; i++) tone(ctx, t + i * 0.32, 650, 0.3, "sawtooth", vol * 0.6, 1250);
-  } else if (sev === "media") {
-    tone(ctx, t, 880, 0.18, "square", vol * 0.45);
-    tone(ctx, t + 0.22, 880, 0.18, "square", vol * 0.45);
-  } else {
-    tone(ctx, t, 784, 0.16, "sine", vol);
-    tone(ctx, t + 0.17, 1047, 0.26, "sine", vol);
-  }
+  lastSoundAt = Date.now(); lastSoundRank = rank;
+  alertSound.count = (alertSound.count || 0) + 1; alertSound.last = name;
+  s[1](ctx, ctx.currentTime + 0.02, 0.35 * Math.max(0, Math.min(1, alertPrefs.volume)));
   return true;
 }
 
@@ -93,7 +145,7 @@ document.addEventListener("fullscreenchange", () => {
 function notifyCorner(ev) {
   let box = notifsEl;
   if (!box) { box = notifsEl = h(`<div id="notifs" class="notifs" aria-live="polite"></div>`); overlayHost().append(box); }
-  const sev = SEVERITY[ev.type] || "baixa";
+  const sev = alertSev(ev);
   const n = h(`<div class="notif ${sev}" role="status">
     ${ev.snapshot ? `<img src="/media/snapshots/${ev.snapshot}" alt="">` : `<span class="notif-ico ico" data-icon="bell"></span>`}
     <div class="notif-text"><strong>${esc(ev.title)}</strong><small>${esc(camName(ev.camera_id))} · ${fmtHour(ev.ts)}</small></div>
@@ -144,7 +196,7 @@ function renderPopup() {
     popup.el = h(`<div class="apop-wrap" role="alertdialog" aria-modal="false" aria-label="Alerta"><div class="apop"></div></div>`);
     overlayHost().append(popup.el);
   }
-  const sev = SEVERITY[ev.type] || "baixa";
+  const sev = alertSev(ev);
   const d = ev.data || {};
   const details = [
     d.name && `Pessoa: <strong>${esc(d.name)}</strong>${d.list ? ` (${esc(FC_LISTS[d.list] || d.list)})` : ""}`,
@@ -209,60 +261,56 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && popup.el
 document.addEventListener("vms-event", (e) => {
   const ev = e.detail;
   if (ev.type === "camera_online" || EXTRA_WINDOW) return; // janelas extras não repetem alertas
-  const sev = SEVERITY[ev.type] || "baixa";
-  const wantsPopup = alertPrefs.popup.includes(ev.type) && !ev.data?.silent;
-  const muted = Date.now() < alertMutedUntil;
-  if (alertPrefs.notify) notifyCorner(ev);
-  notifyDesktop(ev);
-  if (wantsPopup && !muted) showAlertPopup(ev);
-  // Som: em todos os alertas/notificações ou só nos pop-ups (o "Silenciar 5 min" também cala o som)
-  const soundOn = alertPrefs.soundMode === "todos" ? (alertPrefs.notify || wantsPopup || alertPrefs.desktop)
-    : alertPrefs.soundMode === "popup" ? wantsPopup : false;
-  if (soundOn && !muted) alertSound(sev);
+  const k = alertPrefs.kinds[alertKind(ev)];
+  const muted = Date.now() < alertMutedUntil;     // "Silenciar 5 min" também cala o som
+  if (k.notify) notifyCorner(ev);
+  if (k.notify || k.popup) notifyDesktop(ev);
+  if (k.popup && !ev.data?.silent && !muted) showAlertPopup(ev);
+  if (k.sound && !alertPrefs.mute && !muted) alertSound(k.sound, alertSev(ev));
 });
 
 // ------------------------------------------------------------------ preferências (tela Sistema)
 function alertSettingsCard() {
-  const card = h(`<div class="card stack" id="alert-settings"><h3>Alertas na tela</h3>
-    <p class="muted" style="margin:0">Vale para este computador. Escolha quais eventos abrem um pop-up com a foto:</p>
-    <div class="stack" id="as-types" style="gap:6px"></div>
-    <label class="inline"><input type="checkbox" id="as-notify"> Mostrar notificações no canto direito (todos os eventos)</label>
+  const card = h(`<div class="card stack" id="alert-settings"><h3>Alertas e sons</h3>
+    <p class="muted" style="margin:0">Vale para este computador. Escolha o que cada tipo de alerta faz.</p>
     <div class="row" style="align-items:center">
-      <label>Som de alerta<select id="as-sound">
-        <option value="todos">Em todos os alertas e notificações</option>
-        <option value="popup">Só quando abrir um pop-up</option>
-        <option value="nenhum">Desligado</option></select></label>
+      <label class="inline"><input type="checkbox" id="as-on"> Som ligado</label>
       <label>Volume<input type="range" id="as-volume" min="0" max="1" step="0.05"></label>
-      <button class="auto" id="as-test-sound" type="button" style="align-self:end">Ouvir sons</button>
     </div>
+    <div class="table-wrap"><table class="as-table"><thead><tr><th>Alerta</th><th>Aviso no canto</th><th>Pop-up com foto</th><th>Som</th></tr></thead><tbody></tbody></table></div>
     <p class="muted" id="as-sound-msg" style="margin:0;font-size:12px"></p>
     <label class="inline"><input type="checkbox" id="as-desktop"> Notificação do Windows quando o Vision IA estiver minimizado</label>
-    <div class="toolbar" style="margin:0"><button id="as-test">Testar alerta</button><span class="muted" id="as-msg" style="font-size:12px"></span></div></div>`);
-  const types = $("#as-types", card);
-  for (const [group, list] of POPUP_GROUPS) {
-    const row = h(`<div><div class="muted" style="font-size:12px">${esc(group)}</div><div class="checks"></div></div>`);
-    for (const t of list) {
-      const lb = h(`<label class="inline"><input type="checkbox" value="${t}" ${alertPrefs.popup.includes(t) ? "checked" : ""}> ${esc(state.eventTypes[t] || t)}</label>`);
-      $("input", lb).addEventListener("change", (e) => {
-        alertPrefs.popup = alertPrefs.popup.filter((x) => x !== t).concat(e.target.checked ? [t] : []);
-        saveAlertPrefs();
-      });
-      $(".checks", row).append(lb);
+    <div class="toolbar" style="margin:0"><button id="as-test" type="button">Testar alerta</button><button id="as-reset" type="button">Voltar ao padrão</button><span class="muted" id="as-msg" style="font-size:12px"></span></div></div>`);
+  const body = $("tbody", card);
+  const play = (name) => {
+    alertSound(name, "alta", true);
+    setTimeout(() => { $("#as-sound-msg", card).textContent = soundBlocked() ? "O navegador bloqueou o som. Clique em qualquer lugar da página e tente de novo." : ""; }, 300);
+  };
+  for (const [group, list] of ALERT_GROUPS) {
+    body.append(h(`<tr class="as-group"><th colspan="4">${esc(group)}</th></tr>`));
+    for (const [k, name] of list) {
+      const p = alertPrefs.kinds[k];
+      const tr = h(`<tr data-k="${k}"><td>${esc(name)}</td>
+        <td><input type="checkbox" data-f="notify" aria-label="Aviso no canto" ${p.notify ? "checked" : ""}></td>
+        <td><input type="checkbox" data-f="popup" aria-label="Pop-up com foto" ${p.popup ? "checked" : ""}></td>
+        <td><span class="as-snd"><select aria-label="Som"><option value="">Sem som</option>${Object.entries(ALERT_SOUNDS).map(([id, [n]]) => `<option value="${id}" ${id === p.sound ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
+          <button type="button" title="Ouvir" aria-label="Ouvir">▶</button></span></td></tr>`);
+      $$("input", tr).forEach((i) => i.addEventListener("change", () => { p[i.dataset.f] = i.checked; saveAlertPrefs(); }));
+      const sel = $("select", tr);
+      sel.addEventListener("change", () => { p.sound = sel.value; saveAlertPrefs(); play(sel.value); });
+      $("button", tr).addEventListener("click", () => play(sel.value));
+      body.append(tr);
     }
-    types.append(row);
   }
-  $("#as-notify", card).checked = alertPrefs.notify;
-  $("#as-notify", card).addEventListener("change", (e) => { alertPrefs.notify = e.target.checked; saveAlertPrefs(); });
-  $("#as-sound", card).value = alertPrefs.soundMode;
-  $("#as-sound", card).addEventListener("change", (e) => { alertPrefs.soundMode = e.target.value; saveAlertPrefs(); });
+  $("#as-on", card).checked = !alertPrefs.mute;
+  $("#as-on", card).addEventListener("change", (e) => { alertPrefs.mute = !e.target.checked; saveAlertPrefs(); });
   $("#as-volume", card).value = alertPrefs.volume;
-  $("#as-volume", card).addEventListener("change", (e) => { alertPrefs.volume = +e.target.value; saveAlertPrefs(); alertSound("baixa", true); });
-  $("#as-test-sound", card).addEventListener("click", () => {
-    // os três toques: grave (sirene), atenção e informativo
-    alertSound("alta", true);
-    setTimeout(() => alertSound("media", true), 1300);
-    setTimeout(() => alertSound("baixa", true), 2000);
-    setTimeout(() => { $("#as-sound-msg", card).textContent = soundBlocked() ? "O navegador bloqueou o som. Clique em qualquer lugar da página e tente de novo." : "Sirene: alertas graves · bipe duplo: atenção · aviso: informativo."; }, 300);
+  $("#as-volume", card).addEventListener("change", (e) => { alertPrefs.volume = +e.target.value; saveAlertPrefs(); play("suave"); });
+  $("#as-reset", card).addEventListener("click", () => {
+    for (const [k, , notify, popup, sound] of ALERT_KINDS) alertPrefs.kinds[k] = { notify, popup, sound };
+    alertPrefs.mute = false; saveAlertPrefs();
+    card.replaceWith(alertSettingsCard());
+    toast("Alertas no padrão");
   });
   const desk = $("#as-desktop", card);
   desk.checked = alertPrefs.desktop && "Notification" in window && Notification.permission === "granted";
@@ -281,11 +329,35 @@ function alertSettingsCard() {
   $("#as-test", card).addEventListener("click", () => {
     const cam = state.cameras[0];
     const ev = { id: 0, ts: Date.now() / 1000, camera_id: cam?.id ?? null, type: "intrusao", title: "Teste: pessoa entrou em Área de teste", data: { zone_name: "Área de teste" }, snapshot: null };
-    if (alertPrefs.notify) notifyCorner(ev);
+    const k = alertPrefs.kinds.intrusao;
+    if (k.notify) notifyCorner(ev);
     showAlertPopup(ev, true);
-    if (alertPrefs.soundMode !== "nenhum") alertSound("alta", true);
+    if (k.sound && !alertPrefs.mute) play(k.sound);
   });
   return card;
+}
+
+// O operador não tem a tela Sistema: abre os ajustes pelo painel de alertas
+function openAlertSettings() {
+  const card = alertSettingsCard();
+  card.classList.remove("card");
+  openModal("").append(card);
+}
+
+// Encerra de uma vez os alertas abertos (continuam no histórico)
+async function closeAllAlerts(onDone) {
+  try {
+    const q = await api("/api/events-queue");
+    if (!q.total) { toast("Nenhum alerta aberto."); return; }
+    const choices = [["", q.total === 1 ? "Encerrar 1 alerta" : `Encerrar todos (${q.total})`, true]];
+    if (q.offline && q.offline < q.total) choices.unshift(["camera_offline", `Só câmeras sem sinal (${q.offline})`]);
+    const type = await askChoice("Encerrar os alertas abertos?\nEles saem da lista de todos os operadores e continuam no histórico de eventos.", choices);
+    if (type === null) return;
+    const r = await api("/api/events/close-all", { method: "POST", body: { until: q.now, type: type || null } });
+    if (!type) closePopup();
+    toast(r.closed === 1 ? "1 alerta encerrado" : `${r.closed} alertas encerrados`);
+    onDone?.();
+  } catch (e) { showError(e); }
 }
 
 const _sistemaRoute = routes["sistema"];

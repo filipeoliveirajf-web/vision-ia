@@ -745,7 +745,8 @@ routes["gravadores"] = async () => {
 routes["eventos"] = async (params) => {
   const top = h(`<div class="stack" style="margin-bottom:16px"><div class="kpis" id="qk"></div>
     <div class="panel"><div class="panel-head"><h3><span class="ico" data-icon="bell"></span>Fila de atendimento</h3>
-      <label class="inline" style="margin-left:auto"><input type="checkbox" id="q-mine"> Só os meus</label></div><div id="ql"></div></div></div>`);
+      <label class="inline" style="margin-left:auto"><input type="checkbox" id="q-mine"> Só os meus</label>
+      <button id="q-cfg">Alertas e sons</button>${can("events.handle") ? `<button id="q-close">Encerrar todos</button>` : ""}</div><div id="ql"></div></div></div>`);
   page().append(top);
   const load = async () => {
     const q = await api("/api/events-queue");
@@ -764,6 +765,8 @@ routes["eventos"] = async (params) => {
     $$("[data-ev]", top).forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); openEventCenter(Number(a.dataset.ev), load); }));
     paintIcons(top);
   };
+  $("#q-cfg", top).addEventListener("click", openAlertSettings);
+  $("#q-close", top)?.addEventListener("click", () => closeAllAlerts(load));
   $("#q-mine", top).addEventListener("change", () => load().catch(showError));
   await load();
   const onEv = throttled(() => (state.active?.name === "eventos" ? load() : null), 3000);
@@ -850,12 +853,12 @@ routes["placas"] = async (params) => {
     },
     async regras() {
       const rules = await api("/api/lpr/rules");
-      const LISTS = { bloqueada: "Bloqueada", monitorada: "Monitorada", permitida: "Permitida", visitante: "Visitante", nao_cadastrada: "Não cadastrada", vencida: "Autorização vencida" };
+      const LISTS = { bloqueada: "Bloqueada", monitorada: "Suspeita", permitida: "Liberada", visitante: "Visitante", nao_cadastrada: "Não cadastrada", vencida: "Autorização vencida" };
       box.innerHTML = "";
       const p = panel("Regras de alerta", "plate", table([["name", "Regra"], ["lists", "Listas", (v) => v.map((x) => LISTS[x] || x).join(", ")],
         ["cameras", "Câmeras", (v) => (v ? v.map(camName).map(esc).join(", ") : "todas")], ["sector", "Setor", (v) => esc(v || "todos")],
         ["direction", "Sentido"], ["priority", "Prioridade", prioBadge], ["active", "Ativa", (v) => (v ? "sim" : "não")],
-        ["id", "", (v) => (can("lpr.manage") ? `<button class="danger" data-d="${v}">Excluir</button>` : "")]], rules, "Sem regras: placas bloqueadas e monitoradas já geram alerta automaticamente.") +
+        ["id", "", (v) => (can("lpr.manage") ? `<button class="danger" data-d="${v}">Excluir</button>` : "")]], rules, "Sem regras: placas bloqueadas e suspeitas já geram alerta automaticamente.") +
         (can("lpr.manage") ? `<form id="rf" class="stack" style="margin-top:14px"><h4>Nova regra</h4><div class="row"><label>Nome<input name="name" required placeholder="Ex.: Não cadastrados na saída do estacionamento"></label>
           <label>Sentido<select name="direction"><option value="ambos">Ambos</option><option value="entrada">Entrada</option><option value="saida">Saída</option></select></label>
           <label>Prioridade<select name="priority">${Object.entries(PRIO).map(([k, v]) => `<option value="${k}" ${k === "alta" ? "selected" : ""}>${v}</option>`).join("")}</select></label></div>

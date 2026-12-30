@@ -736,10 +736,11 @@ function alertRail(viewer, { showCam }) {
     try { q = await api("/api/events-queue"); } catch { return; } // servidor ocupado: fica o que já está na tela
     const rows = q.open.slice(0, 60);
     const scroll = list.scrollTop; // a lista é refeita: mantém onde o operador estava lendo
+    $("#ar-close", box)?.toggleAttribute("disabled", !q.open.length);
     count.textContent = q.open.length > 99 ? "99+" : String(q.open.length);
     count.classList.toggle("hidden", !q.open.length);
     count.classList.toggle("alta", !!(q.counts.alta || q.counts.critica));
-    sub.textContent = !q.open.length ? "nenhum aberto" : q.open.length === 1 ? "1 aguardando atendimento" : `${q.open.length} aguardando atendimento`;
+    sub.textContent = !q.open.length ? "nenhum aberto" : q.open.length === 1 ? "1 aguardando atendimento" : `${q.total} aguardando atendimento`;
     list.innerHTML = rows.length ? "" : `<p class="ar-empty"><span class="ico" data-icon="bell"></span>Nenhum alerta aberto.<small>Os novos alertas aparecem aqui na hora.</small></p>`;
     for (const ev of rows) {
       const cam = ev.camera_id && state.cameras.some((c) => c.id === ev.camera_id);
@@ -753,12 +754,14 @@ function alertRail(viewer, { showCam }) {
       it.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target === it) open(); });
       list.append(it);
     }
-    if (q.open.length > rows.length) list.append(h(`<p class="ar-more">Mais ${q.open.length - rows.length} na tela Eventos.</p>`));
+    if (q.open.length > rows.length) list.append(h(`<p class="ar-more">Mais ${q.total - rows.length} na tela Eventos.</p>`));
     known = new Set(q.open.map((r) => r.id));
     list.scrollTop = scroll;
     paintIcons(box);
   };
   const refresh = throttled(() => (state.active?.name === "visualizacao" ? load() : null), 2500);
+  $("#ar-cfg", box).addEventListener("click", openAlertSettings);
+  $("#ar-close", box)?.addEventListener("click", () => closeAllAlerts(load));
   const onAck = () => refresh();
   document.addEventListener("vms-ack", onAck);
   const timer = setInterval(refresh, 30000); // atendimento feito por outro operador
@@ -835,9 +838,10 @@ routes["visualizacao"] = async (params) => {
     <div class="stage" id="stage"><div class="vgrid" id="vgrid"></div><div class="stage-bar" id="bar"></div></div>
     ${withRail ? `<aside class="alert-rail" id="alert-rail" aria-label="Alertas abertos">
       <div class="ar-head"><button class="ar-toggle" id="ar-toggle" title="Recolher ou abrir o painel de alertas" aria-label="Recolher ou abrir o painel de alertas"><span class="ico" data-icon="bell"></span><span class="ar-count hidden" id="ar-count"></span></button>
-        <div class="ar-title"><h3>Alertas</h3><small id="ar-sub">aguardando atendimento</small></div></div>
+        <div class="ar-title"><h3>Alertas</h3><small id="ar-sub">aguardando atendimento</small></div>
+        <button class="ar-gear" id="ar-cfg" title="Alertas e sons" aria-label="Alertas e sons"><span class="ico" data-icon="gear"></span></button></div>
       <div class="ar-list" id="ar-list" aria-live="polite"></div>
-      <button class="ar-all" id="ar-all">Ver todos os eventos</button>
+      <div class="ar-all">${can("events.handle") ? `<button id="ar-close" title="Tira todos os alertas abertos da lista de uma vez">Encerrar todos</button>` : ""}<button id="ar-all">Ver todos os eventos</button></div>
     </aside>` : ""}
   </div>`);
   page().append(el);

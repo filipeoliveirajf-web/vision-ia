@@ -18,7 +18,7 @@ EVENT_TYPES = {
     "linha": "Cruzamento de linha",
     "placa": "Placa lida",
     "placa_bloqueada": "Placa bloqueada",
-    "placa_monitorada": "Placa monitorada",
+    "placa_monitorada": "Placa suspeita",
     "placa_nao_autorizada": "Veículo não autorizado",
     "rosto_conhecido": "Correspondência facial candidata",
     "rosto_bloqueado": "Correspondência facial candidata (lista de atenção)",
@@ -133,6 +133,18 @@ def _put_nowait(q: asyncio.Queue, payload: dict):
 
 
 bus = EventBus()
+
+
+def close_offline(camera_id: int) -> int:
+    """O sinal voltou (ou caiu de novo): encerra os alertas "sem sinal" desta câmera que ninguém começou a atender.
+    Sem ack_ts: não conta no tempo de resposta dos operadores."""
+    rows = db.query("SELECT id FROM events WHERE camera_id = ? AND type = 'camera_offline' AND status = 'novo'",
+                    (camera_id,))
+    now = time.time()
+    for r in rows:
+        db.execute("UPDATE events SET status = 'encerrado', acknowledged = 1, closed_ts = ?, closed_by = 'sistema' "
+                   "WHERE id = ? AND status = 'novo'", (now, r["id"]))
+    return len(rows)
 
 
 def save_snapshot(frame: np.ndarray, camera_id: int, box: np.ndarray | None = None, tag: str = "evt",

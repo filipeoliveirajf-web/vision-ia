@@ -149,6 +149,35 @@ def event_action(eid: int, body: EventAction, ctx=need("events.handle")):
     return event_detail(eid, ctx)
 
 
+QUEUE_DAYS = 30
+
+
+class CloseAll(BaseModel):
+    until: float                 # só o que já estava na tela: alerta que chegou depois continua aberto
+    type: str | None = None
+
+
+@router.post("/api/events/close-all")
+def close_all(body: CloseAll, ctx=need("events.handle")):
+    """Encerra de uma vez os alertas abertos que este usuário vê (continuam no histórico)."""
+    if body.type is not None and body.type not in events.EVENT_TYPES:
+        raise HTTPException(400, "Tipo de evento inválido")
+    s_, a_ = acesso.event_scope(ctx)
+    now = time.time()
+    where = (f"status NOT IN ({','.join('?' * len(events.CLOSED))}) AND ts > ? AND ts <= ?"
+             + (" AND type = ?" if body.type else "") + s_)
+    args = (*events.CLOSED, now - QUEUE_DAYS * 86400, body.until, *((body.type,) if body.type else ()), *a_)
+    with db.transaction() as c:
+        c.execute("INSERT INTO event_notes (event_id, ts, username, action, text) "
+                  "SELECT id, ?, ?, 'status', 'Encerrado (todos de uma vez)' FROM events WHERE " + where,
+                  (now, ctx.username, *args))
+        n = c.execute("UPDATE events SET status = 'encerrado', acknowledged = 1, ack_ts = COALESCE(ack_ts, ?), "
+                      "ack_by = COALESCE(ack_by, ?), closed_ts = ?, closed_by = ? WHERE " + where,
+                      (now, ctx.username, now, ctx.username, *args)).rowcount
+    auditoria.log_action(ctx, "eventos_encerrados", "todos", {"quantidade": n, "tipo": body.type})
+    return {"closed": n}
+
+
 @router.get("/api/events-queue")
 def events_queue(ctx=need("events.view")):
     """Fila de atendimento: eventos abertos por prioridade e meus eventos."""
@@ -157,11 +186,16 @@ def events_queue(ctx=need("events.view")):
     rows = db.query(f"SELECT id, ts, camera_id, type, title, snapshot, priority, status, assigned_to, category "
                     f"FROM events WHERE status NOT IN ({closed}) AND ts > ?" + s_ +
                     " ORDER BY CASE priority WHEN 'critica' THEN 0 WHEN 'alta' THEN 1 WHEN 'media' THEN 2 ELSE 3 END, "
-                    "ts DESC LIMIT 300", (*events.CLOSED, time.time() - 30 * 86400, *a_))
-    by = {}
-    for r in rows:
-        by[r["priority"] or "baixa"] = by.get(r["priority"] or "baixa", 0) + 1
-    return {"open": rows, "counts": by, "mine": [r for r in rows if r["assigned_to"] == ctx.username]}
+                    "ts DESC LIMIT 300", (*events.CLOSED, time.time() - QUEUE_DAYS * 86400, *a_))
+    # contagens da fila inteira (a lista vai até 300)
+    by, total, offline = {}, 0, 0
+    for r in db.query(f"SELECT COALESCE(priority, 'baixa') AS p, type = 'camera_offline' AS off, COUNT(*) AS n "
+                      f"FROM events WHERE status NOT IN ({closed}) AND ts > ?" + s_ + " GROUP BY 1, 2",
+                      (*events.CLOSED, time.time() - QUEUE_DAYS * 86400, *a_)):
+        by[r["p"]] = by.get(r["p"], 0) + r["n"]
+        total += r["n"]
+        offline += r["n"] if r["off"] else 0
+    return {"open": rows, "counts": by, "total": total, "offline": offline, "now": time.time(), "mine": [r for r in rows if r["assigned_to"] == ctx.username]}
 
 
 # ====================================================================== dispositivos e saúde

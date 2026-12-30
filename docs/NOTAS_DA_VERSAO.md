@@ -1,5 +1,23 @@
 # Notas da versão
 
+## 2.0.10 — dezembro de 2026
+
+Atualiza por cima da versão instalada, mantendo câmeras, gravações e usuários.
+
+- **Encerrar todos os alertas de uma vez**, no painel ao lado do mosaico e na tela Eventos: todos ou só os de câmera sem
+  sinal. Eles continuam no histórico, com o nome de quem encerrou.
+- **Câmera sem sinal não enche mais a lista.** Cada câmera tem no máximo um alerta novo aberto, que se encerra sozinho quando
+  o sinal volta. Alerta que alguém já começou a atender fica como está.
+- **Alertas e sons por tipo.** Para cada tipo (placa bloqueada, suspeita, liberada ou sem cadastro; pessoa bloqueada,
+  suspeita ou liberada; cercas; câmera sem sinal…) dá para ligar ou desligar o aviso no canto, o pop-up e o som. O operador abre os ajustes
+  pela engrenagem do painel de alertas. Vale para cada computador.
+- **Placa sem cadastro não avisa nem toca.** Só bloqueadas, suspeitas, liberadas e as não autorizadas por regra. Câmera sem
+  sinal avisa na tela, sem som. As leituras continuam todas na tela Placas.
+- **Oito sons à escolha**, com botão para ouvir: sirene, sirene de dois tons, alarme rápido, buzina, bipe duplo,
+  campainha, sino e aviso suave. Alerta mais grave toca mesmo logo depois de outro.
+- As listas de placas agora se chamam **Liberada, Suspeita e Bloqueada** (antes Permitida, Monitorada e Bloqueada). Os
+  cadastros não mudam.
+
 ## 2.0.9 — dezembro de 2026
 
 Atualiza por cima da versão instalada, mantendo câmeras, gravações e usuários.
