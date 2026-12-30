@@ -1,5 +1,14 @@
 # Notas da versão
 
+## 2.0.9 — dezembro de 2026
+
+Atualiza por cima da versão instalada, mantendo câmeras, gravações e usuários.
+
+- **Um registro por carro na lista de placas.** O farol fazia a mesma placa ser lida de dois jeitos em segundos (como
+  GUM2720 e GLW2720), e cada um virava uma linha. Agora leituras com até 2 caracteres diferentes, na mesma câmera e em até
+  10 segundos, ficam numa linha só, com a mais forte; a outra aparece embaixo (*Também lida como*) e a busca a encontra.
+  Placa cadastrada nunca é trocada por uma parecida. Os registros antigos ficam como estão.
+
 ## 2.0.8 — dezembro de 2026
 
 Mais versões do Windows, mosaicos do operador e mensagens mais claras. Atualiza por cima da versão instalada, mantendo câmeras,

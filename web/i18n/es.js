@@ -3179,6 +3179,7 @@ I18N.add({
 "Situação: {0} → {1}": "Estado: {0} → {1}",
 "Suspender o cliente \"{0}\"?": "¿Suspender el cliente \"{0}\"?",
 "Só são aceitos modelos com licença de uso comercial declarada e hash conferido. {0}": "Solo se aceptan modelos con licencia de uso comercial declarada y hash verificado. {0}",
+"Também lida como {0}": "También leída como {0}",
 "Tempo parado: {0}s": "Tiempo detenido: {0}s",
 "Teste de leitura de placas: {0}": "Prueba de lectura de placas: {0}",
 "Tipo de arquivo não permitido em atualização: '{0}'": "Tipo de archivo no permitido en una actualización: '{0}'",

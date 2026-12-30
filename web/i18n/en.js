@@ -3478,6 +3478,7 @@ I18N.add({
 "Situação: {0} → {1}": "Status: {0} → {1}",
 "Suspender o cliente \"{0}\"?": "Suspend customer \"{0}\"?",
 "Só são aceitos modelos com licença de uso comercial declarada e hash conferido. {0}": "Only models with a declared commercial-use license and a verified hash are accepted. {0}",
+"Também lida como {0}": "Also read as {0}",
 "Temperatura {0} °C": "Temperature {0} °C",
 "Tempo parado: {0}s": "Stopped time: {0}s",
 "Teste de leitura de placas: {0}": "License plate reading test: {0}",

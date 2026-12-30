@@ -10,7 +10,7 @@ from datetime import datetime
 import cv2
 import numpy as np
 
-from . import atividade, config, desempenho, events, stats
+from . import atividade, config, desempenho, events, placas_iguais, stats
 from .ai.detector import VEHICLES, Detector
 from .ai.tracker import Track, Tracker
 
@@ -222,6 +222,7 @@ class CameraAnalytics:
         self.line_crossed: dict[tuple[int, str], float] = {}
         self.last_occupancy_alert: dict[str, float] = {}
         self.recent_plates: dict[str, float] = {}
+        self.plate_groups = placas_iguais.Grouper()
         self._mods_t = 0.0
         self._mods = {"LPR": False, "FACE": False, "FLOW": False}
         self.plate_log_t: dict[str, float] = {}
@@ -564,6 +565,15 @@ class CameraAnalytics:
             return
         self.plate_log_t[text] = now
         try:
+            # o mesmo carro lido de dois jeitos em segundos fica num registro só, com a leitura mais forte
+            g = self.plate_groups.add(text, conf, box, now, self._known_plate(text))
+            best, read = g.best(), text
+            if g.logged and g.logged != best:
+                if g.created:
+                    plates_log.rename(g.logged, best, now)
+                else:              # esta placa já tinha passado hoje: o registro dela fica como está
+                    best = g.logged
+            text = best
             snap = None
             if plates_log.needs_snapshot(text, conf):
                 # Foto recortada em volta da placa (na imagem inteira a placa fica minúscula)
@@ -577,9 +587,17 @@ class CameraAnalytics:
                 crop = frame[y1:y1 + int(ch), x1:x1 + int(cw)]
                 snap = events.save_snapshot(crop, self.camera_id, b - np.array([x1, y1, x1, y1]), "placa",
                                             first=not plates_log.has_snapshot(text))
-            plates_log.record(text, self.camera_id, conf, snap)
+            created = plates_log.record(text, self.camera_id, conf, snap, variant=read if read != text else None)
+            if g.logged is None:
+                g.created = created
+            g.logged = text
         except Exception:
             log.exception("falha ao registrar a placa %s", text)
+
+    def _known_plate(self, text: str) -> bool:
+        from . import lpr_regras
+
+        return lpr_regras.lookup(text, events.camera_company(self.camera_id)) is not None
 
     def _licensed(self) -> dict:
         """Módulos licenciados para a empresa desta câmera (conferido a cada 30 s, não a cada quadro)."""
@@ -596,6 +614,10 @@ class CameraAnalytics:
         from . import lpr_regras
 
         if time.time() - self.recent_plates.get(text, 0) < 60:
+            return
+        # outra leitura de um carro já registrado com outra placa: um aviso só (placa cadastrada sempre avisa)
+        g = self.plate_groups.group_of(text)
+        if g is not None and g.logged and g.logged != text and not self._known_plate(text):
             return
         self.recent_plates[text] = time.time()
         direction = self.cfg["lpr"].get("direction") or "ambos"

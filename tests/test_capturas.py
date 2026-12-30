@@ -138,7 +138,7 @@ def test_every_plate_gets_its_first_photo(app_client, pol, monkeypatch):
 
     a = CameraAnalytics(987, "Portaria", {})
     img = np.full((360, 640, 3), 90, np.uint8)
-    plates = [f"TST{i:04d}" for i in range(25)]
+    plates = [f"TST{chr(65 + i) * 2}{i:02d}" for i in range(25)]        # diferentes entre si
     for p in plates:
         a._log_plate(img, p, 0.7, [100, 100, 180, 130])
     rows = {r["plate"]: r["snapshot"] for r in plates_log.search("TST", camera_id=987)}

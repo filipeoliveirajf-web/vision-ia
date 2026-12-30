@@ -59,7 +59,7 @@ routes["placas"] = async (params) => {
       const cams = r.cameras.map(camName).join(", ");
       const tr = h(`<tr>
         <td>${r.snapshot ? `<img class="thumb" src="/media/snapshots/${r.snapshot}" loading="lazy" alt="Foto da placa ${esc(r.plate)}">` : `<span class="muted">sem foto</span>`}</td>
-        <td><span class="plate-text ${r.exact ? "exact" : ""}">${esc(r.plate)}</span></td>
+        <td><span class="plate-text ${r.exact ? "exact" : ""}">${esc(r.plate)}</span>${r.variants?.length ? `<div class="muted" style="font-size:12px">Também lida como ${esc(r.variants.join(", "))}</div>` : ""}</td>
         <td>${d}/${m}/${y}</td><td>${fmtHour(r.first_ts)}</td><td>${fmtHour(r.last_ts)}</td><td>${r.count}</td>
         <td style="max-width:220px">${esc(cams)}</td>
         <td>${r.list ? `<span class="badge ${r.list === "bloqueada" ? "danger" : r.list === "monitorada" ? "warn" : "ok"}">${listName[r.list] || r.list}</span>${r.owner ? `<div class="muted" style="font-size:12px">${esc(r.owner)}</div>` : ""}` : `<span class="muted">—</span>`}</td>
