@@ -702,7 +702,17 @@ def test_25_rosto_ruim_so_vira_captura_se_nao_vier_outro(face, cams, monkeypatch
     from app.face.pipeline import FacePipeline
 
     s = ajustes.get()
-    hard = {**s, "quality": {**s["quality"], "min_sharpness": 1e9}}
+    # padrão: o que não serve para comparar não é salvo
+    p = FacePipeline()
+    with monkeypatch.context() as m:
+        m.setattr(ajustes, "get", lambda force=False: {**s, "quality": {**s["quality"], "min_sharpness": 1e9}})
+        st = _run(p, cams[0], [frame(SAME_A), frame(SAME_A + 0.1)])
+        for t in st.tracks.values():
+            t.last_seen -= 10
+        p._sweep()
+    assert st.stats["faces"] >= 1 and _caps(cams[0]) == []
+    # com a opção ligada
+    hard = {**s, "capture_low_quality": True, "quality": {**s["quality"], "min_sharpness": 1e9}}
     p = FacePipeline()
     with monkeypatch.context() as m:
         m.setattr(ajustes, "get", lambda force=False: hard)
@@ -724,6 +734,56 @@ def test_25_rosto_ruim_so_vira_captura_se_nao_vier_outro(face, cams, monkeypatch
         t.last_seen -= 10
     p._sweep()
     assert [r["comparable"] for r in _caps(cams[1])] == [1]
+    # apagar as que já estavam guardadas: só as sem qualidade que ninguém conferiu
+    from app import config, db
+    assert face.get("/api/face/captures").json()["low_quality"] == 1
+    db.execute("UPDATE face_captures SET status = 'confirmado' WHERE id = ?", (cid,))
+    assert face.delete("/api/face/captures/low-quality").json() == {"removed": 0}
+    db.execute("UPDATE face_captures SET status = '' WHERE id = ?", (cid,))
+    assert face.delete("/api/face/captures/low-quality").json() == {"removed": 1}
+    assert _caps(cams[0]) == [] and len(_caps(cams[1])) == 1
+    assert not list(config.FACE_CAPTURES_DIR.rglob(f"{cams[0]}_*.vfi")), "a foto sai do disco junto"
+
+
+@needs_models
+@needs_video
+def test_25b_costas_e_braco_nao_passam_por_rosto(face, cams, monkeypatch):
+    """O detector às vezes marca cabelo, nuca ou roupa como rosto: a segunda conferência barra antes de salvar."""
+    from app.face.pipeline import FacePipeline
+    from app.face.servico import service
+
+    img = frame(SAME_A)
+    (a, *_) = service.analyze(img, embed=False)
+    assert service.confirm(img, a.face.box)
+    x1, y1, x2, y2 = a.face.box
+    low = np.array([x1, y2 + (y2 - y1) * 0.6, x2, y2 + (y2 - y1) * 1.6], np.float32)      # o peito
+    assert not service.confirm(img, low)
+    p = FacePipeline()
+    with monkeypatch.context() as m:
+        m.setattr(service, "confirm", lambda image, box: False)
+        st = _run(p, cams[0], [img, frame(SAME_A + 0.1)])
+    assert _caps(cams[0]) == [] and st.stats["matches"] == 0 and st.rejected["não parece um rosto"] == 2
+
+
+@needs_models
+@needs_video
+def test_25c_quem_vem_de_longe_nao_gasta_as_tentativas(face, cams, monkeypatch):
+    """O rosto pequeno ou borrado não consome tentativa: quando a pessoa chega perto, a captura sai na hora."""
+    from app import events
+    from app.face import ajustes
+    from app.face.pipeline import FacePipeline
+
+    sent = []
+    monkeypatch.setattr(events.bus, "publish", sent.append)
+    s = ajustes.get()
+    p = FacePipeline()
+    with monkeypatch.context() as m:
+        m.setattr(ajustes, "get", lambda force=False: {**s, "quality": {**s["quality"], "min_sharpness": 1e9}})
+        st = _run(p, cams[0], [frame(SAME_A)] * (s["max_attempts"] + 5))
+    assert _caps(cams[0]) == [] and sent == []
+    _run(p, cams[0], [frame(SAME_A)])                                   # o primeiro quadro bom
+    assert len(_caps(cams[0])) == 1
+    assert sent[0]["kind"] == "face" and sent[0]["camera_id"] == cams[0]  # avisa a tela sem esperar
 
 
 @needs_models

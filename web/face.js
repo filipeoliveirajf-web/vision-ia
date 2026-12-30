@@ -254,7 +254,7 @@ FC_VIEWS.capturas = async (body) => {
       <label>Mostrar<select name="kind"><option value="">Todas as capturas</option>${Object.entries(FC_CAP_KINDS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label></form>
     <div class="fc-caps" id="fc-cl"></div>
     <div class="toolbar"><span class="muted" id="fc-cn1"></span><button id="fc-cp" disabled>Anterior</button><button id="fc-cx" disabled>Próxima</button>
-      ${can("face.config") ? `<button id="fc-cm">Juntar fotos repetidas</button><span class="muted" id="fc-cms"></span>` : ""}</div>
+      ${can("face.config") ? `<button id="fc-cm">Juntar fotos repetidas</button><button id="fc-cq" hidden>Apagar as sem qualidade</button><span class="muted" id="fc-cms"></span>` : ""}</div>
     <p class="muted" id="fc-cret" style="font-size:12px;margin:0"></p></div>`));
   const LIM = 60;
   let offset = 0, seq = 0, last = "";
@@ -274,12 +274,23 @@ FC_VIEWS.capturas = async (body) => {
     $("#fc-cn1", body).textContent = r.total ? `${offset + 1}–${offset + r.rows.length} de ${r.total}` : "";
     $("#fc-cp", body).disabled = offset === 0;
     $("#fc-cx", body).disabled = offset + LIM >= r.total;
+    const low = $("#fc-cq", body);
+    if (low) low.hidden = !r.low_quality;
     $("#fc-cret", body).textContent = `As capturas são apagadas depois de ${r.retention_days} dias.`;
   };
   $("#fc-cf", body).addEventListener("submit", (e) => e.preventDefault());
   $("#fc-cf", body).addEventListener("change", () => { offset = 0; load().catch(showError); });
   $("#fc-cp", body).addEventListener("click", () => { offset = Math.max(0, offset - LIM); load().catch(showError); });
   $("#fc-cx", body).addEventListener("click", () => { offset += LIM; load().catch(showError); });
+  $("#fc-cq", body)?.addEventListener("click", async () => {
+    if (!await ask("Apagar todas as capturas sem qualidade para comparar? As já conferidas por um operador ficam. As outras não podem ser recuperadas.")) return;
+    try {
+      const j = await api("/api/face/captures/low-quality", { method: "DELETE" });
+      toast(`Capturas apagadas: ${j.removed}`);
+      offset = 0;
+      await load(true);
+    } catch (e) { showError(e); }
+  });
   const btn = $("#fc-cm", body);
   const follow = async () => {      // acompanha a junção até o fim
     btn.disabled = true;
@@ -302,8 +313,11 @@ FC_VIEWS.capturas = async (body) => {
   });
   await load();
   if (btn) api("/api/face/captures/merge").then((j) => { if (j.running) return follow(); }).catch(() => {});
-  const t = setInterval(() => { if (!offset && !offscreen(body)) load(true).catch(() => {}); }, 5000);
-  return () => clearInterval(t);
+  const fresh = () => { if (!offset && !offscreen(body)) load(true).catch(() => {}); };
+  const onFace = throttled(fresh, 700);       // o servidor avisa a cada captura; o relógio é só garantia
+  document.addEventListener("vms-face", onFace);
+  const t = setInterval(fresh, 5000);
+  return () => { clearInterval(t); onFace.cancel?.(); document.removeEventListener("vms-face", onFace); };
 };
 
 FC_VIEWS.monitor = async (body) => {
@@ -689,6 +703,7 @@ FC_VIEWS.config = async (body) => {
         <label>Guardar capturas de rosto por (dias)<input type="number" name="capture_retention_days" min="1" max="3650" value="${s.capture_retention_days}" ${ro}></label>
         <label>Juntar capturas da mesma pessoa por (min)<input type="number" name="capture_merge_min" min="1" max="1440" value="${s.capture_merge_min}" ${ro}></label>
         <label>Limite de espaço das capturas (MB)<input type="number" name="capture_storage_mb" min="64" max="1000000" value="${s.capture_storage_mb}" ${ro}></label></div>
+        <label class="inline"><input type="checkbox" name="capture_low_quality" ${s.capture_low_quality ? "checked" : ""} ${ro}> Guardar também rostos sem qualidade para comparar (borrados, de lado ou escuros)</label>
         <label class="inline"><input type="checkbox" name="store_match_templates" ${s.store_match_templates ? "checked" : ""} ${ro}> Guardar a assinatura cifrada das ocorrências e capturas (permite a busca forense)</label>
         <label class="inline"><input type="checkbox" name="alerts.popup" ${s.alerts?.popup ? "checked" : ""} ${ro}> Mostrar alerta na tela ao encontrar alguém de coleção com alerta</label>`).outerHTML}
     </div>
@@ -703,9 +718,10 @@ FC_VIEWS.config = async (body) => {
       analysis_fps: n("analysis_fps"), max_attempts: n("max_attempts"), queue_per_camera: n("queue_per_camera"), workers: n("workers"),
       unknown_dedup_s: n("unknown_dedup_s"), match_retention_days: n("match_retention_days"), storage_limit_mb: n("storage_limit_mb"),
       capture_retention_days: n("capture_retention_days"), capture_storage_mb: n("capture_storage_mb"), capture_merge_min: n("capture_merge_min"),
-      store_match_templates: f.store_match_templates.checked, alerts: { ...s.alerts, popup: f.elements["alerts.popup"].checked },
+      capture_low_quality: f.capture_low_quality.checked, store_match_templates: f.store_match_templates.checked, alerts: { ...s.alerts, popup: f.elements["alerts.popup"].checked },
       thresholds: { ...s.thresholds, [f.recognizer.value]: n("threshold") }, quality: {} };
-    for (const k of Object.keys(q)) data.quality[k] = n(`q.${k}`);
+    // critério sem campo na tela: mantém o valor que já estava
+    for (const k of Object.keys(q)) data.quality[k] = f.elements[`q.${k}`] ? n(`q.${k}`) : q[k];
     if (data.recognizer !== s.recognizer && !await ask("Trocar o modelo de reconhecimento reprocessa todas as fotos cadastradas (pode levar alguns minutos). Continuar?")) return;
     try { await api("/api/face/settings", { method: "PUT", body: { data } }); toast("Configurações salvas"); } catch (err) { showError(err); }
   });

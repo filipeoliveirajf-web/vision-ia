@@ -22,6 +22,7 @@ log = logging.getLogger("vms.camera")
 OFFLINE_AFTER = 15  # segundos sem imagem para considerar a câmera offline
 LIVE_FPS = 15       # quadros por segundo do vídeo ao vivo (quadros pequenos e mosaicos)
 SUB_RETRY = 300     # depois de cair para o fluxo principal, tenta o extra de novo após esse tempo
+HD_KEEP_AI = 30   # segundos com o fluxo principal aberto depois da última pessoa ou veículo
 
 
 class CameraWorker:
@@ -394,11 +395,11 @@ class CameraWorker:
             self.stop_event.wait(max(0.0, interval - (time.time() - t0)))
 
     # ------------------------------------------------------------------ fluxo principal (HD) sob demanda
-    def request_hd(self, viewer: bool = True):
+    def request_hd(self, viewer: bool = True, keep: float = 10):
         """Mantém o fluxo principal aberto por mais alguns segundos (enquanto há quem assista ou leia placas)."""
         if self.view_url == self.main_url:
             return  # o fluxo dos analíticos já é o principal
-        self.hd_wanted_until = time.time() + 10
+        self.hd_wanted_until = max(self.hd_wanted_until, time.time() + keep)
         if viewer:
             self.hd_view_until = time.time() + 10
         if not self.hd_thread or not self.hd_thread.is_alive():
@@ -436,7 +437,8 @@ class CameraWorker:
         """Quadro do fluxo principal para ler placas e rostos (None = usar o quadro analisado)."""
         if self.view_url == self.main_url:
             return None
-        self.request_hd(viewer=False)
+        # abrir leva alguns segundos: fica aberto um pouco mais para quem passa logo em seguida
+        self.request_hd(viewer=False, keep=HD_KEEP_AI)
         return self.hd_frame if self.hd_ready() else None
 
     def hd_ready(self) -> bool:

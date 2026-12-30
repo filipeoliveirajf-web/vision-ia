@@ -1038,6 +1038,12 @@ _CAPTURE_KINDS = {"reconhecidas": f" AND person_id IS NOT NULL AND NOT {_CAPTURE
                   "baixa_qualidade": " AND comparable = 0"}
 
 
+def _low_quality(ctx) -> tuple[str, tuple]:
+    s_, a_ = ctx.camera_sql()
+    cs_, ca_ = ctx.company_sql()
+    return capturas.LOW_QUALITY + s_ + cs_, (*a_, *ca_)
+
+
 @router.get("/api/face/captures")
 def captures_list(start: str = "", end: str = "", camera: int | None = None, person: int | None = None, kind: str = "",
                   limit: int = 60, offset: int = 0, quiet: bool = False, ctx=need("face.view")):
@@ -1062,8 +1068,18 @@ def captures_list(start: str = "", end: str = "", camera: int | None = None, per
     if not quiet:       # quiet: a tela aberta se atualizando sozinha (a consulta já foi registrada)
         auditoria.log_action(ctx, "face_consulta", "capturas", {"filtro": {
             "inicio": start, "fim": end, "camera": camera, "pessoa": person, "tipo": kind}, "itens": len(rows)})
+    low_where, low_args = _low_quality(ctx)
     return {"total": total, "rows": _captures_out(rows), "retention_days": capturas.retention_days(
-        ctx.company_id or empresas.default_company_id())}
+        ctx.company_id or empresas.default_company_id()),
+        "low_quality": db.one(f"SELECT COUNT(*) AS n FROM face_captures WHERE {low_where}", low_args)["n"]}
+
+
+@router.delete("/api/face/captures/low-quality")
+def captures_delete_low(ctx=need("face.config")):
+    """Apaga as capturas guardadas que não servem para comparar (menos as já conferidas por um operador)."""
+    n = capturas.delete(*_low_quality(ctx))
+    auditoria.log_action(ctx, "face_captura_excluida", f"{n} capturas sem qualidade para comparar", {"removidas": n})
+    return {"removed": n}
 
 
 @router.get("/api/face/captures/merge")

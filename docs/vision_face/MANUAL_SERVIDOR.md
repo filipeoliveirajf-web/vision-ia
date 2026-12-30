@@ -42,6 +42,7 @@ pip install -r requirements.txt
 | Guardar capturas de rosto por | 30 dias | A política da empresa pode encurtar |
 | Juntar capturas da mesma pessoa por | 30 min | Tempo sem aparecer na câmera para virar outra captura (no mínimo uma por dia) |
 | Limite de espaço das capturas | 2048 MB | As mais antigas saem primeiro |
+| Guardar também rostos sem qualidade para comparar | desligado | Ligado, quem passou só de lado, borrado ou no escuro também deixa uma foto |
 
 **Capturas.** Por padrão, toda câmera com reconhecimento facial guarda a foto de quem passa, **inclusive de pessoas não
 cadastradas** (dado pessoal sensível: informe isso no aviso do local e no RIPD). Para desligar numa câmera: *Cercas e

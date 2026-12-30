@@ -49,8 +49,8 @@ flowchart LR
   mesmo lugar do fluxo principal, que tem mais pixels. Desligável por câmera; sem o fluxo principal, usa a imagem analisada.
 - **Captura**: cada passagem grava uma foto (`app/face/capturas.py`) já no primeiro quadro com qualidade e a troca se
   aparecer uma melhor, mesmo depois de identificar (até 12 olhadas, uma por segundo). A nota da foto favorece rosto de
-  frente, inteiro e nítido. Se nenhum quadro teve qualidade, a melhor foto é gravada quando a pessoa sai de
-  cena, marcada como *sem qualidade para comparar*. As passagens da mesma pessoa
+  frente, inteiro e nítido. Se nenhum quadro teve qualidade para comparar, nada é gravado; com
+  `capture_low_quality` ligado, a melhor foto é gravada quando a pessoa sai de cena, marcada como tal. As passagens da mesma pessoa
   na câmera são juntadas pela assinatura (até 6 ângulos na memória) e, para fotos ruins, também pelo lugar e momento;
   dois rostos em lugares diferentes do mesmo quadro nunca são juntados. Ajuste: `capture_merge_min`.
 - **Falha de gravação**: se o banco recusar uma gravação, o evento fica numa fila de nova tentativa; se a

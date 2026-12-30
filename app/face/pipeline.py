@@ -399,19 +399,23 @@ class FacePipeline:
                     if self._photo_due(st, info, now):
                         info.photo_tries += 1
                         info.photo_ts = now
-                        if a.quality.ok:
+                        if a.quality.ok and service.confirm(src, sbox):
                             emb = service.embed(a.aligned) if identify else None
                             self._capture(st, k, info, a, emb, sbox, src, ts, photo_only=True)
-                        else:
+                        elif not a.quality.ok:
                             self._capture_low(st, info, a, sbox, src, ts)
                     continue
-                info.attempts += 1
+                # só gasta tentativa com rosto bom: quem vem de longe ou de lado continua sendo olhado até dar para ver
                 if not a.quality.ok:
                     for r in a.quality.reasons:
                         st.rejected[r.split(" (")[0]] += 1
                     self._capture_low(st, info, a, sbox, src, ts)
                     boxes.append((fbox, GRAY, "qualidade insuficiente"))
                     continue
+                if not service.confirm(src, sbox):
+                    st.rejected["não parece um rosto"] += 1
+                    continue
+                info.attempts += 1
                 st.stats["quality_ok"] += 1
                 if not identify:
                     self._capture(st, k, info, a, None, sbox, src, ts)
@@ -536,6 +540,7 @@ class FacePipeline:
                 if not cap.ok:
                     cap.embs = []                # as da foto ruim não servem mais de referência
                 self._write(st, lambda: capturas.improve(cap.id, ts, jpeg, q, emb, model, ver, comparable=True), event=False)
+                self._announce(st)
                 cap.ok, cap.score = True, cap.score if keep else score
         if not new:
             cap.learn(emb, ajustes.threshold(model))
@@ -555,15 +560,23 @@ class FacePipeline:
         def write():
             cap.id = capturas.create(ts, st.camera_id, st.company_id, jpeg, quality, emb if ok else None, model, ver,
                                      info.person_id, info.similarity, info.match_id, photo_ts)
+            self._announce(st)
         self._write(st, write, event=False)
         st.stats["captures"] += 1
 
     @staticmethod
+    def _announce(st: CamState):
+        """Avisa as telas abertas: a foto aparece na hora, sem esperar a próxima atualização da lista."""
+        events.bus.publish({"kind": "face", "camera_id": st.camera_id, "company_id": st.company_id})
+
+    @staticmethod
     def _capture_low(st: CamState, info: TrackInfo, a, box, frame, ts: float):
-        """Rosto sem qualidade para comparar: guarda o melhor na memória; só vira captura se não vier outro."""
+        """Rosto sem qualidade para comparar: por padrão não é salvo. Com "capture_low_quality", guarda o melhor na
+        memória, e ele só vira captura se não vier outro."""
         q = a.quality
-        limits = ajustes.get()["quality"]
-        if not st.cfg["capture"] or info.cap is not None or q.metrics["det_score"] < limits["min_det_score"] \
+        conf = ajustes.get()
+        limits = conf["quality"]
+        if not conf["capture_low_quality"] or not st.cfg["capture"] or info.cap is not None or q.metrics["det_score"] < limits["min_det_score"] \
                 or q.metrics["face_px"] < 20:
             return
         score = capturas.photo_score(q.metrics, capturas.inside_frame(box, frame.shape), st.cfg["min_face_px"])

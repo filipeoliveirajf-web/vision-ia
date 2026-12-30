@@ -11,6 +11,13 @@ gravações e usuários.
   gravação. A montagem agora confere todos os programas e para se algum exigir um Windows mais novo.
 - **Câmeras preenchendo o quadro.** As faixas pretas ao lado da imagem saíram do mosaico. Quem preferir a proporção original
   desmarca *Preencher quadros*, embaixo das câmeras. Câmera instalada em pé mantém a proporção, para não deformar.
+- **Capturas de rosto só com qualidade.** Rosto borrado, de lado, pequeno ou escuro demais para comparar não é mais salvo.
+  O botão *Apagar as sem qualidade*, em *Reconhecimento Facial → Capturas*, limpa os que já estavam guardados. Quem quiser
+  a foto de todo mundo que passou, mesmo ruim, liga a opção nas configurações do reconhecimento facial.
+- **Costas, nuca e braço não viram captura.** Todo rosto passa por uma segunda conferência antes de ser salvo ou comparado.
+- **Captura mais rápida.** Quem vinha de longe ou de lado gastava as tentativas antes de o rosto ficar visível e demorava a
+  ser pego, ou nem era. Agora só rosto bom conta como tentativa. A foto aparece na tela assim que é salva.
+- **Salvar as configurações do reconhecimento facial** voltou a funcionar: o botão dava erro e nada era gravado.
 - **Criar mosaico na interface simples.** O botão que desenha um formato próprio de mosaico só aparecia na interface
   completa. Agora o operador também o tem, na barra embaixo das câmeras; cada um vê só os mosaicos que criou.
 - **Montar o mosaico sem trocar câmera.** Depois de arrastar uma câmera, o duplo clique na próxima vai para o quadro vazio

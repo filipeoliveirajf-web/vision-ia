@@ -2,7 +2,8 @@
 
 Uma linha por pessoa e câmera, com o melhor quadro (a foto é trocada quando aparece uma melhor): quem volta à mesma
 câmera dentro de "capture_merge_min" minutos continua na mesma captura (no mínimo uma por dia). Guarda também quem não
-está no cadastro e, quando nenhum quadro serviu para comparar, a melhor foto disponível (marcada como tal).
+está no cadastro. Rosto sem qualidade para comparar não é salvo, a não ser com "capture_low_quality" ligado: aí fica a
+melhor foto disponível, marcada como tal.
 
 A foto (recorte da cabeça e dos ombros) e a assinatura ficam cifradas, fora do backup, com prazo e espaço próprios.
 Capturar não cadastra ninguém nem gera alerta: quem compara, confirma ou cadastra é o operador.
@@ -313,6 +314,10 @@ def remove_file(name: str | None):
     from .lgpd import _unlink
 
     _unlink(name, config.FACE_CAPTURES_DIR)
+
+
+# as que o operador já conferiu ficam
+LOW_QUALITY = "comparable = 0 AND status = ''"
 
 
 def delete(where: str, args: tuple) -> int:

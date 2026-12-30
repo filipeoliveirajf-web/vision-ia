@@ -37,6 +37,7 @@ da licença. Toda consulta é filtrada pela empresa do usuário. A documentaçã
 | POST | `/api/face/captures/{id}/review` | `face.validate` | — | `{"person_id": n}` confirma; `{"person_id": null}` descarta a pessoa sugerida |
 | POST | `/api/face/captures/{id}/person` | `face.manage` | DATABASE | Cadastra uma pessoa com a foto da captura |
 | POST · GET | `/api/face/captures/merge` | `face.config` | — | Junta as capturas repetidas já guardadas (em segundo plano) · andamento |
+| DELETE | `/api/face/captures/low-quality` | `face.config` | — | Apaga as capturas sem qualidade para comparar que ninguém conferiu |
 | DELETE | `/api/face/captures/{id}` | `face.manage` | — | Apaga a captura (foto e assinatura) |
 | GET | `/api/face/license` | `face.view` | — | Recursos e limites licenciados |
 | GET | `/api/face/lgpd/report` · `/api/face/lgpd/ripd` | `face.config` | — | Relatório e RIPD (rascunho) |

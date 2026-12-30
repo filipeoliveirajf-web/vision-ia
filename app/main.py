@@ -1001,6 +1001,10 @@ async def event_stream(request: Request, ctx=need("events.view")):
             if not ctx.can("vehicles.view") or (allowed is not None and p.get("camera_id") not in allowed):
                 return False
             return ctx.company_id is None or p.get("company_id") in (None, ctx.company_id)
+        if p.get("kind") == "face":           # captura de rosto nova ou com foto melhor (só o aviso, sem dados)
+            if not ctx.can("face.view") or (allowed is not None and p.get("camera_id") not in allowed):
+                return False
+            return ctx.company_id is None or p.get("company_id") in (None, ctx.company_id)
         if p.get("kind") == "analytics":     # regras alteradas em outra estação: só quem edita regras precisa saber
             if not ctx.can("analytics.manage") or (allowed is not None and p.get("camera_id") not in allowed):
                 return False

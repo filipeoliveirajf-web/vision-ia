@@ -47,6 +47,7 @@ DEFAULTS: dict = {
     "capture_retention_days": 30,   # capturas de rosto (a política da empresa pode encurtar)
     "capture_storage_mb": 2048,     # espaço máximo das capturas de rosto
     "capture_merge_min": 30,        # a mesma pessoa de volta à câmera neste tempo fica numa captura só
+    "capture_low_quality": False,   # guarda também o rosto que não serve para comparar (borrado, de lado, escuro)
     "unknown_dedup_s": 120,
     "alerts": {"popup": True, "priority_watchlist": "alta"},
 }
