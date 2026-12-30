@@ -90,7 +90,8 @@ def stream(src: Path, offset: float = 0):
         drain.join(2)
         err = b"".join(tail).decode(errors="ignore").strip()
         _slots.release()
-        raise CompatError((err.splitlines() or ["falha na conversão"])[-1][:200])
+        log.warning("conversão para H.264 falhou: %s", err[-300:])
+        raise CompatError("o arquivo está incompleto ou danificado")
 
     def gen():
         try:

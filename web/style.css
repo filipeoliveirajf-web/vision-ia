@@ -272,9 +272,11 @@ button:disabled { opacity: .5; cursor: default; }
 .vtile .vtools button { background: rgba(0,0,0,.65); color: #fff; border: 0; padding: 2px 7px; font-size: 13px; border-radius: 5px; }
 .vtile .vtools button:hover { background: var(--accent); }
 .vtile .vempty { position: absolute; inset: 0; display: grid; place-items: center; color: #4d5f7c; font-size: 12px; text-align: center; padding: 6px; }
-.vtile .voff { position: absolute; inset: 0; display: grid; place-items: center; color: #f0a0a0; font-size: 12px; background: rgba(0,0,0,.5); text-align: center; padding: 8px; }
-.vtile .voff { align-content: center; gap: 4px; }
-.vtile .voff small { display: block; color: var(--muted, #8a97ad); font-size: 11px; }
+.vtile .voff { position: absolute; inset: 0; display: grid; place-items: center; align-content: center; gap: 4px; padding: 26px 12px 10px; overflow: hidden; text-align: center; font-size: 12px; color: var(--muted); background: rgba(0,0,0,.5); }
+.vtile .voff svg { width: 24px; height: 24px; }
+.vtile .voff b { color: var(--text); font-size: 13px; font-weight: 600; }
+.vtile .voff span { max-width: 34ch; line-height: 1.35; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.vtile .voff small { font-size: 11px; opacity: .8; }
 .vtile .voff.wait { color: var(--muted, #8a97ad); background: rgba(0,0,0,.35); }
 .live-stalled { position: relative; }
 .live-stalled::after { content: "Reconectando…"; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 6px 12px; border-radius: 6px; background: rgba(10,17,30,.85); color: #ffcf7a; font-size: 12px; pointer-events: none; z-index: 3; }

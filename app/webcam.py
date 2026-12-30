@@ -158,7 +158,7 @@ def probe(url: str) -> tuple[dict | None, str]:
     m = re.match(rb"P6\s+(\d+)\s+(\d+)\s", r.stdout[:40])
     if not m:
         lines = [ln for ln in r.stderr.decode("utf-8", "replace").splitlines() if ln.strip()]
-        return None, friendly_error(lines) or (lines[-1] if lines else "a webcam não enviou imagem")
+        return None, friendly_error(lines) or "a webcam não enviou imagem"
     return {"codec_name": "h264", "width": int(m[1]), "height": int(m[2])}, ""      # o servidor a converte para H.264
 
 

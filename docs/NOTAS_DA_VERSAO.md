@@ -8,6 +8,10 @@ O operador cria os próprios mosaicos e registrar o servidor na Central ficou ma
   completa. Agora o operador também o tem, na barra embaixo das câmeras; cada um vê só os mosaicos que criou.
 - **Montar o mosaico sem trocar câmera.** Depois de arrastar uma câmera, o duplo clique na próxima vai para o quadro vazio
   seguinte, em vez de substituir a que acabou de ser colocada.
+- **Senha da câmera fora das mensagens.** Quando uma câmera caía com um erro pouco comum, o quadro *Sem sinal* mostrava o
+  texto técnico com o endereço, o usuário e a senha dela. Agora aparece só o motivo em português, no visual do sistema, e
+  a senha também não vai mais para o arquivo de log. O que ficou no histórico de disponibilidade é limpo na atualização.
+  Se alguém de fora pode ter visto essas mensagens, troque a senha das câmeras.
 - **Linha do tempo só pelo botão.** Passar o mouse sobre a câmera não abre mais a linha do tempo: ela abre e fecha no
   botão *Linha do tempo* do quadro.
 - **Confirmações com a cara do programa.** As perguntas (nome do mosaico, excluir, reiniciar e as demais, no Servidor e

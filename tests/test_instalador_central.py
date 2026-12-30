@@ -98,9 +98,10 @@ def test_central_so_usa_o_protocolo_do_servidor():
 
 
 def test_interface_da_central_tem_os_arquivos_que_o_instalador_leva():
-    levados = {"style.css", "favicon.png", "img", "i18n.js", "i18n"}
     build = _read("installer/build_central.sh")
-    assert "web/style.css web/favicon.png web/img" in build
+    linha = re.search(r'^cp -r (web/style\.css .*) "\$STAGE/web/"$', build, re.M)
+    assert linha, "a montagem não copia a interface"
+    levados = {x.removeprefix("web/") for x in linha.group(1).split()}      # o que vai de verdade no instalador
     for f in (ROOT / "central/web").iterdir():
         if f.suffix in (".html", ".css", ".js"):
             for ref in re.findall(r"/static/([\w./-]+)", f.read_text(encoding="utf-8")):

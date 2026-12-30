@@ -29,6 +29,7 @@ from pydantic import BaseModel
 
 from . import acesso, atividade, auditoria, compat, config, db, events
 from .acesso import need, need_any
+from .video import sem_senha
 
 log = logging.getLogger("vms.reproducao")
 router = APIRouter()
@@ -233,8 +234,8 @@ def extract_frame(cid: int, ts: float, width: int = 0, stamp: bool = False, cam_
         # o instante pedido fica depois do fim real do arquivo (trecho mais curto que o registrado)
         raise HTTPException(404, "Sem gravação neste horário")
     if r.returncode != 0 or not r.stdout:
-        raise HTTPException(500, "Não foi possível tirar a imagem da gravação: "
-                            + (r.stderr.decode(errors="ignore").strip().splitlines() or ["sem imagem"])[-1][:200])
+        log.warning("imagem da gravação: %s", sem_senha(r.stderr.decode(errors="ignore").strip()[-300:]))
+        raise HTTPException(500, "Não foi possível tirar a imagem da gravação")
     return r.stdout
 
 
@@ -326,7 +327,8 @@ def _local_clip(cid: int, start: float, end: float, out: Path, stamp: bool, h264
         raise HTTPException(404, f"{cam_name}: sem gravação nesse intervalo")
     if r.returncode != 0 or not out.exists() or out.stat().st_size < 2048:
         out.unlink(missing_ok=True)
-        raise HTTPException(500, f"{cam_name}: falha ao exportar ({(r.stderr or 'arquivo sem vídeo').strip()[-200:]})")
+        log.warning("%s: exportação falhou: %s", cam_name, sem_senha((r.stderr or "arquivo sem vídeo").strip()[-300:]))
+        raise HTTPException(500, f"{cam_name}: não foi possível exportar este trecho")
 
 
 def _dvr_clip(cid: int, start: float, end: float, out: Path, stamp: bool, h264: bool, cam_name: str):
@@ -356,7 +358,8 @@ def _dvr_clip(cid: int, start: float, end: float, out: Path, stamp: bool, h264: 
         _cleanup_stamp(job)
     if r.returncode != 0 or not out.exists() or out.stat().st_size < 2048:
         out.unlink(missing_ok=True)
-        raise HTTPException(500, f"{cam_name}: falha ao baixar do gravador ({(r.stderr or '').strip()[-200:]})")
+        log.warning("%s: download do gravador falhou: %s", cam_name, sem_senha((r.stderr or "").strip()[-300:]))
+        raise HTTPException(500, f"{cam_name}: não foi possível baixar este trecho do gravador")
 
 
 def _dvr_frame(cid: int, ts: float, stamp: bool, cam_name: str) -> bytes:

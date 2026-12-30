@@ -24,8 +24,10 @@ sys.path.insert(0, str(ROOT))
 
 
 class SemCredencial(logging.Filter):
-    """O endereço dos vídeos traz a credencial temporária do operador: ela nunca vai para o arquivo de log."""
+    """Senhas nunca vão para o arquivo de log: nem a credencial temporária do operador (vai no endereço dos vídeos),
+    nem o usuário e a senha que ficam no endereço da câmera (rtsp://usuário:senha@ip)."""
     PADRAO = re.compile(r"((?:credencial|token)=)[^&\s\"']+")
+    CAMERA = re.compile(r"([a-z][a-z0-9+.\-]*://)[^/\s@]*(?:@[^/\s@]*)*@", re.I)
 
     def filter(self, record):
         try:
@@ -33,7 +35,10 @@ class SemCredencial(logging.Filter):
         except (TypeError, ValueError):       # mensagem mal formada: o próprio logging avisa, sem parar o programa
             return True
         if "credencial=" in msg or "token=" in msg:
-            record.msg, record.args = self.PADRAO.sub(r"\1***", msg), ()
+            msg = self.PADRAO.sub(r"\1***", msg)
+            record.msg, record.args = msg, ()
+        if "://" in msg and "@" in msg:
+            record.msg, record.args = self.CAMERA.sub(r"\1***@", msg), ()
         return True
 
 

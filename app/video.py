@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import subprocess
 import time
 from collections import deque
@@ -54,8 +55,21 @@ def probe(url: str) -> tuple[dict | None, str]:
     return streams[0], ""
 
 
+_URL = re.compile(r"[a-z][a-z0-9+.\-]*://\S+", re.I)
+_URL_SENHA = re.compile(r"([a-z][a-z0-9+.\-]*://)[^/\s@]*(?:@[^/\s@]*)*@", re.I)
+
+
+def sem_senha(msg: str) -> str:
+    """Mensagem técnica para o log: os endereços ficam, sem o usuário e a senha."""
+    return _URL_SENHA.sub(r"\1***@", msg)
+
+
 def friendly_error(msg: str) -> str:
-    m = msg.lower()
+    """Motivo em português, para a tela. O texto do FFmpeg traz o endereço da câmera com a senha: ele nunca passa
+    daqui (vai só para o log, sem a senha). O endereço sai antes da procura: um IP com "401" não é erro de senha."""
+    if msg.startswith(("a câmera ", "a webcam ", "webcam ")):       # motivo já escrito pelo próprio sistema
+        return msg
+    m = _URL.sub(" ", msg).lower()
     if "401" in m or "unauthorized" in m:
         return "usuário ou senha incorretos (401)"
     if "404" in m or "not found" in m:
@@ -70,7 +84,12 @@ def friendly_error(msg: str) -> str:
         return "câmera inacessível nesta rede"
     if "connection reset" in m or "end of file" in m or "broken pipe" in m:
         return "a câmera encerrou a conexão"
-    return msg
+    if "invalid data" in m or "could not find codec" in m or "unspecified size" in m:
+        return "a câmera respondeu, mas não enviou vídeo"
+    if "400 bad request" in m or "invalid argument" in m or "protocol not found" in m or "option not found" in m:
+        return "a câmera não aceitou o endereço do vídeo: confira o caminho e o canal"
+    log.warning("vídeo: %s", sem_senha(msg)[:300])
+    return "não foi possível abrir o vídeo da câmera"
 
 
 def is_network_error(msg: str) -> bool:

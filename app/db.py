@@ -657,6 +657,9 @@ DATA_MIGRATIONS = [
         f"CREATE TRIGGER IF NOT EXISTS audit_sync AFTER INSERT ON audit WHEN {SYNC_ATIVO} "
         "BEGIN INSERT INTO sync_outbox (tipo, ref_id, ts) VALUES ('auditoria', NEW.id, " + AGORA_SQL + "); END",
     ]),
+    # 2.0.8: até a 2.0.7 o motivo da queda podia guardar o endereço da câmera com a senha
+    ("saude_sem_endereco", ["UPDATE camera_health SET error = 'não foi possível abrir o vídeo da câmera' "
+                            "WHERE error LIKE '%://%'"]),
 ]
 
 

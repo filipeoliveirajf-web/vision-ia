@@ -12,6 +12,7 @@ const ICONS = {
   chart: '<path d="M4 20V4M4 20h16"/><rect x="7" y="12" width="3" height="5"/><rect x="12" y="8" width="3" height="9"/><rect x="17" y="5" width="3" height="12"/>',
   plate: '<rect x="2.5" y="7" width="19" height="10" rx="2"/><path d="M6 10.5h3M6 13.5h3M11.5 10.5h2.5v3h-2.5zM16.5 10.5h1.5M16.5 13.5h1.5"/>',
   face: '<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><circle cx="9.5" cy="10" r=".9" fill="currentColor"/><circle cx="14.5" cy="10" r=".9" fill="currentColor"/><path d="M9 14.5c1.6 1.5 4.4 1.5 6 0"/>',
+  camoff: '<rect x="2.5" y="6" width="13" height="9" rx="2"/><path d="M15.5 9l5-2.5v8l-5-2.5"/><path d="M3 3l18 18"/>',
   camera: '<rect x="2.5" y="6" width="13" height="9" rx="2"/><path d="M15.5 9l5-2.5v8l-5-2.5"/><path d="M7 15v3M4 18h6"/>',
   zone: '<path d="M4 7l6-3 10 4-2 10-11 2z" stroke-dasharray="2.5 2"/><circle cx="12" cy="11" r="2.4"/>',
   gear: '<path d="M18.86 10.61 L21.52 10.76 L21.52 13.24 L18.86 13.39 L17.83 15.87 L19.61 17.85 L17.85 19.61 L15.87 17.83 L13.39 18.86 L13.24 21.52 L10.76 21.52 L10.61 18.86 L8.13 17.83 L6.15 19.61 L4.39 17.85 L6.17 15.87 L5.14 13.39 L2.48 13.24 L2.48 10.76 L5.14 10.61 L6.17 8.13 L4.39 6.15 L6.15 4.39 L8.13 6.17 L10.61 5.14 L10.76 2.48 L13.24 2.48 L13.39 5.14 L15.87 6.17 L17.85 4.39 L19.61 6.15 L17.83 8.13Z"/><circle cx="12" cy="12" r="3"/>',
@@ -897,7 +898,7 @@ routes["visualizacao"] = async (params) => {
         const fps = w > 1 || L.t.length <= 4 ? 12 : L.t.length > 9 ? 5 : 8;
         tile.innerHTML = `<img alt=""><span class="vlabel" translate="no">${esc(cam.name)}</span>
           <div class="vtools">${can("playback.view") ? `<button data-a="tl" title="Linha do tempo: reproduzir gravações neste quadro">Linha do tempo</button>` : ""}<button data-a="hd">SD</button><button data-a="snap" title="Salvar foto">Foto</button><button data-a="max" title="Ampliar ou restaurar (duplo clique)">⤢</button><button data-a="close" title="Fechar câmera neste quadro">✕</button></div>
-          ${!cam.enabled ? `<div class="voff">Câmera desativada</div>` : !cam.status?.online ? `<div class="voff">Sem sinal${cam.status?.live_error ? ": " + esc(cam.status.live_error) : ""}<small>tentando reconectar…</small></div>` : `<div class="voff wait">Conectando…</div>`}`;
+          ${!cam.enabled ? `<div class="voff">Câmera desativada</div>` : !cam.status?.online ? `<div class="voff">${icon("camoff")}<b>Sem sinal</b>${cam.status?.live_error ? `<span>${esc(cam.status.live_error)}</span>` : ""}<small>Tentando reconectar…</small></div>` : `<div class="voff wait">Conectando…</div>`}`;
         tile.draggable = true;
         const img = $("img", tile);
         // Qualidade: escolha do quadro (botão HD/SD) ou da câmera; no automático, HD nos quadros grandes
