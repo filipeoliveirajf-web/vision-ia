@@ -8,6 +8,8 @@ Atualiza por cima da versão instalada, mantendo câmeras, gravações e usuári
   parecia uma contagem; saiu. Cada quadro mostra embaixo **No local agora: 4 pessoas**, que sobe e desce conforme as
   pessoas entram e saem da imagem, e cada área mostra quantas estão dentro dela. Quem passou só é somado se houver uma
   **linha de contagem**: ela mostra quantos entraram e saíram hoje. Quem passa rápido é marcado já na primeira análise.
+- **Linha do tempo mais baixa no mosaico.** Ocupa 60 pixels em vez de 96, com os horários dentro da barra, e sobra mais
+  espaço para a imagem.
 - **Categorias do cadastro de rosto: Liberado, Suspeito e Bloqueado.** No lugar de Conhecido, VIP e Atenção. *Suspeito* e
   *Bloqueado* geram alerta de prioridade alta. Quem era Conhecido aparece como Liberado e quem estava em Atenção, como
   Bloqueado; confira esses cadastros. Quem era VIP continua assim até alguém trocar.

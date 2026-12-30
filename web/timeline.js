@@ -761,8 +761,9 @@ class TileTimeline {
     ctx.fillRect(0, 0, W, H);
     const a = this.winStart, b = a + this.span, now = this.now();
     const X = (t) => ((t - a) / this.span) * W;
-    const rulerH = 12, bandH = Math.max(7, Math.min(11, H * 0.3)), bandY = H - bandH - 2;
-    const laneY = (rulerH + bandY) / 2;
+    // em cima, uma linha fina para eventos e marcadores; embaixo, a barra com os horários dentro
+    const bandY = 7, bandH = H - bandY, laneY = 3.5, textY = bandY + bandH / 2 + 0.5;
+    const cur = this.drag?.mode === "scrub" ? this.drag.ts : this.mode === "live" ? now : this.ts, curX = X(cur);
     const useDvr = this.source === "dvr";
     // períodos sem gravação (dias já carregados, até agora)
     for (const [key, d] of this.days) {
@@ -783,21 +784,25 @@ class TileTimeline {
     const step = [10, 30, 60, 300, 600, 900, 1800, 3600, 7200, 10800, 21600].find((s) => (s / this.span) * W >= 74) || 21600;
     const off = -new Date(a * 1000).getTimezoneOffset() * 60;
     ctx.font = "10.5px 'Segoe UI', Arial, sans-serif";
-    ctx.textBaseline = "top";
-    ctx.fillStyle = TL_COLORS.text;
-    ctx.strokeStyle = "rgba(138,151,173,.45)";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#fff";
+    ctx.strokeStyle = "rgba(255,255,255,.4)";
+    ctx.shadowColor = "rgba(0,0,0,.75)"; ctx.shadowBlur = 2;
     ctx.lineWidth = 1;
     ctx.beginPath();
     for (let t = Math.ceil((a + off) / step) * step - off; t < b; t += step) {
       const x = Math.round(X(t)) + 0.5;
-      ctx.moveTo(x, rulerH - 3); ctx.lineTo(x, rulerH);
+      ctx.moveTo(x, bandY); ctx.lineTo(x, bandY + 2.5); ctx.moveTo(x, H - 2.5); ctx.lineTo(x, H);
       const d = new Date(t * 1000);
       const lbl = step >= 60 ? `${tlPad(d.getHours())}:${tlPad(d.getMinutes())}` : `${tlPad(d.getMinutes())}:${tlPad(d.getSeconds())}`;
       const midnight = d.getHours() === 0 && d.getMinutes() === 0 && step >= 60;
       const text = midnight ? `${tlPad(d.getDate())}/${tlPad(d.getMonth() + 1)}` : lbl;
-      if (x > 14 && x < W - 14) ctx.fillText(text, x - ctx.measureText(text).width / 2, 0);
+      const half = ctx.measureText(text).width / 2;
+      // o horário que ficaria embaixo do cursor não é escrito
+      if (x > half + 2 && x < W - half - 2 && Math.abs(x - curX) > half + 4) ctx.fillText(text, x - half, textY);
     }
     ctx.stroke();
+    ctx.shadowBlur = 0; ctx.shadowColor = "transparent";
     // eventos e marcadores
     this.hits = [];
     for (const d of this.days.values()) {
@@ -814,17 +819,16 @@ class TileTimeline {
         if (m.ts < a || m.ts > b) continue;
         const x = X(m.ts);
         ctx.fillStyle = TL_COLORS.marker;
-        ctx.beginPath(); ctx.moveTo(x, rulerH + 0.5); ctx.lineTo(x + 5, rulerH + 3.5); ctx.lineTo(x, rulerH + 6.5); ctx.closePath(); ctx.fill();
-        ctx.fillRect(x - 0.5, rulerH, 1.4, bandY - rulerH + 1);
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x + 5, 3); ctx.lineTo(x, 6); ctx.closePath(); ctx.fill();
+        ctx.fillRect(x - 0.5, 0, 1.4, H);
         this.hits.push({ x, ts: m.ts, kind: "marker", title: `Marcador: ${m.title}` });
       }
     }
     // agora
-    if (now >= a && now <= b) { ctx.fillStyle = TL_COLORS.now; ctx.fillRect(Math.round(X(now)), rulerH, 1, H - rulerH); }
+    if (now >= a && now <= b) { ctx.fillStyle = TL_COLORS.now; ctx.fillRect(Math.round(X(now)), bandY, 1, bandH); }
     // horário exibido
-    const cur = this.drag?.mode === "scrub" ? this.drag.ts : this.mode === "live" ? now : this.ts;
     if (cur >= a - 1 && cur <= b + 1) {
-      const x = Math.round(X(cur));
+      const x = Math.round(curX);
       ctx.fillStyle = this.mode === "live" && !this.drag ? TL_COLORS.live : TL_COLORS.cursor;
       ctx.fillRect(x - 1, 0, 2, H);
       ctx.beginPath(); ctx.moveTo(x - 5, 0); ctx.lineTo(x + 5, 0); ctx.lineTo(x, 6); ctx.closePath(); ctx.fill();
@@ -833,9 +837,9 @@ class TileTimeline {
         const tw = ctx.measureText(label).width + 10;
         const lx = Math.min(W - tw - 2, Math.max(2, x - tw / 2));
         ctx.fillStyle = "rgba(0,0,0,.85)";
-        ctx.fillRect(lx, laneY - 7, tw, 14);
+        ctx.fillRect(lx, bandY, tw, bandH);
         ctx.fillStyle = "#fff";
-        ctx.fillText(label, lx + 5, laneY - 5);
+        ctx.fillText(label, lx + 5, textY);
       }
     }
   }
