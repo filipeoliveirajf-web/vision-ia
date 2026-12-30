@@ -48,10 +48,11 @@ quadro, PTZ, janelas extras para outros monitores. Clique duplo amplia; botão d
 Cada quadro do **Monitoramento** tem a sua própria linha do tempo, sem abrir outra tela. Passe o mouse sobre a
 câmera e clique em **Linha do tempo**: os controles aparecem na parte de baixo do próprio quadro, e os outros
 quadros continuam ao vivo (cada câmera pode estar em um horário diferente). Ela só abre por esse botão; clicar
-de novo nele fecha.
+de novo nele fecha. Ao abrir, a barra mostra o dia inteiro e a reprodução começa na primeira gravação a partir das 0h;
+escolher outra data também começa às 0h desse dia. Câmera sem gravação de hoje continua ao vivo, com um aviso.
 
 - **Controles:** reproduzir/pausar (também a barra de espaço), voltar e avançar 10 s, data e hora, velocidades
-  0,5x, 1x, 2x, 4x e 8x, **Voltar ao vivo** e o indicador **AO VIVO** / **GRAVAÇÃO** / **SEM SINAL**.
+  0,5x, 1x, 2x, 4x e 8x (só na reprodução; ao vivo é sempre 1x), **Voltar ao vivo** e o indicador **AO VIVO** / **GRAVAÇÃO** / **SEM SINAL**.
 - **Linha do tempo:** horas, trechos gravados (azul), períodos sem gravação (faixa escura), eventos (pontos
   vermelhos, amarelos e cinza por prioridade) e marcadores (bandeiras amarelas). Clique ou arraste para escolher o
   horário, arraste a régua de cima para andar no tempo, use a roda do mouse (ou **+ / −**) para mudar o zoom
@@ -59,7 +60,7 @@ de novo nele fecha.
 - **Minimizar** deixa só uma barra fina; **tela cheia** amplia o quadro. Ampliar o quadro com duplo clique ou
   trocar o formato do mosaico mantém a reprodução.
 - **Origem:** se a câmera também está num DVR/NVR, o botão **Origem** alterna entre as gravações do Vision IA e as
-  do gravador. A reprodução do gravador é sempre em 1x (limitação do protocolo do aparelho).
+  do gravador. As velocidades valem para as duas (veja *Gravações do DVR/NVR* abaixo).
 - **Carregamento sob demanda:** só o trecho pedido é carregado (por dia na linha do tempo, por arquivo de 5 min no
   vídeo); o próximo trecho é preparado antes do fim do atual. Se a conexão cair, o sistema tenta de novo sozinho.
   Quando a gravação chega ao presente, o quadro volta ao vivo sozinho. Em períodos sem gravação, o sistema avisa e
@@ -87,7 +88,7 @@ quadro e começa a reprodução no horário salvo. Cada operador edita e exclui 
 - **Busca inteligente:** movimento, pessoas, veículos, reconhecimento facial, placas (LPR), eventos de analíticos e alarmes, consultando os eventos realmente armazenados. **Movimento, pessoas e veículos vêm do registro de atividade da IA (blocos de 10 s), que só existe para câmeras com análise ligada.** Os resultados viram a faixa "Momentos importantes" (miniatura, câmera, data/hora, tipo); clicar leva ao instante.
 - **Exportação de evidências:** MP4 (uma ou várias câmeras; várias saem num ZIP com `manifesto.txt` e SHA-256) ou JPG, com data, hora e nome da câmera gravados na imagem.
   Permissões: `recordings.export` (vídeo), `snapshots.export` (imagem), `exports.history` (ver o histórico de todos; sem ela cada um vê só o seu). Cada exportação fica no histórico e na auditoria.
-- DVR/NVR: reprodução só em 1x, sem quadro a quadro; exportação limitada a 30 minutos (o aparelho envia em tempo real).
+- DVR/NVR: todas as velocidades, sem quadro a quadro; exportação limitada a 30 minutos (o aparelho envia em tempo real).
 
 ### Gravações em H.265 que não abrem no computador
 
@@ -119,6 +120,11 @@ A lista dos trechos gravados vem da API HTTP do gravador (CGI ou, nos firmwares 
 desligado, a mesma API da página web do aparelho). O vídeo vem pelo RTSP. Se a lista não puder ser lida
 (porta HTTP diferente, API bloqueada), aparece o aviso e ainda dá para **clicar no horário** na linha do tempo
 para assistir e exportar.
+
+**Velocidade.** Acima de 1x, o Vision IA pede ao gravador que envie o vídeo acelerado e confere, pelo relógio do próprio
+vídeo, se ele obedeceu (cerca de 4 segundos). Se o aparelho não souber acelerar, aparece um aviso e a imagem avança aos
+saltos: cada salto é um pedido novo ao gravador, e o intervalo entre as imagens depende do tempo que ele leva para
+responder. A câmera lenta não depende do aparelho.
 
 Se nada abrir: confira usuário e senha (os mesmos do ao vivo), a porta RTSP (554) e se o relógio do
 gravador está certo (as gravações são pedidas pelo horário do aparelho).

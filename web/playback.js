@@ -166,7 +166,7 @@ class PbCell {
       return;
     }
     if (playing) {
-      if (!this.ws || Math.abs(this.dvrTs - ts) > 3) this.connect(ts, false);
+      if (!this.ws || Math.abs(this.dvrTs - ts) > 3 + 2.5 * (this.app.rate > 1 ? this.app.rate : 0)) this.connect(ts, false);
     } else if (this.ws) {
       this.stopDvr();                                  // pausado: mantém o último quadro
     } else if (Math.abs(this.dvrTs - ts) > 1 || !this.dvrTs) {
@@ -178,7 +178,7 @@ class PbCell {
     this.dvrTs = ts;
     this.dvrReady = false;
     this.msg("Conectando ao DVR/NVR…");
-    const sock = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/cameras/${this.cam.id}/dvr/play?start=${Math.floor(ts)}`);
+    const sock = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/cameras/${this.cam.id}/dvr/play?start=${Math.floor(ts)}&speed=${once ? 1 : this.app.rate}`);
     sock.binaryType = "arraybuffer";
     this.ws = sock;
     sock.onmessage = (e) => {
@@ -188,6 +188,10 @@ class PbCell {
         if (m.error) this.msg(`Falha no gravador: ${m.error}`);
         else if (m.end) this.msg("Fim da gravação no gravador.");
         if (m.t) this.dvrTs = m.t;
+        if (m.mode === "quadros" && !this.app.warnedSteps) {
+          this.app.warnedSteps = true;
+          toast("Este gravador não acelera o vídeo: a imagem avança aos saltos, na velocidade escolhida.");
+        }
         return;
       }
       this.dvrReady = true;
@@ -465,7 +469,7 @@ routes["gravacoes"] = async (params) => {
   };
   el.pbApp = app;          // (usado pelos testes automatizados de interface)
   const timers = [];
-  let timeline = null, loading = 0, lastTick = performance.now(), warnedDvr = false;
+  let timeline = null, loading = 0, lastTick = performance.now();
 
   // ---------------------------------------------------------------- câmeras
   const camLabel = () => {
@@ -776,8 +780,9 @@ routes["gravacoes"] = async (params) => {
     $e("#pb-speeds").innerHTML = PB_SPEEDS.map((s) => `<button data-s="${s}" class="${s === 1 ? "on" : ""}">${s}x</button>`).join("");
     $$("#pb-speeds button", el).forEach((b) => b.addEventListener("click", () => {
       const s = +b.dataset.s;
-      if (app.src === "dvr" && s !== 1) { if (!warnedDvr) toast("O DVR/NVR reproduz somente em velocidade normal (1x)."); warnedDvr = true; return; }
+      if (s === app.rate) return;
       app.rate = s;
+      app.cells.forEach((c) => { if (c.dvr && c.ws) c.connect(app.ts, false); });      // pede de novo ao gravador, na nova velocidade
       $$("#pb-speeds button", el).forEach((x) => x.classList.toggle("on", x === b));
       if (s > 4 && app.cells.some((c) => c.compat)) toast("Em 8x/16x, vídeos H.265 convertidos para H.264 podem travar: a conversão é feita no servidor em tempo real.");
       app.cells.forEach((c) => (c.v.playbackRate = s));

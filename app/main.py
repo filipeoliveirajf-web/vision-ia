@@ -1686,10 +1686,11 @@ def dvr_records(cid: int, date: str, ctx=need("playback.view")):
 
 
 @app.websocket("/api/cameras/{cid}/dvr/play")
-async def dvr_play(ws: WebSocket, cid: int, start: float):
+async def dvr_play(ws: WebSocket, cid: int, start: float, speed: float = 1):
     """Reproduz a gravação do DVR/NVR a partir de 'start': imagens JPEG (binário) e o horário atual (JSON)."""
     from datetime import datetime
 
+    from . import velocidade_gravador as vel
     from .video import FFmpegReader
 
     ctx, _ = acesso.ctx_ws(ws)
@@ -1699,13 +1700,19 @@ async def dvr_play(ws: WebSocket, cid: int, start: float):
     await ws.accept()
     try:
         ctx.check_camera(cid)
+        if speed not in vel.SPEEDS:
+            raise HTTPException(400, "Velocidade inválida")
         cam, rec, ch = _camera_recorder(cid)
     except HTTPException as e:
         await ws.send_json({"error": e.detail})
         await ws.close()
         return
     begin = datetime.fromtimestamp(start)
-    url = rec.playback_url(ch, begin, begin.replace(hour=23, minute=59, second=59))
+    day_end = begin.replace(hour=23, minute=59, second=59)
+    if speed != 1:
+        await _dvr_play_speed(ws, rec, ch, start, day_end.timestamp(), speed)
+        return
+    url = rec.playback_url(ch, begin, day_end)
     reader = FFmpegReader(url)
     try:
         if not await asyncio.to_thread(reader.open):
@@ -1732,6 +1739,62 @@ async def dvr_play(ws: WebSocket, cid: int, start: float):
         pass
     finally:
         reader.close()
+
+
+async def _dvr_play_speed(ws: WebSocket, rec, ch: int, start: float, end: float, speed: float):
+    """Outra velocidade: pede ao gravador; se ele não obedecer, avança por quadros (um pedido por ponto do tempo)."""
+    from datetime import datetime
+
+    from . import velocidade_gravador as vel
+
+    def url(ts: float) -> str:
+        return rec.playback_url(ch, datetime.fromtimestamp(ts), datetime.fromtimestamp(max(end, ts + 1)))
+
+    async def send(frame) -> None:
+        ok, buf = await asyncio.to_thread(cv2.imencode, ".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        if ok:
+            await ws.send_bytes(buf.tobytes())
+
+    pos, last_t = start, 0.0
+    reader = vel.SpeedReader(url(start), speed)
+    try:
+        ok = await asyncio.to_thread(reader.open)
+        while ok:
+            frame = await asyncio.to_thread(reader.read)
+            if frame is None or reader.relay.verdict == "ignorado":
+                break
+            await send(frame)
+            pos = max(pos, start + reader.relay.elapsed())
+            if time.monotonic() - last_t >= 0.25:
+                last_t = time.monotonic()
+                await ws.send_json({"t": pos})
+        verdict, error = reader.relay.verdict, reader.error
+        await asyncio.to_thread(reader.close)
+        if speed < 1 or (verdict == "ok" and reader.frames):
+            await ws.send_json({"end": True, "error": error or "o gravador não enviou o vídeo"})
+            return
+        log.info("gravador %s (canal %s) não acelera a reprodução; avançando por quadros", rec.host, ch)
+        await ws.send_json({"mode": "quadros"})
+        t0, base, fails = time.monotonic(), pos, 0
+        while True:
+            pos = base + (time.monotonic() - t0) * speed
+            if pos >= min(end, time.time() - 5):
+                await ws.send_json({"end": True})
+                return
+            frame, error = await asyncio.to_thread(vel.grab, url(pos))
+            if frame is None:
+                fails += 1
+                if fails >= 3:
+                    await ws.send_json({"end": True, "error": error or "o gravador não enviou o vídeo"})
+                    return
+                continue
+            fails = 0
+            await send(frame)
+            await ws.send_json({"t": pos})
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    finally:
+        await asyncio.to_thread(reader.close)
 
 
 # ====================================================================== PTZ

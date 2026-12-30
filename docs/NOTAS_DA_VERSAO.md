@@ -1,5 +1,17 @@
 # Notas da versão
 
+## 2.0.11 — dezembro de 2026
+
+Atualiza por cima da versão instalada, mantendo câmeras, gravações e usuários.
+
+- **Velocidade na linha do tempo.** O seletor voltava sozinho para 1x com a lista aberta, ficava bloqueado nas gravações do
+  DVR/NVR e sumia nos quadros pequenos. Agora funciona nos três casos: 0,5x, 1x, 2x, 4x e 8x no mosaico e de 0,25x a 16x em
+  *Gravações*.
+- **Gravações do DVR/NVR em outra velocidade.** O Vision IA pede a velocidade ao próprio gravador. Se o aparelho não souber
+  acelerar, o sistema avisa e a imagem avança aos saltos, no ritmo escolhido.
+- **A linha do tempo começa sempre às 0h.** Ao abrir, a barra mostra o dia inteiro e a reprodução começa na primeira
+  gravação a partir da meia-noite. Escolher outra data também começa às 0h desse dia. **Voltar ao vivo** continua no lugar.
+
 ## 2.0.10 — dezembro de 2026
 
 Atualiza por cima da versão instalada, mantendo câmeras, gravações e usuários.

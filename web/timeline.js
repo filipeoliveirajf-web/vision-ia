@@ -47,8 +47,7 @@ class TileTimeline {
     this.ts = Date.now() / 1000;
     this.speed = 1;
     this.playing = false;
-    this.span = loadLocal("vision.tl.span") || 3600;
-    if (!TL_SPANS.includes(this.span)) this.span = 3600;
+    this.span = 86400;              // abre sempre com o dia inteiro, a partir das 0h; o zoom aproxima
     this.min = !!loadLocal("vision.tl.min");
     this.days = new Map();
     this.loading = new Map();
@@ -57,7 +56,7 @@ class TileTimeline {
     this.nvrAvailable = !!cam.dvr;
     this.gen = 0;                   // cada novo pedido de reprodução invalida os anteriores
     this.errs = 0;
-    this.winStart = this.now() - this.span * 0.7;
+    this.winStart = tlDayStart(tlDay(this.now()));
     this.tile = null;
     this._local = null;
     this._nvr = null;
@@ -123,10 +122,9 @@ class TileTimeline {
       });
     }
     $$("button[data-a]", panel).forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); this.action(b.dataset.a); }));
-    $(".tl-speed", panel).addEventListener("change", (e) => this.setSpeed(+e.target.value));
-    const onWhen = () => this.goToInputs();
-    $(".tl-date", panel).addEventListener("change", onWhen);
-    $(".tl-clk", panel).addEventListener("change", onWhen);
+    $(".tl-speed", panel).addEventListener("change", (e) => { const s = +e.target.value; e.target.blur(); this.setSpeed(s); });
+    $(".tl-date", panel).addEventListener("change", () => { $(".tl-clk", panel).value = "00:00:00"; this.goToInputs(); });   // outro dia: desde as 0h
+    $(".tl-clk", panel).addEventListener("change", () => this.goToInputs());
     this._bindTrack();
     this.ro = new ResizeObserver(() => this._resize());
     this.ro.observe(tile);
@@ -137,14 +135,12 @@ class TileTimeline {
     this.refreshTimer = setInterval(() => this.refresh().catch(() => {}), 30000);
     this._resize();
     this.ui();
-    // primeira abertura: carrega o dia de hoje; se a câmera não grava aqui mas tem gravador, usa o gravador
+    // primeira abertura: começa a reproduzir o dia de hoje desde as 0h; se a câmera não grava aqui mas tem gravador,
+    // usa o gravador
     this.ensureRange(this.winStart, this.now() + 60).then(() => {
-      if (!this.tile) return;
-      if (!this.opened) {
-        this.opened = true;
-        if (!this.localSegs().length && this.nvrAvailable) this.source = "dvr";
-        if (this.source === "dvr") return this.ensureRange(this.winStart, this.now() + 60);
-      }
+      if (!this.tile || this.opened) return;
+      if (!this.localSegs().length && this.nvrAvailable) this.source = "dvr";
+      return this.seek(tlDayStart(tlDay(this.now())), { play: true, fromLive: true });
     }).then(() => { this.ui(); this.draw(); }).catch((e) => this.showMsg(e.message, { auto: 6000 }));
     // reabertura depois de reorganizar o mosaico: continua de onde estava
     if (this.mode === "play") this.start(this.ts, this.playing);
@@ -272,8 +268,9 @@ class TileTimeline {
   }
 
   setSpeed(s) {
-    if (this.source === "dvr" && s !== 1) { toast("O gravador só reproduz na velocidade normal (1x). As outras velocidades valem para as gravações do Vision IA."); s = 1; }
+    if (s === this.speed) return;
     this.speed = s;
+    if (this.source === "dvr" && this.mode === "play" && this.playing) this.playDvr(this.ts, true, this.gen);   // pede de novo ao gravador, na nova velocidade
     for (const v of this.vids || []) { v.defaultPlaybackRate = s; v.playbackRate = s; }
     this.ui();
   }
@@ -288,8 +285,7 @@ class TileTimeline {
   zoomTo(span, anchor) {
     const rel = Math.min(1, Math.max(0, (anchor - this.winStart) / this.span));
     this.span = span;
-    saveLocal("vision.tl.span", span);
-    this.winStart = anchor - rel * span;
+    this.winStart = span === 86400 ? tlDayStart(tlDay(anchor)) : anchor - rel * span;
     this.afterWindowMove();
   }
 
@@ -302,7 +298,6 @@ class TileTimeline {
     if (!this.nvrAvailable) return;
     const at = this.mode === "live" ? null : this.ts;
     this.source = this.source === "local" ? "dvr" : "local";
-    if (this.source === "dvr" && this.speed !== 1) this.setSpeed(1);
     this.stopMedia();
     this._local = this._nvr = null;
     this.ensureRange(this.winStart, this.winStart + this.span).then(() => {
@@ -349,7 +344,7 @@ class TileTimeline {
     const [hh, mm, ss] = c.split(":").map(Number);
     const t = new Date(y, m - 1, dd, hh, mm, ss || 0).getTime() / 1000;
     if (t > this.now()) { toast("Esse horário ainda não chegou"); this.ui(); return; }
-    this.winStart = t - this.span * 0.5;
+    this.winStart = this.span === 86400 ? tlDayStart(d) : t - this.span * 0.5;
     this.seek(t, { play: true, fromLive: this.mode === "live" });
   }
 
@@ -372,6 +367,7 @@ class TileTimeline {
 
   async seek(ts, opts = {}) {
     const play = opts.play !== false;
+    this.opened = true;
     clearTimeout(this.gapTimer);
     if (ts >= this.now() - 2) { this.goLive(); return; }
     const g = ++this.gen;
@@ -576,7 +572,7 @@ class TileTimeline {
     this.playing = false;
     if (this.fromLive) {
       this.fromLive = false;
-      toast(this.nvrAvailable && this.source === "local" ? "Sem gravações deste quadro no Vision IA. Use o botão de origem para ver as do gravador." : "Esta câmera não tem gravações para reproduzir.");
+      toast(this.nvrAvailable && this.source === "local" ? "Sem gravações deste quadro no Vision IA. Use o botão de origem para ver as do gravador." : "Esta câmera ainda não tem gravações de hoje. Para ver outro dia, escolha a data.");
       this.goLive();
       return;
     }
@@ -595,10 +591,21 @@ class TileTimeline {
     this.dimg.classList.add("on");
     this.closeWs();
     this.ts = ts;
+    // a lista do gravador é conhecida e não há nada neste horário: vai para a próxima gravação
+    const next = this.dvrGap(ts);
+    if (next === false) { this.noRecording(ts); return; }
+    if (next) {
+      this.ts = next;
+      this.playing = play;
+      this.showMsg(`Sem gravação das ${tlClock(ts)} às ${tlClock(next)}. Indo para a próxima gravação…`);
+      this.gapTimer = setTimeout(() => { if (g === this.gen) { this.hideMsg(); this.playDvr(next, play, g); } }, 1500);
+      this.ui();
+      return;
+    }
     if (!play) { this.playing = false; this.showMsg("Pausado. Aperte play para continuar a partir daqui."); this.ui(); return; }
     this.playing = true;
     this.showMsg("Conectando ao gravador…");
-    const sock = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/cameras/${this.cam.id}/dvr/play?start=${ts}`);
+    const sock = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/cameras/${this.cam.id}/dvr/play?start=${ts}&speed=${this.speed}`);
     sock.binaryType = "arraybuffer";
     this.ws = sock;
     let ended = false;
@@ -607,6 +614,10 @@ class TileTimeline {
       if (typeof e.data === "string") {
         const m = JSON.parse(e.data);
         if (m.t) { this.ts = m.t; }
+        if (m.mode === "quadros" && !this.warnedSteps) {
+          this.warnedSteps = true;
+          toast("Este gravador não acelera o vídeo: a imagem avança aos saltos, na velocidade escolhida.");
+        }
         if (m.error) { ended = true; this.showMsg(`Falha: ${m.error}`, { action: ["Voltar ao vivo", () => this.goLive()] }); }
         else if (m.end) { ended = true; this.showMsg("Fim da gravação do gravador.", { action: ["Voltar ao vivo", () => this.goLive()] }); }
         return;
@@ -633,6 +644,17 @@ class TileTimeline {
       }
     };
     this.ui();
+  }
+
+  // false = o dia não tem mais gravações; número = início da próxima; null = há gravação aqui (ou a lista é desconhecida)
+  dvrGap(ts) {
+    const d = this.days.get(tlDay(ts));
+    if (!d?.nvrLoaded || d.nvrWarning) return null;
+    const segs = this.nvrSegs();
+    if (segs.some((s) => ts >= s.start - 1 && ts < s.end)) return null;
+    const next = segs.find((s) => s.start > ts);
+    if (next) return next.start;
+    return ts > this.now() - 3600 ? null : false;      // o arquivo aberto pelo gravador só entra na lista ao fechar
   }
 
   stopMedia() {
@@ -675,7 +697,7 @@ class TileTimeline {
     else if (this.playing && this.source === "local") {
       const v = this.vids[this.cur];
       if (v.classList.contains("on") && !v.paused) this.ts = +v.dataset.start + v.currentTime;
-    }
+    } else if (this.playing && this.ws && this.dvrGap(this.ts)) this.playDvr(this.ts, true, this.gen);
     this.follow();
     this.ui(true);
     this.draw();
@@ -685,6 +707,14 @@ class TileTimeline {
   follow(center = false) {
     const t = this.ts;
     if (this.drag) return;
+    if (this.span === 86400) {         // dia inteiro: a barra vai sempre das 0h às 24h
+      const day = tlDayStart(tlDay(t));
+      if (day !== this.winStart && (center || t < this.winStart || t >= this.winStart + this.span)) {
+        this.winStart = day;
+        this.ensureRange(day, day + this.span - 60).catch(() => {});
+      }
+      return;
+    }
     const hi = this.winStart + this.span * 0.93;
     if (center || t < this.winStart || t > hi) {
       this.winStart = t - this.span * (this.mode === "live" ? 0.8 : 0.3);
@@ -710,9 +740,9 @@ class TileTimeline {
     pb.title = live ? "Pausar (congela neste momento e passa a usar a gravação)" : this.playing ? "Pausar (barra de espaço)" : "Reproduzir (barra de espaço)";
     $("[data-a=fwd]", p).disabled = live;
     const sp = $(".tl-speed", p);
-    sp.value = String(this.speed);
-    sp.disabled = this.source === "dvr";
-    sp.title = this.source === "dvr" ? "O gravador reproduz só em velocidade normal" : "Velocidade de reprodução";
+    if (document.activeElement !== sp) sp.value = String(live ? 1 : this.speed);   // com a lista aberta, não mexe na escolha
+    sp.disabled = live;
+    sp.title = live ? "Ao vivo só na velocidade normal. Escolha um horário para mudar a velocidade" : "Velocidade de reprodução";
     const minb = $(".tl-minbtn", p);
     if (minb.dataset.m !== String(this.min)) { minb.innerHTML = tlIcon(this.min ? "max" : "min"); minb.dataset.m = String(this.min); }
     minb.title = this.min ? "Mostrar a linha do tempo" : "Minimizar a linha do tempo";
@@ -734,6 +764,7 @@ class TileTimeline {
     if (!this.tile || !this.cv) return;
     const w = this.tile.clientWidth, hgt = this.tile.clientHeight;
     this.tile.dataset.tlsize = w < 560 || hgt < 250 ? "s" : w < 1000 ? "m" : "l";
+    this.tile.dataset.tlxs = w < 440 ? "1" : "0";
     const box = $(".tl-trackbox", this.panel);
     const dpr = window.devicePixelRatio || 1;
     const cw = Math.max(40, box.clientWidth), ch = Math.max(18, box.clientHeight);
@@ -966,7 +997,8 @@ class TileTimeline {
   async openAt(ts, source = "local") {
     if (source === "dvr" && this.nvrAvailable) this.source = "dvr";
     else if (this.source === "dvr" && source === "local") this.source = "local";
-    this.winStart = ts - this.span * 0.5;
+    this.opened = true;
+    this.winStart = this.span === 86400 ? tlDayStart(tlDay(ts)) : ts - this.span * 0.5;
     try { await this.ensureRange(ts - 600, ts + 600); } catch (e) { showError(e); }
     if (this.tile) this.seek(ts, { play: true, fromLive: false });
   }

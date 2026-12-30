@@ -582,7 +582,9 @@ legend { color: var(--muted); font-size: 12px; padding: 0 6px; }
 .tl-spin { position: absolute; left: 50%; top: calc((100% - var(--tl-h)) / 2); width: 30px; height: 30px; margin: -15px 0 0 -15px; border: 3px solid rgba(255, 255, 255, .25); border-top-color: #fff; border-radius: 50%; animation: tlspin .8s linear infinite; z-index: 3; pointer-events: none; }
 @keyframes tlspin { to { transform: rotate(360deg); } }
 .vtile[data-tlsize="m"] .tl-mark span, .vtile[data-tlsize="s"] .tl-mark span { display: none; }
-.vtile[data-tlsize="s"] .tl-when, .vtile[data-tlsize="s"] .tl-zoom, .vtile[data-tlsize="s"] .tl-time, .vtile[data-tlsize="s"] .tl-src, .vtile[data-tlsize="s"] .tl-speed { display: none; }
+.vtile[data-tlsize="s"] .tl-when, .vtile[data-tlsize="s"] .tl-zoom, .vtile[data-tlsize="s"] .tl-time, .vtile[data-tlsize="s"] .tl-src { display: none; }
+/* quadro pequeno: a velocidade continua à mão; sai o que se repete em outro lugar (o botão Voltar ao vivo já diz que é gravação) */
+.vtile[data-tlsize="s"] .tl-badge.rec, .vtile[data-tlxs="1"] .tl-mark, .vtile[data-tlxs="1"] .tl-fs { display: none; }
 .vtile[data-tlsize="s"] .tl-bar { gap: 4px; }
 .vtile[data-tlsize="m"] .tl-when .tl-date, .vtile[data-tlsize="m"] .tl-zoom { display: none; }
 .tl-bar > *, .tl-ctl > * { flex: none; }
