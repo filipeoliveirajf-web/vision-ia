@@ -36,6 +36,9 @@ def pn(app_client, full_license):
     events.record(cams[1], "rosto_desconhecido", "Rosto não cadastrado")
     # movimento: dois episódios separados por mais de 35 s na mesma câmera; um na outra
     base = int(now) // 10 * 10 - 600
+    # o painel soma o dia inteiro: movimento que sobrou de câmeras de vídeo dos outros testes não entra na conta
+    atividade.flush()
+    db.execute("DELETE FROM atividade_ia")
     atividade.observe(cams[0], True, 1, 0, now=base)
     atividade.observe(cams[0], True, 0, 0, now=base + 10)
     atividade.observe(cams[0], True, 0, 0, now=base + 200)
