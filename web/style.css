@@ -130,6 +130,9 @@ button:disabled { opacity: .5; cursor: default; }
 .top-btn { position: relative; background: none; border: 1px solid transparent; color: var(--top-text); padding: 8px; border-radius: 9px; }
 .top-btn:hover { background: var(--panel-2); border-color: var(--border); }
 .top-btn .ico { width: 21px; height: 21px; display: block; }
+.top-logoff { display: flex; align-items: center; gap: 7px; font-size: 13px; }
+.top-off:hover { color: var(--bad, #f85149); }
+.login-off { width: 100%; margin-top: 4px; }
 .top-user { display: flex; align-items: center; gap: 9px; padding: 0 6px 0 12px; margin-left: 6px; border-left: 1px solid var(--border); }
 .avatar { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; color: #fff; background: linear-gradient(135deg, #2f81f7, #22c3e6); flex: 0 0 auto; }
 .top-user-text { display: grid; line-height: 1.2; }
@@ -457,7 +460,7 @@ body.extra-window .sidebar, body.extra-window .top-actions .top-btn, body.extra-
   .shell.collapsed .nav-item > span:not(.ico), .shell.collapsed .nav-sec { display: initial; }
   .menu-btn { display: block !important; }
   .topbar { padding: 0 10px; gap: 8px; }
-  .top-user-text, .side-collapse { display: none; }
+  .top-user-text, .top-logoff span:last-child, .side-collapse { display: none; }
   .viewer { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   .side { max-height: 40vh; border-right: 0; border-bottom: 1px solid var(--border); }
   .editor { grid-template-columns: 1fr; }

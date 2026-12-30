@@ -9,7 +9,7 @@
 
 // O botão repete o verbo da pergunta ("Excluir a câmera…" → Excluir); vermelho quando apaga ou desliga algo
 const DLG_VERBS = { Excluir: 1, Remover: 1, Apagar: 1, Descartar: 1, Revogar: 1, Desligar: 1, Zerar: 1, Tirar: 1, Limpar: 1,
-  Juntar: 0, Reiniciar: 0, Esquecer: 0, Reverter: 0, Exigir: 0, Aplicar: 0, Suspender: 1 };
+  Juntar: 0, Fechar: 0, Reiniciar: 0, Esquecer: 0, Reverter: 0, Exigir: 0, Aplicar: 0, Suspender: 1 };
 
 function openDialog(msg, { value, options, choices } = {}) {
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = t(text); return e; };
@@ -58,6 +58,16 @@ function openDialog(msg, { value, options, choices } = {}) {
     if (input) { input.focus(); input.select?.(); } else (choices ? cancel : bar.lastElementChild).focus();
   });
 }
+// Fechar o programa inteiro (Vision IA Cliente). Quem fecha as janelas é o próprio programa, da 2.0.13 em diante.
+const inProgram = () => !!window.chrome?.webview;
+const CLOSE_OLD_PROGRAM = "Para fechar por este botão, atualize o Vision IA Cliente deste computador. Por enquanto, feche no X da janela.";
+function canCloseProgram() {
+  const v = (/VisionIA-App\/([\d.]+)/.exec(navigator.userAgent)?.[1] || "").split(".").map(Number), min = [2, 0, 13];
+  for (let i = 0; i < 3; i++) if ((v[i] || 0) !== min[i]) return (v[i] || 0) > min[i];
+  return true;
+}
+const closeProgram = () => window.chrome.webview.postMessage("fechar-programa");
+
 const ask = (msg) => openDialog(msg);
 const askText = (msg, value = "", options = null) => openDialog(msg, { value, options });
 const askChoice = (msg, choices) => openDialog(msg, { choices });

@@ -748,6 +748,7 @@ jobs:
             if ($txt -notmatch 'agente: true') { throw "Janela ($name) sem identificação do programa" }
             if (-not (Test-Path "$saida.png")) { throw "Janela ($name) sem foto" }
             if ($txt -notmatch 'nova janela: ok') { throw "Nova janela do monitoramento ($name) não abriu certo" }
+            if ($txt -notmatch 'fechar programa: ok') { throw "O botão de desligar ($name) não fechou o programa" }
           }
           # O servidor reconhece a estação como o programa (e não como navegador)
           $s = New-Object Microsoft.PowerShell.Commands.WebRequestSession
@@ -765,6 +766,7 @@ jobs:
           $txt = Get-Content "$saida.txt" -Raw
           if ($txt -notmatch 'nova janela interface simples: true') { throw 'Operador de teste não entrou na interface simples' }
           if ($txt -notmatch 'nova janela: ok') { throw 'Nova janela do operador (interface simples) não abriu certo' }
+          if ($txt -notmatch 'fechar programa: ok') { throw 'O botão de desligar do operador não fechou o programa' }
           $st = (Invoke-RestMethod 'http://localhost:8080/api/server' -WebSession $s).stations
           $st | Format-Table | Out-Host
           if (-not ($st | Where-Object { $_.client -eq 'Vision IA (programa)' })) { throw 'Servidor não identificou o programa' }

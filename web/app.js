@@ -120,6 +120,7 @@ $("#login-form").addEventListener("submit", async (e) => {
     $("#login-info").textContent = "";
     $("#login-code-wrap").classList.add("hidden");
     e.target.code.value = "";
+    try { localStorage.setItem("vision.remember", JSON.stringify(!!f.get("remember"))); } catch { /* sem armazenamento local */ }
     state.loginPassword = f.get("password");   // só até entrar: a troca obrigatória não a pede de novo
     await boot();
     state.loginPassword = null;
@@ -131,7 +132,6 @@ $("#login-forgot").addEventListener("click", (e) => {
     "Se for o único administrador, no computador servidor abra o <b>Prompt de Comando</b> na pasta do Vision IA e rode " +
     "<code>VisionIA.exe --redefinir-senha seu_usuario</code>: será gerada uma senha temporária.";
 });
-$("#logout").addEventListener("click", async () => { await api("/api/logout", { method: "POST" }); showLogin(); });
 
 async function boot() {
   try { state.user = await api("/api/me"); } catch { return; }

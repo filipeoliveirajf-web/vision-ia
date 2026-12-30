@@ -1088,7 +1088,8 @@ namespace VisionIA
         {
             var log = new StringBuilder();
             Action<string> say = t => log.Append(DateTime.Now.ToString("HH:mm:ss")).Append("  ").Append(t).Append("\r\n");
-            Action finish = () => { File.WriteAllText(output + ".txt", log.ToString(), new UTF8Encoding(false)); Application.ExitThread(); };
+            var done = false;
+            Action finish = () => { done = true; File.WriteAllText(output + ".txt", log.ToString(), new UTF8Encoding(false)); Application.ExitThread(); };
             say("WebView2: " + (AppWindow.RuntimeVersion ?? "não instalado"));
             if (!AppWindow.Available) { finish(); return; }
             PrepareTls(s);   // nos testes, o certificado anunciado é aceito sozinho (endereço de rede; localhost fica em HTTP)
@@ -1122,12 +1123,23 @@ namespace VisionIA
                     await v.CapturePng(output + ".png");
                     say("foto: " + output + ".png");
                     await TestExtraWindow(v, output, say);
+                    // Botão de desligar: fecha a janela principal e a extra, e o programa termina sozinho
+                    say("botao desligar: " + await v.Run("!document.querySelector('#top-off').classList.contains('hidden')"));
+                    await v.Run("document.querySelector('#top-off').click()");
+                    await Task.Delay(1000);
+                    await v.Run("document.querySelector('dialog.dlg .primary').click()");
+                    await Task.Delay(15000);
+                    say("fechar programa: falhou (" + AppContext.Current.Count + " janela(s) aberta(s))");
                 }
                 catch (Exception ex) { say("erro: " + ex.Message); }
                 finish();
             };
+            AppContext.Current.Track(f);
             f.Show();
             Application.Run(AppContext.Current);
+            if (done) return;
+            say("fechar programa: ok");
+            File.WriteAllText(output + ".txt", log.ToString(), new UTF8Encoding(false));
         }
 
         // Teste automático da Central (D6): entra como operador, abre o Ao vivo e confere se o vídeo de uma câmera chega
@@ -1214,7 +1226,6 @@ namespace VisionIA
             say("nova janela texto: " + await extra.Run("(document.body.innerText || '').replace(/\\s+/g, ' ').slice(0, 240)"));
             say("nova janela: " + (ok == "true" ? "ok" : "falhou (" + ok + ")"));
             try { await extra.CapturePng(output + "-janela2.png"); } catch (Exception ex) { say("foto da nova janela: " + ex.Message); }
-            extra.Close();
         }
 
         static string Js(string s)

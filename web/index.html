@@ -23,6 +23,7 @@
       <p id="login-info" class="muted login-info"></p>
       <a href="#" id="login-forgot" class="login-forgot">Esqueci minha senha</a>
       <div class="login-lang" data-lang-select></div>
+      <button type="button" class="login-off hidden" id="login-off">Fechar o programa</button>
     </form>
   </div>
 
@@ -52,7 +53,8 @@
           <button class="top-btn" id="top-settings" title="Configurações" aria-label="Configurações"><span class="ico" data-icon="gear"></span></button>
           <button class="top-btn hidden" id="top-stats" aria-label="Analytics"></button>
           <span class="top-user" title="Usuário conectado"><span class="avatar" id="user-avatar">A</span><span class="top-user-text"><b id="user-name"></b><small id="user-role"></small></span></span>
-          <button class="top-btn" id="logout" title="Sair (bloquear)" aria-label="Sair"><span class="ico" data-icon="power"></span></button>
+          <button class="top-btn top-logoff" id="logout" title="Sair desta conta e entrar com outra"><span class="ico" data-icon="logoff"></span><span>Logoff</span></button>
+          <button class="top-btn top-off hidden" id="top-off" title="Fechar o Vision IA" aria-label="Fechar o Vision IA"><span class="ico" data-icon="power"></span></button>
         </div>
       </header>
       <div id="license-banner" class="license-banner hidden"></div>

@@ -38,6 +38,9 @@ namespace VisionIA
         }
 
         public int Count { get { return forms.Count; } }
+
+        // Botão de desligar da tela: fecha todas as janelas (monitoramento, janelas extras, lista de servidores)
+        public void CloseAll() { foreach (var f in forms.ToArray()) f.Close(); }
         public IEnumerable<ViewerForm> Viewers { get { return forms.OfType<ViewerForm>(); } }
     }
 
@@ -243,6 +246,8 @@ namespace VisionIA
                 string msg = null;
                 try { msg = e.TryGetWebMessageAsString(); } catch (Exception) { }
                 if (msg == "tela-cheia") SetFull(!full);
+                // Depois deste evento: fechar a janela de dentro do aviso da própria página derruba o WebView2
+                else if (msg == "fechar-programa" && FromServer(e.Source)) BeginInvoke(new Action(AppContext.Current.CloseAll));
                 else if (msg != null && msg.StartsWith("certificados\n", StringComparison.Ordinal)) Certificates(msg, e.Source);
             };
             core.NavigationCompleted += (o, e) =>
@@ -310,6 +315,14 @@ namespace VisionIA
                 return;
             }
             Navigate();
+        }
+
+        // A mensagem veio de uma página deste servidor (e não de outro endereço)?
+        bool FromServer(string source)
+        {
+            Uri src, own;
+            return Uri.TryCreate(source ?? "", UriKind.Absolute, out src) && Uri.TryCreate(Server.Url, UriKind.Absolute, out own) &&
+                   src.Scheme == own.Scheme && string.Equals(src.Authority, own.Authority, StringComparison.OrdinalIgnoreCase);
         }
 
         // A tela da Central informa os servidores dos locais ("certificados\nhttps://host:porta SHA256\n..."). Só vale

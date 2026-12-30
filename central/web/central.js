@@ -2209,5 +2209,13 @@ $('#troca-form').addEventListener('submit', async e => {
 });
 
 $('#logout').addEventListener('click', async () => { try { await api('/api/logout', { method: 'POST' }); } catch { /* já saiu */ } mostrarLogin(); });
+// Só no Vision IA Cliente: fecha o programa inteiro neste computador (os servidores continuam gravando)
+$('#fechar-programa').classList.toggle('hidden', !inProgram());
+$('#fechar-programa').addEventListener('click', async () => {
+  if (!canCloseProgram()) { toast(CLOSE_OLD_PROGRAM, 'alta'); return; }
+  if (!await ask('Fechar o Vision IA neste computador?\nTodas as janelas do programa serão fechadas. As câmeras continuam gravando no servidor.')) return;
+  try { await api('/api/logout', { method: 'POST' }); } catch { /* já saiu */ }
+  closeProgram();
+});
 
 iniciar();

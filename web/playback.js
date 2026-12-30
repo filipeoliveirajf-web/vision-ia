@@ -587,7 +587,7 @@ routes["gravacoes"] = async (params) => {
       grid.append(c.el);
       return c;
     });
-    if (!ids.length) grid.innerHTML = `<div class="pb-empty">Escolha uma ou mais câmeras e clique em <b>Pesquisar</b>.</div>`;
+    if (!ids.length) grid.innerHTML = `<div class="pb-empty"><span>Escolha uma ou mais câmeras e clique em <b>Pesquisar</b>.</span></div>`;
     if (!ids.includes(app.selCam)) app.selCam = ids[0] ?? null;
     $$(".pb-cell", el).forEach((c) => c.classList.toggle("sel", +c.dataset.cam === app.selCam));
     $e("#pb-pages").classList.toggle("hidden", pageCount() < 2);
@@ -791,7 +791,7 @@ routes["gravacoes"] = async (params) => {
     $$("#pb-layouts button", el).forEach((b) => b.addEventListener("click", () => { app.layout = +b.dataset.l; app.userLayout = true; app.pageNo = 0; buildGrid(); app.seek(app.ts); }));
     $e("#pb-pgp").addEventListener("click", () => { app.pageNo = (app.pageNo + pageCount() - 1) % pageCount(); buildGrid(); app.seek(app.ts); });
     $e("#pb-pgn").addEventListener("click", () => { app.pageNo = (app.pageNo + 1) % pageCount(); buildGrid(); app.seek(app.ts); });
-    $e("#pb-play").addEventListener("click", () => setPlaying(!app.playing));
+    $e("#pb-play").addEventListener("click", () => { if (app.camIds.length) setPlaying(!app.playing); else toast("Escolha ao menos uma câmera"); });
     $e("#pb-m10").addEventListener("click", () => app.seek(app.ts - 10));
     $e("#pb-p10").addEventListener("click", () => app.seek(app.ts + 10));
     $e("#pb-fb").addEventListener("click", () => stepFrame(-1));
@@ -823,7 +823,7 @@ routes["gravacoes"] = async (params) => {
   const keys = (e) => {
     const play = $("#pb-play");
     if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName) || !play || play.closest(".tab-panel")?.classList.contains("hidden") || !$("#modal").classList.contains("hidden")) return;
-    if (e.code === "Space") { e.preventDefault(); setPlaying(!app.playing); }
+    if (e.code === "Space") { e.preventDefault(); play.click(); }
     else if (e.code === "ArrowLeft") { e.preventDefault(); e.shiftKey ? stepFrame(-1) : app.seek(app.ts - 10); }
     else if (e.code === "ArrowRight") { e.preventDefault(); e.shiftKey ? stepFrame(1) : app.seek(app.ts + 10); }
   };
@@ -838,7 +838,15 @@ routes["gravacoes"] = async (params) => {
     app.day = $e("#pb-day").value || today();
     app.dayStart = pbDay(app.day);
     app.dayEnd = pbDayEnd(app.day);
-    if (!app.camIds.length) { toast("Escolha ao menos uma câmera"); buildGrid(); return; }
+    if (!app.camIds.length) {                      // sem câmera (tela recém-aberta): só acerta o dia
+      setPlaying(false);
+      app.data = {}; app.moments = []; renderMoments();
+      app.view = { a: app.dayStart, b: app.dayEnd };
+      buildGrid();
+      app.setTs(app.dayStart);
+      $e("#pb-info").textContent = "";
+      return;
+    }
     if (!app.userLayout) app.layout = [1, 4, 9, 16].find((n) => n >= app.camIds.length) || 16;   // o mosaico cresce com as câmeras escolhidas
     setPlaying(false);
     app.data = {};
@@ -853,7 +861,7 @@ routes["gravacoes"] = async (params) => {
     app.seek(app.ts);
     findMoments();
   }
-  $e("#pb-go").addEventListener("click", () => search());
+  $e("#pb-go").addEventListener("click", () => { if (!app.camIds.length) toast("Escolha ao menos uma câmera"); search(); });
   $e("#pb-src").addEventListener("change", () => search(app.ts));
   $e("#pb-day").addEventListener("change", () => search());
 
@@ -863,8 +871,8 @@ routes["gravacoes"] = async (params) => {
   $e("#pb-day").value = params.get("date") || today();
   if (params.get("src") === "dvr") $e("#pb-src").value = "dvr";
   const wanted = +params.get("camera");
-  app.camIds = wanted && cams.some((c) => c.id === wanted) ? [wanted] : cams.slice(0, 4).map((c) => c.id);
-  app.layout = app.camIds.length > 4 ? 9 : app.camIds.length > 1 ? 4 : 1;
+  app.camIds = wanted && cams.some((c) => c.id === wanted) ? [wanted] : [];   // sem câmera até o operador escolher
+  app.layout = 1;
   $e("#pb-cams").textContent = camLabel();
   timeline = new PbTimeline(app, $e("#pb-tl"));
   app.dayStart = pbDay($e("#pb-day").value);

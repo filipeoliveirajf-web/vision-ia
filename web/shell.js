@@ -33,6 +33,7 @@ const ICONS = {
   list: '<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1" fill="currentColor"/><circle cx="4" cy="12" r="1" fill="currentColor"/><circle cx="4" cy="18" r="1" fill="currentColor"/>',
   expand: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
   power: '<path d="M12 3v8"/><path d="M6.6 6.6a8 8 0 1 0 10.8 0"/>',
+  logoff: '<path d="M10 4H5.5A1.5 1.5 0 0 0 4 5.5v13A1.5 1.5 0 0 0 5.5 20H10"/><path d="M15 8l4.5 4-4.5 4M19 12H9.5"/>',
   server: '<rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01M11 7.5h6M11 16.5h6"/>',
   alert: '<path d="M12 3.5L2.5 20h19z"/><path d="M12 10v4.5"/><circle cx="12" cy="17.3" r=".8" fill="currentColor"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
@@ -372,7 +373,7 @@ if (EXTRA_WINDOW) {
 const MODULES = {
   painel: { title: "Painel geral", icon: "grid", fixed: true, sub: "Visão geral da operação", perm: "dashboard.view" },
   visualizacao: { title: "Monitoramento", icon: "eye", full: true, sub: "Mosaicos, PTZ e status das câmeras", perm: "live.view" },
-  gravacoes: { title: "Gravações", icon: "play", sub: "Reprodução das gravações locais e do DVR/NVR", perm: "playback.view" },
+  gravacoes: { title: "Gravações", icon: "play", fresh: true, sub: "Reprodução das gravações locais e do DVR/NVR", perm: "playback.view" },
   marcadores: { title: "Marcadores", icon: "bookmark", sub: "Momentos marcados nas gravações", perm: "playback.view" },
   cameras: { title: "Câmeras", icon: "camera", sub: "Cadastro de câmeras, DVRs e NVRs", perm: "cameras.view" },
   gravadores: { title: "Gravadores", icon: "film", sub: "DVRs e NVRs importados", perm: "cameras.view" },
@@ -458,6 +459,7 @@ let renderTarget = null;
 let renderChain = Promise.resolve();
 
 function renderTab(tab) {
+  tab.stale = false;
   renderChain = renderChain.then(async () => {
     if (tab.closed) return;
     try { tab.cleanup?.(); } catch { /* ignora */ }
@@ -480,6 +482,18 @@ function renderTab(tab) {
     paintIcons(tab.el);
   });
   return renderChain;
+}
+
+// Tela que não guarda o que estava aberto (fresh): ao sair, para os vídeos e esvazia; ao voltar, começa do início
+function resetTab(tab) {
+  tab.params = new URLSearchParams();
+  tab.stale = true;
+  renderChain = renderChain.then(() => {
+    if (!tab.stale || tab.closed) return;
+    try { tab.cleanup?.(); } catch { /* ignora */ }
+    tab.cleanup = tab.onHide = tab.onShow = null;
+    tab.el.innerHTML = "";
+  });
 }
 
 // Abas da família (ex.: Câmeras · Gravadores · Saúde das câmeras): trocam a tela dentro da mesma aba
@@ -532,7 +546,9 @@ function activate(tab) {
   if (prev && prev !== tab) {
     prev.el.classList.add("hidden");
     try { prev.onHide?.(); } catch { /* ignora */ }
+    if (MODULES[prev.name].fresh) resetTab(prev);
   }
+  if (tab.stale) renderTab(tab);
   state.active = tab;
   tab.el.classList.remove("hidden");
   if (prev && prev !== tab) { try { tab.onShow?.(); } catch { /* ignora */ } }
@@ -1368,6 +1384,34 @@ if (loadLocal("vision.menu.collapsed")) { $("#shell").classList.add("collapsed")
 tickClock();
 setInterval(tickClock, 15000);
 paintIcons(document);
+
+// ------------------------------------------------------------------ sair: logoff e fechar o programa
+// As janelas extras usam a mesma sessão: fecham junto (cada uma guarda o seu mosaico ao fechar)
+const windowsBus = "BroadcastChannel" in window ? new BroadcastChannel("vision-janelas") : null;
+if (EXTRA_WINDOW && windowsBus) windowsBus.onmessage = (e) => { if (e.data === "fechar") window.close(); };
+async function endSession(revoke) {
+  windowsBus?.postMessage("fechar");
+  closeAllTabs();                                   // para os vídeos e grava o mosaico montado
+  await new Promise((r) => setTimeout(r, 400));
+  if (revoke) { try { await api("/api/logout", { method: "POST", timeout: 4000 }); } catch { /* sem servidor ou já saiu */ } }
+}
+// Logoff: volta à tela de entrada, sem nada da conta anterior
+$("#logout").addEventListener("click", async () => {
+  await endSession(true);
+  history.replaceState(null, "", location.pathname + location.search);
+  location.reload();
+});
+// Desligar: fecha o programa inteiro (só no Vision IA Cliente; o navegador não deixa uma página se fechar).
+// O servidor é um serviço do Windows e continua gravando. A conta só continua aberta com "Manter conectado".
+$$("#top-off, #login-off").forEach((b) => {
+  b.classList.toggle("hidden", !inProgram());
+  b.addEventListener("click", async () => {
+    if (!canCloseProgram()) { toast(CLOSE_OLD_PROGRAM, "alta"); return; }
+    if (!await ask("Fechar o Vision IA neste computador?\nTodas as janelas do programa serão fechadas. As câmeras continuam gravando no servidor.")) return;
+    if (state.user) await endSession(!loadLocal("vision.remember"));
+    closeProgram();
+  });
+});
 
 // ------------------------------------------------------------------ início
 api("/api/info").then((i) => {

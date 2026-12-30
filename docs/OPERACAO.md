@@ -38,6 +38,13 @@ Primeira tela do menu. Atualiza sozinha (intervalo definido pelo administrador, 
   que o acelerador usa. Sem escolha salva, a IA usa a placa com mais memória de vídeo. Para conferir a lista no
   servidor: na pasta do programa, `python\python.exe -m app.dxgi`.
 
+## Sair e fechar
+
+No alto, à direita: **Logoff** sai da conta e volta à tela de entrada, para entrar com outro usuário; o botão de **desligar**
+fecha todas as janelas do Vision IA naquele computador (aparece no programa instalado, não no navegador). Fechar não para
+a gravação, que é feita no servidor. Quem entrou com *Manter conectado neste computador* continua com a conta aberta ao
+abrir o programa de novo; os outros precisam entrar outra vez.
+
 ## Monitoramento
 
 Mosaicos de 1, 4, 6, 8, 9, 10, 13, 16, 25 e 36 câmeras, mosaicos próprios, favoritos, tour, HD/SD por
@@ -76,6 +83,8 @@ quadro e começa a reprodução no horário salvo. Cada operador edita e exclui 
 *markers.manage* (supervisores e administradores) mexe nos de todos. Criação, alteração e exclusão ficam na auditoria.
 
 ## Gravações
+
+A tela abre sem câmera: escolha uma ou mais em **Câmeras** e clique em **Pesquisar**. Ao sair dela, tudo volta ao início.
 
 - **Filtros:** uma ou várias câmeras (até 16), data, horário inicial/final e origem (servidor Vision IA ou DVR/NVR).
   O "armazenamento local" é o disco do servidor: as estações Cliente nunca leem discos nem o banco diretamente.

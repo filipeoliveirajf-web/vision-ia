@@ -1,5 +1,18 @@
 # Notas da versão
 
+## 2.0.13 — dezembro de 2026
+
+Atualiza por cima da versão instalada, mantendo câmeras, gravações e usuários. **Atualize também o Cliente:** o botão de
+desligar depende dele.
+
+- **Gravações começa sempre do início.** A tela abre sem câmera escolhida e, ao sair dela, volta ao ponto inicial: os
+  vídeos param e a próxima visita começa limpa. Quem chega por um alerta, uma placa ou um rosto continua caindo direto na
+  câmera e no momento certos.
+- **Botão de desligar fecha o programa.** Fecha todas as janelas do Vision IA naquele computador, com uma confirmação
+  antes. As câmeras continuam gravando no servidor. Também aparece na tela de entrada.
+- **Botão Logoff.** Sai da conta e volta à tela de entrada, para entrar com outro usuário. As janelas extras da conta
+  anterior fecham junto.
+
 ## 2.0.12 — dezembro de 2026
 
 Atualiza por cima da versão instalada, mantendo câmeras, gravações e usuários.
