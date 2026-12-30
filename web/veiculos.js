@@ -249,7 +249,7 @@ routes["veiculos_admin"] = async () => {
     ], m.installed, "Nenhum modelo instalado. Marca, modelo e geração ficam \"não identificados\"; cor e categoria funcionam normalmente.");
     $$("[data-act]", el).forEach((b) => b.addEventListener("click", async () => {
       try {
-        if (b.dataset.act === "del") { if (!confirm("Remover este modelo?")) return; await api(`/api/veiculos-admin/modelos/${b.dataset.t}/${encodeURIComponent(b.dataset.k)}`, { method: "DELETE" }); }
+        if (b.dataset.act === "del") { if (!await ask("Remover este modelo?")) return; await api(`/api/veiculos-admin/modelos/${b.dataset.t}/${encodeURIComponent(b.dataset.k)}`, { method: "DELETE" }); }
         else await api("/api/veiculos-admin/modelos/ativar", { method: "POST", body: { task: b.dataset.t, key: b.dataset.act === "on" ? b.dataset.k : null } });
         renderTab(state.active);
       } catch (e) { showError(e); }

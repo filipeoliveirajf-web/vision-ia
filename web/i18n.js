@@ -116,11 +116,6 @@ if (LANG !== "pt") {
     obs.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: I18N_ATTRS });
   };
   if (document.body) start(); else document.addEventListener("DOMContentLoaded", start);
-  // caixas do navegador (confirmação, aviso, pergunta)
-  const _confirm = window.confirm.bind(window), _alert = window.alert.bind(window), _prompt = window.prompt.bind(window);
-  window.confirm = (msg) => _confirm(t(msg));
-  window.alert = (msg) => _alert(t(msg));
-  window.prompt = (msg, def) => _prompt(t(msg), def);
 }
 
 // Troca o idioma (guardado neste computador) e recarrega a página

@@ -230,7 +230,7 @@ async function fcCapModal(cid, onChange) {
   });
   $("#fc-crec", body)?.addEventListener("click", () => { closeModal(); location.hash = `#/gravacoes?camera=${c.camera_id}&date=${dayStr(new Date(c.photo_ts * 1000))}&ts=${c.photo_ts - 10}`; });
   $("#fc-cd", body)?.addEventListener("click", async () => {
-    if (!confirm("Excluir esta captura? A foto e a assinatura são apagadas.")) return;
+    if (!await ask("Excluir esta captura? A foto e a assinatura são apagadas.")) return;
     try { await api(`/api/face/captures/${cid}`, { method: "DELETE" }); done("Captura excluída"); } catch (e) { showError(e); }
   });
   $("#fc-cn", body)?.addEventListener("click", () => {
@@ -297,7 +297,7 @@ FC_VIEWS.capturas = async (body) => {
     } finally { btn.disabled = false; }
   };
   btn?.addEventListener("click", async () => {
-    if (!confirm("Juntar as fotos repetidas da mesma pessoa? Fica a melhor foto de cada uma, por câmera e período. As outras são apagadas e não podem ser recuperadas.")) return;
+    if (!await ask("Juntar as fotos repetidas da mesma pessoa? Fica a melhor foto de cada uma, por câmera e período. As outras são apagadas e não podem ser recuperadas.")) return;
     try { await api("/api/face/captures/merge", { method: "POST" }); await follow(); } catch (e) { showError(e); }
   });
   await load();
@@ -540,12 +540,13 @@ async function fcPersonModal(pid, colls, pol, done) {
   $("#fc-ph", body)?.addEventListener("change", (e) => upload(e.target.files[0]));
   $$("[data-rep]", body).forEach((i) => i.addEventListener("change", (e) => upload(e.target.files[0], i.dataset.rep)));
   $$("[data-rm]", body).forEach((b) => b.addEventListener("click", async () => {
-    if (!confirm("Remover esta foto e a assinatura facial dela?")) return;
+    if (!await ask("Remover esta foto e a assinatura facial dela?")) return;
     try { await api(`/api/persons/${pid}/photos/${b.dataset.rm}`, { method: "DELETE" }); reopen(); } catch (e) { showError(e); }
   }));
   $("#fc-del", body)?.addEventListener("click", async () => {
-    const occ = confirm(`Excluir o cadastro de ${p.display}?\n\nOK = excluir também as ocorrências ligadas a ele.\nCancelar = escolher outra opção.`);
-    if (!occ && !confirm("Excluir só o cadastro? As ocorrências ficam anonimizadas (sem nome).")) return;
+    const occ = await askChoice(`Excluir o cadastro de ${p.display}?\nAs ocorrências são as vezes em que esta pessoa foi reconhecida. Se ficarem, ficam sem o nome dela.`,
+      [[false, "Excluir só o cadastro", true], [true, "Excluir cadastro e ocorrências", true]]);
+    if (occ === null) return;
     try { await api(`/api/persons/${pid}?ocorrencias=${occ}`, { method: "DELETE" }); toast("Cadastro excluído com eliminação segura das fotos"); closeModal(); done?.(); } catch (e) { showError(e); }
   });
   $("#fc-tl", body)?.addEventListener("click", async () => {
@@ -572,7 +573,7 @@ FC_VIEWS.colecoes = async (body, lic) => {
     ], rows, "Nenhuma coleção. Sem coleção, as câmeras comparam com todos os cadastros ativos da empresa.");
     $$("[data-ce]", body).forEach((b) => b.addEventListener("click", () => form(rows.find((r) => r.id === Number(b.dataset.ce)))));
     $$("[data-cd]", body).forEach((b) => b.addEventListener("click", async () => {
-      if (!confirm("Excluir a coleção? Os cadastros continuam, só saem dela.")) return;
+      if (!await ask("Excluir a coleção? Os cadastros continuam, só saem dela.")) return;
       try { await api(`/api/face/collections/${b.dataset.cd}`, { method: "DELETE" }); load(); } catch (e) { showError(e); }
     }));
   };
@@ -705,7 +706,7 @@ FC_VIEWS.config = async (body) => {
       store_match_templates: f.store_match_templates.checked, alerts: { ...s.alerts, popup: f.elements["alerts.popup"].checked },
       thresholds: { ...s.thresholds, [f.recognizer.value]: n("threshold") }, quality: {} };
     for (const k of Object.keys(q)) data.quality[k] = n(`q.${k}`);
-    if (data.recognizer !== s.recognizer && !confirm("Trocar o modelo de reconhecimento reprocessa todas as fotos cadastradas (pode levar alguns minutos). Continuar?")) return;
+    if (data.recognizer !== s.recognizer && !await ask("Trocar o modelo de reconhecimento reprocessa todas as fotos cadastradas (pode levar alguns minutos). Continuar?")) return;
     try { await api("/api/face/settings", { method: "PUT", body: { data } }); toast("Configurações salvas"); } catch (err) { showError(err); }
   });
   $("#fc-rl", body)?.addEventListener("click", async () => { try { await api("/api/face/service/reload", { method: "POST" }); toast("Serviço recarregado"); } catch (e) { showError(e); } });
@@ -739,7 +740,7 @@ FC_VIEWS.config = async (body) => {
       <p class="muted">Fotos e assinaturas faciais ficam cifradas no disco. A rotação gera uma chave nova e recifra tudo.</p>
       ${d.editable ? `<button id="fc-rot">Rotacionar chave agora</button>` : ""}`));
     $("#fc-rot", body)?.addEventListener("click", async () => {
-      if (!confirm("Gerar uma nova chave e recifrar todas as fotos e assinaturas?")) return;
+      if (!await ask("Gerar uma nova chave e recifrar todas as fotos e assinaturas?")) return;
       try { const r = await api("/api/face/keys/rotate", { method: "POST" }); toast(`Chave rotacionada: ${r.templates ?? 0} assinaturas, ${r.fotos ?? 0} fotos`); } catch (e) { showError(e); }
     });
   }

@@ -144,8 +144,8 @@ routes["analiticos"] = async (params) => {
   }));
 
   function adopt(c) { cfg = structuredClone(c); savedJson = JSON.stringify(cfg); markDirty(); renderSide(); renderTools(); draw(); }
-  function selectCam(id, ruleId = null, category = null) {
-    if (cam && cam.id !== +id && dirty() && !confirm("Há alterações não salvas nesta câmera. Descartar e trocar de câmera?")) return;
+  async function selectCam(id, ruleId = null, category = null) {
+    if (cam && cam.id !== +id && dirty() && !await ask("Há alterações não salvas nesta câmera. Descartar e trocar de câmera?")) return;
     cam = state.cameras.find((c) => c.id === +id);
     snapFail = 0;
     if (!cam) return;
@@ -498,7 +498,7 @@ routes["analiticos"] = async (params) => {
     $("[data-w=sens]", f).append(sensBox(r));
     $("[data-w=sch]", f).append(scheduleBox(r));
     $("[data-a=dup]", f).addEventListener("click", duplicateSelected);
-    $("[data-a=del]", f).addEventListener("click", () => { if (confirm(`Excluir a regra "${r.name}"? (vale ao salvar)`)) removeSelected(); });
+    $("[data-a=del]", f).addEventListener("click", async () => { if (await ask(`Excluir a regra "${r.name}"? (vale ao salvar)`)) removeSelected(); });
     $("[data-a=inv]", f)?.addEventListener("click", () => { [r.a, r.b] = [r.b, r.a]; touch(); });
     $("[data-a=copy]", f).addEventListener("click", () => {
       if (dirty()) { toast("Salve a câmera antes de copiar as regras."); return; }
@@ -652,9 +652,9 @@ routes["analiticos"] = async (params) => {
     }
   }
   $("#save", el).addEventListener("click", () => save().catch(() => {}));
-  $("#ce-discard", el).addEventListener("click", () => {
+  $("#ce-discard", el).addEventListener("click", async () => {
     if (!dirty()) return;
-    if (!confirm("Descartar as alterações não salvas desta câmera?")) return;
+    if (!await ask("Descartar as alterações não salvas desta câmera?")) return;
     cfg = structuredClone(cfgBase()); savedJson = JSON.stringify(cfg);
     if (selId && !findRule(selId)) selId = null;
     tool = null; draft = null; markDirty(); renderTools(); renderSide(); draw();
@@ -821,7 +821,7 @@ routes["analiticos"] = async (params) => {
   }
   async function batchOp(action, rows) {
     if (cam && dirty() && rows.some((r) => r.camera_id === cam.id)) { toast("Salve ou descarte as alterações da câmera aberta antes."); loadRules(); return; }
-    if (action === "excluir" && !confirm(`Excluir ${rows.length} regra(s)? Esta ação não pode ser desfeita.`)) return;
+    if (action === "excluir" && !await ask(`Excluir ${rows.length} regra(s)? Esta ação não pode ser desfeita.`)) return;
     try {
       const r = await api("/api/cercas/lote", { method: "POST", body: { action, items: rows.map((x) => ({ camera_id: x.camera_id, id: x.id })) } });
       await loadCameras();

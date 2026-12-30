@@ -75,5 +75,16 @@ def test_paginas_carregam_os_idiomas():
         assert not re.search(r"""toLocale\w*\(\s*["']pt-BR""", f.read_text(encoding="utf-8")), f.name
 
 
+def test_perguntas_usam_as_janelas_do_programa():
+    """As caixas do navegador mostram o endereço do servidor no alto ("127.0.0.1:37080 diz")."""
+    for f in list((ROOT / "web").glob("*.js")) + [ROOT / "central/web/central.js"]:
+        codigo = re.sub(r"//.*", "", f.read_text(encoding="utf-8"))
+        assert not re.search(r"(?<![\w.])(window\.)?(confirm|prompt|alert)\(", codigo), f.name
+    for pagina, tela in (("web/index.html", "/static/app.js"), ("central/web/index.html", "/central/central.js")):
+        html = (ROOT / pagina).read_text(encoding="utf-8")
+        assert 0 < html.index("/static/dialogo.js") < html.index(tela), pagina
+    assert "web/dialogo.js" in (ROOT / "installer/build_central.sh").read_text(encoding="utf-8")
+
+
 def test_instalador_da_central_leva_os_idiomas():
     assert "web/i18n.js web/i18n" in (ROOT / "installer/build_central.sh").read_text(encoding="utf-8")

@@ -45,11 +45,10 @@ quadro, PTZ, janelas extras para outros monitores. Clique duplo amplia; botão d
 
 ## Linha do tempo no mosaico e marcadores
 
-A linha do tempo abre sozinha na parte de baixo do quadro quando o mouse passa sobre a câmera e fecha ao sair. Ela fica fixa ao clicar em "Linha do tempo" (clicar de novo fecha) ou enquanto uma gravação estiver sendo assistida.
-
 Cada quadro do **Monitoramento** tem a sua própria linha do tempo, sem abrir outra tela. Passe o mouse sobre a
 câmera e clique em **Linha do tempo**: os controles aparecem na parte de baixo do próprio quadro, e os outros
-quadros continuam ao vivo (cada câmera pode estar em um horário diferente).
+quadros continuam ao vivo (cada câmera pode estar em um horário diferente). Ela só abre por esse botão; clicar
+de novo nele fecha.
 
 - **Controles:** reproduzir/pausar (também a barra de espaço), voltar e avançar 10 s, data e hora, velocidades
   0,5x, 1x, 2x, 4x e 8x, **Voltar ao vivo** e o indicador **AO VIVO** / **GRAVAÇÃO** / **SEM SINAL**.

@@ -324,7 +324,7 @@ routes["usuarios"] = async () => {
     $("#m-end", body).addEventListener("click", async () => { await api(`/api/users/${u.id}/sessions`, { method: "DELETE" }).catch(showError); toast("Sessões encerradas"); closeModal(); });
     $("#m-mfa", body)?.addEventListener("click", async () => { await api(`/api/users/${u.id}/mfa-reset`, { method: "POST" }).catch(showError); toast("Verificação em duas etapas desligada"); closeModal(); renderTab(state.active); });
     $("#m-del", body).addEventListener("click", async () => {
-      if (!confirm(`Excluir o usuário ${u.username}?`)) return;
+      if (!await ask(`Excluir o usuário ${u.username}?`)) return;
       await api(`/api/users/${u.id}`, { method: "DELETE" }).catch(showError); closeModal(); renderTab(state.active);
     });
   }));
@@ -351,7 +351,7 @@ routes["unidades"] = async () => {
     try { await api("/api/units", { method: "POST", body: { name: e.target.name.value, address: e.target.address.value } }); renderTab(state.active); } catch (err) { showError(err); }
   });
   $$("[data-u]", el).forEach((b) => b.addEventListener("click", async () => {
-    if (!confirm("Excluir esta unidade? As câmeras ficam sem unidade.")) return;
+    if (!await ask("Excluir esta unidade? As câmeras ficam sem unidade.")) return;
     await api(`/api/units/${b.dataset.u}`, { method: "DELETE" }).catch(showError); renderTab(state.active);
   }));
 };
@@ -391,7 +391,7 @@ routes["empresas"] = async () => {
     const c = comps.find((x) => x.id === id);
     let reason = "";
     if (st !== "ativo") {
-      reason = prompt(`${st === "cancelado" ? "Cancelar" : "Suspender"} o cliente "${c.name}"?\nOs usuários dele perdem o acesso na hora; a gravação das câmeras continua.\n\nMotivo (opcional):`);
+      reason = await askText(`${st === "cancelado" ? "Cancelar" : "Suspender"} o cliente "${c.name}"?\nOs usuários dele perdem o acesso na hora; a gravação das câmeras continua.\n\nMotivo (opcional):`);
       if (reason === null) return;
     }
     try { await api(`/api/companies/${id}/status`, { method: "POST", body: { status: st, reason } }); toast(st === "ativo" ? "Cliente reativado" : "Situação alterada"); renderTab(state.active); setupCompanySwitch(); } catch (err) { showError(err); }
@@ -467,7 +467,7 @@ routes["empresas"] = async () => {
     try { await api("/api/units", { method: "POST", body: b }); renderTab(state.active); } catch (err) { showError(err); }
   });
   $$("[data-u]", el).forEach((b) => b.addEventListener("click", async () => {
-    if (!confirm("Excluir esta unidade? As câmeras ficam sem unidade.")) return;
+    if (!await ask("Excluir esta unidade? As câmeras ficam sem unidade.")) return;
     await api(`/api/units/${b.dataset.u}`, { method: "DELETE" }).catch(showError); renderTab(state.active);
   }));
 };
@@ -814,7 +814,7 @@ async function openEventCenter(id, onChange) {
   $("#ev-ok", body)?.addEventListener("click", async () => { try { await act({ action: "validate", result: "confirmado", text: $("#ec textarea", body).value }); toast("Confirmado"); done(); } catch (err) { showError(err); } });
   $("#ev-fp", body)?.addEventListener("click", async () => { try { await act({ action: "validate", result: "falso_positivo", text: $("#ec textarea", body).value }); toast("Marcado como falso positivo"); done(); } catch (err) { showError(err); } });
   $("#ev-fix", body)?.addEventListener("click", async () => {
-    const p = prompt("Placa correta:", e.data.plate || "");
+    const p = await askText("Placa correta:", e.data.plate || "");
     if (!p) return;
     try { await api("/api/lpr/corrections", { method: "POST", body: { event_id: id, plate: p } }); toast("Placa corrigida"); done(); } catch (err) { showError(err); }
   });
@@ -884,7 +884,7 @@ routes["placas"] = async (params) => {
       $$("[data-ok]", box).forEach((b) => b.addEventListener("click", async () => { await act(b.dataset.ok, { action: "validate", result: "confirmado" }).catch(showError); b.closest(".card").remove(); }));
       $$("[data-fp]", box).forEach((b) => b.addEventListener("click", async () => { await act(b.dataset.fp, { action: "validate", result: "falso_positivo" }).catch(showError); b.closest(".card").remove(); }));
       $$("[data-fix]", box).forEach((b) => b.addEventListener("click", async () => {
-        const p = prompt("Placa correta:", b.dataset.p);
+        const p = await askText("Placa correta:", b.dataset.p);
         if (!p) return;
         try { await api("/api/lpr/corrections", { method: "POST", body: { event_id: Number(b.dataset.fix), plate: p } }); b.closest(".card").remove(); toast("Placa corrigida"); } catch (err) { showError(err); }
       }));

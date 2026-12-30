@@ -85,7 +85,7 @@ routes["cameras"] = async () => {
       <td style="white-space:nowrap">${isAdmin ? `<button class="edit">Editar</button> <button class="danger del">Excluir</button>` : ""}</td></tr>`);
     $(".edit", tr)?.addEventListener("click", () => cameraForm(c));
     $(".del", tr)?.addEventListener("click", async () => {
-      if (!confirm(`Excluir a câmera "${c.name}"? As gravações já feitas continuam no disco até a retenção apagá-las.`)) return;
+      if (!await ask(`Excluir a câmera "${c.name}"? As gravações já feitas continuam no disco até a retenção apagá-las.`)) return;
       await api(`/api/cameras/${c.id}`, { method: "DELETE" }).catch(showError);
       route();
     });

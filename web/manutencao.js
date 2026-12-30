@@ -52,7 +52,7 @@ function mtNetworkPanel(d) {
     ${r.aviso ? `<p style="color:var(--warn);font-size:12px;margin-top:8px">${esc(r.aviso)}</p>` : ""}</div>`);
   p.querySelector("#mt-req-https")?.addEventListener("change", async (e) => {
     const on = e.target.checked;
-    if (on && !confirm(`Exigir HTTPS?\n\nEstações com o Vision IA Cliente antigo (sem HTTPS) e navegadores em http:// deixam de conectar e são levados para a porta ${r.https_porta}. Atualize o Cliente nas estações antes.`)) { e.target.checked = false; return; }
+    if (on && !await ask(`Exigir HTTPS?\n\nEstações com o Vision IA Cliente antigo (sem HTTPS) e navegadores em http:// deixam de conectar e são levados para a porta ${r.https_porta}. Atualize o Cliente nas estações antes.`)) { e.target.checked = false; return; }
     try { await api("/api/servidor/https", { method: "PUT", body: { exigir: on } }); toast(on ? "HTTPS exigido" : "HTTP liberado de novo"); }
     catch (err) { e.target.checked = !on; showError(err); }
   });
@@ -105,7 +105,7 @@ routes["manutencao"] = async () => {
       await loadCentral();
     });
     $("#mt-cd", p)?.addEventListener("click", async () => {
-      if (!confirm("Desligar este servidor da Central?\n\nO certificado dele é apagado e a Central deixa de receber as informações. O monitoramento local não muda.")) return;
+      if (!await ask("Desligar este servidor da Central?\n\nO certificado dele é apagado e a Central deixa de receber as informações. O monitoramento local não muda.")) return;
       try { await api("/api/central", { method: "DELETE" }); toast("Servidor desligado da Central"); } catch (err) { showError(err); }
       await loadCentral();
     });
@@ -183,7 +183,7 @@ routes["manutencao"] = async () => {
       e.target.disabled = false;
     });
     $("#mt-fn-rs", p)?.addEventListener("click", async () => {
-      if (!confirm("Reiniciar o servidor agora?\n\nAs câmeras e as estações reconectam sozinhas em instantes.")) return;
+      if (!await ask("Reiniciar o servidor agora?\n\nAs câmeras e as estações reconectam sozinhas em instantes.")) return;
       try { const r = await api("/api/atualizacao/reiniciar", { method: "POST" }); toast(r.mensagem); } catch (err) { showError(err); }
     });
     p.addEventListener("click", async (e) => {
@@ -193,7 +193,7 @@ routes["manutencao"] = async () => {
         if (b.dataset.aut) { await api(`/api/ia-rede/pedidos/${encodeURIComponent(b.dataset.aut)}/autorizar`, { method: "POST" }); toast("Servidor autorizado a usar a IA deste"); }
         else if (b.dataset.rec) { await api(`/api/ia-rede/pedidos/${encodeURIComponent(b.dataset.rec)}`, { method: "DELETE" }); toast("Pedido recusado"); }
         else {
-          if (!confirm("Revogar o acesso deste servidor à IA?\n\nEle para de ser atendido na hora (as câmeras dele ficam sem análises).")) return;
+          if (!await ask("Revogar o acesso deste servidor à IA?\n\nEle para de ser atendido na hora (as câmeras dele ficam sem análises).")) return;
           await api(`/api/ia-rede/autorizados/${encodeURIComponent(b.dataset.rev)}`, { method: "DELETE" }); toast("Acesso revogado");
         }
       } catch (err) { showError(err); }
@@ -238,7 +238,7 @@ routes["manutencao"] = async () => {
     p.addEventListener("click", async (e) => {
       const ap = e.target.closest("[data-apply]"), dr = e.target.closest("[data-drop]");
       try {
-        if (ap && confirm("Aplicar esta atualização?\n\nSerá feito um backup antes. Depois é preciso reiniciar o servidor (as câmeras ficam alguns segundos sem gravar).")) {
+        if (ap && await ask("Aplicar esta atualização?\n\nSerá feito um backup antes. Depois é preciso reiniciar o servidor (as câmeras ficam alguns segundos sem gravar).")) {
           const r = await api(`/api/atualizacao/${ap.dataset.apply}/aplicar`, { method: "POST" });
           toast(`Atualização ${r.versao} aplicada. Reinicie o servidor para concluir.`);
           await loadUpdate();
@@ -246,12 +246,12 @@ routes["manutencao"] = async () => {
       } catch (err) { showError(err); await loadUpdate(); }
     });
     $("#mt-rb", p).addEventListener("click", async () => {
-      if (!confirm("Voltar os arquivos da versão anterior? Depois é preciso reiniciar o servidor.")) return;
+      if (!await ask("Voltar os arquivos da versão anterior? Depois é preciso reiniciar o servidor.")) return;
       try { await api("/api/atualizacao/reverter", { method: "POST" }); toast("Versão anterior restaurada. Reinicie o servidor."); } catch (err) { showError(err); }
       await loadUpdate();
     });
     $("#mt-rs", p).addEventListener("click", async () => {
-      if (!confirm("Reiniciar o servidor agora? Todas as estações perdem a conexão por alguns segundos e reconectam sozinhas.")) return;
+      if (!await ask("Reiniciar o servidor agora? Todas as estações perdem a conexão por alguns segundos e reconectam sozinhas.")) return;
       try { const r = await api("/api/atualizacao/reiniciar", { method: "POST" }); toast(r.mensagem); } catch (err) { showError(err); }
     });
   };

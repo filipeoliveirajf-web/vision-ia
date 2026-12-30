@@ -8,6 +8,11 @@ O operador cria os próprios mosaicos e registrar o servidor na Central ficou ma
   completa. Agora o operador também o tem, na barra embaixo das câmeras; cada um vê só os mosaicos que criou.
 - **Montar o mosaico sem trocar câmera.** Depois de arrastar uma câmera, o duplo clique na próxima vai para o quadro vazio
   seguinte, em vez de substituir a que acabou de ser colocada.
+- **Linha do tempo só pelo botão.** Passar o mouse sobre a câmera não abre mais a linha do tempo: ela abre e fecha no
+  botão *Linha do tempo* do quadro.
+- **Confirmações com a cara do programa.** As perguntas (nome do mosaico, excluir, reiniciar e as demais, no Servidor e
+  na Central) deixam de usar a caixa branca do navegador, que mostrava o endereço do servidor. Escolhas como a lista de
+  uma placa viram uma caixa de opções, sem digitar.
 - **Registro na Central pelo IP.** O código de registro leva também o IP da Central. Se o servidor não encontra o nome do
   computador dela na rede, usa o IP, no registro e depois. Vale para códigos gerados por uma Central 2.0.8.
 - **Erros do registro em português claro.** Em vez de *getaddrinfo failed*, a tela diz o que conferir e o que digitar.

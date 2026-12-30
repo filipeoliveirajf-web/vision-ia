@@ -63,7 +63,7 @@ routes["marcadores"] = async () => {
       if (state.viewerApi) { openModule("visualizacao"); await state.viewerApi.openMarker(m); }
       else openModule("visualizacao", new URLSearchParams({ marker: m.id }));
     } else if (a === "del") {
-      if (!confirm(`Excluir o marcador "${m.title}"?`)) return;
+      if (!await ask(`Excluir o marcador "${m.title}"?`)) return;
       try { await api(`/api/markers/${m.id}`, { method: "DELETE" }); toast("Marcador excluído"); await load(); } catch (e) { showError(e); }
     } else if (a === "edit") {
       const body = openModal(`<h3>Editar marcador</h3>

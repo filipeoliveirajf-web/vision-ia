@@ -229,15 +229,16 @@ function showEvent(ev) {
     location.hash = `#/gravacoes?camera=${ev.camera_id}&date=${dayStr(d)}&ts=${ev.ts - 10}`;
   });
   $("#ev-enroll", body)?.addEventListener("click", async () => {
-    const name = prompt("Nome da pessoa:");
+    const name = await askText("Nome da pessoa:");
     if (!name) return;
-    const list = confirm("Marcar como BLOQUEADA? (OK = bloqueada, Cancelar = conhecida)") ? "bloqueado" : "conhecido";
+    const list = await askText("Lista desta pessoa", "conhecido", [["conhecido", "Conhecida"], ["bloqueado", "Bloqueada"]]);
+    if (!list) return;
     const fd = new FormData(); fd.append("name", name); fd.append("list", list);
     try { await api(`/api/persons/from-event/${ev.id}`, { method: "POST", body: fd }); toast("Pessoa cadastrada"); closeModal(); }
     catch (e) { showError(e); }
   });
   $("#ev-plate", body)?.addEventListener("click", async () => {
-    const list = prompt("Lista (permitida, bloqueada ou monitorada):", "permitida");
+    const list = await askText("Lista desta placa", "permitida", [["permitida", "Permitida"], ["bloqueada", "Bloqueada"], ["monitorada", "Monitorada"]]);
     if (!list) return;
     try { await api("/api/plates", { method: "POST", body: { plate: ev.data.plate, list } }); toast("Placa cadastrada"); closeModal(); }
     catch (e) { showError(e); }

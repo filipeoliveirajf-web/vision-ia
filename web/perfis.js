@@ -87,7 +87,7 @@ function perfisPanel(info, reload) {
       e.preventDefault();
       const f = e.target;
       const payload = { name: f.name.value.trim(), description: f.description.value.trim(), perms: [...checked].sort(), base: f.base?.value || null, interface: f.simples.checked ? "simples" : "" };
-      if (!payload.perms.length && !confirm("Este perfil não terá nenhuma permissão. Salvar assim mesmo?")) return;
+      if (!payload.perms.length && !await ask("Este perfil não terá nenhuma permissão. Salvar assim mesmo?")) return;
       try {
         if (role) await api(`/api/roles/${encodeURIComponent(role.id)}`, { method: "PUT", body: payload });
         else await api("/api/roles", { method: "POST", body: payload });
@@ -105,7 +105,7 @@ function perfisPanel(info, reload) {
       try { const n = await api(`/api/roles/${encodeURIComponent(role.id)}/duplicate`, { method: "POST" }); toast(`Criado: ${n.name}`); reload(); } catch (err) { showError(err); }
     });
     $("[data-act=del]", row)?.addEventListener("click", async () => {
-      if (!confirm(`Excluir o perfil "${role.name}"?`)) return;
+      if (!await ask(`Excluir o perfil "${role.name}"?`)) return;
       try { await api(`/api/roles/${encodeURIComponent(role.id)}`, { method: "DELETE" }); toast("Perfil excluído"); reload(); } catch (err) { showError(err); }
     });
   });

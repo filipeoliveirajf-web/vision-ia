@@ -999,3 +999,11 @@ form details.tech, .card details.tech { border-top: 1px solid var(--border); pad
 .pn-kv { min-width: 0; } .pn-kv b { font-size: 28px; } .pn-kv span { display: block; line-height: 1.3; }
 @media (min-width: 1200px) { #sk { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
 .page-stack { display: grid; gap: 14px; }
+
+/* Confirmações e perguntas (web/dialogo.js) */
+.dlg { width: min(460px, calc(100vw - 32px)); padding: 20px; color: var(--text); box-shadow: var(--shadow); margin: auto; }
+.dlg::backdrop { background: rgba(3, 7, 14, .6); }
+.dlg h3 { margin: 0 0 10px; font-size: 16px; line-height: 1.4; overflow-wrap: anywhere; }
+.dlg p { margin: 0 0 10px; color: var(--muted); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.dlg input, .dlg select { width: 100%; margin: 4px 0 0; }
+.dlg-bar { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 18px; }

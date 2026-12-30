@@ -407,7 +407,7 @@ async function telaInstalacoes() {
             await api(`/api/instalacoes/${i.uid}`, { method: 'PUT', body: d }); fecharModal(); aviso('Instalação alterada'); navegar();
           })) }, 'Alterar'),
           h('button', { class: 'danger', onclick: async () => {
-            if (!confirm(`Remover a instalação “${i.nome}”?`)) return;
+            if (!await ask(`Remover a instalação “${i.nome}”?`)) return;
             try { await api(`/api/instalacoes/${i.uid}`, { method: 'DELETE' }); aviso('Instalação removida'); navegar(); } catch (e) { aviso(e.message, 'alta'); }
           } }, 'Remover'))))))))
       : h('p', { class: 'empty' }, 'Nenhuma instalação. Uma instalação é um local (empresa, filial, prédio) com um ou mais servidores Vision IA.')));
@@ -467,11 +467,11 @@ async function telaServidor(uid) {
         } }, 'Mover'), h('button', { onclick: fecharModal }, 'Cancelar'))));
     } }, 'Mover'),
     eAdmin() && !s.revogado && h('button', { class: 'danger', onclick: async () => {
-      if (!confirm('Revogar o certificado deste servidor? Ele desconecta na hora e só volta com um novo código de registro. O monitoramento local continua funcionando.')) return;
+      if (!await ask('Revogar o certificado deste servidor? Ele desconecta na hora e só volta com um novo código de registro. O monitoramento local continua funcionando.')) return;
       try { await api(`/api/servidores/${uid}/revogar`, { method: 'POST' }); aviso('Certificado revogado'); navegar(); } catch (e) { aviso(e.message, 'alta'); }
     } }, 'Revogar certificado'),
     eAdmin() && s.revogado && h('button', { class: 'danger', onclick: async () => {
-      if (!confirm('Remover o servidor e todo o histórico de métricas dele da Central?')) return;
+      if (!await ask('Remover o servidor e todo o histórico de métricas dele da Central?')) return;
       try { await api(`/api/servidores/${uid}`, { method: 'DELETE' }); aviso('Servidor removido'); location.hash = '#/servidores'; } catch (e) { aviso(e.message, 'alta'); }
     } }, 'Remover da Central'));
   const dl = pares => h('dl', { class: 'vc-def' }, pares.filter(Boolean).flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v === '' || v === null || v === undefined ? '—' : v)]));
@@ -1004,7 +1004,7 @@ async function telaUsuarios() {
   const duasEtapas = u => u.mfa_ativo ? h('span', { class: 'badge ok' }, 'ativa')
     : exige(u.papel) ? h('span', { class: 'badge warn', title: 'Cadastra no próximo acesso' }, 'pendente') : h('span', { class: 'muted' }, 'não exigida');
   const zerar = async u => {
-    if (!confirm(`Zerar a verificação em duas etapas de ${u.usuario}? As sessões dele caem e ele cadastra o celular de novo no próximo acesso.`)) return;
+    if (!await ask(`Zerar a verificação em duas etapas de ${u.usuario}? As sessões dele caem e ele cadastra o celular de novo no próximo acesso.`)) return;
     try { await api(`/api/usuarios/${u.id}/mfa/zerar`, { method: 'POST' }); fecharModal(); aviso('Verificação zerada'); navegar(); } catch (err) { aviso(err.message, 'danger'); }
   };
   const nomeInst = new Map(insts.map(i => [i.uid, i.nome]));
@@ -1379,7 +1379,7 @@ async function telaAtualizacoes() {
         usar.onclick = () => implantar(p, s.servidores);
         const apagar = h('button', { class: 'vc-mini' }, 'Apagar');
         apagar.onclick = async () => {
-          if (!confirm(`Apagar o pacote da versão ${p.versao} da Central?`)) return;
+          if (!await ask(`Apagar o pacote da versão ${p.versao} da Central?`)) return;
           try { await api(`/api/atualizacoes/pacotes/${p.id}`, { method: 'DELETE' }); aviso('Pacote apagado'); navegar(); }
           catch (err) { aviso(err.message, 'danger'); }
         };
@@ -1390,7 +1390,7 @@ async function telaAtualizacoes() {
     : h('p', { class: 'empty' }, 'Nenhum pacote enviado ainda.');
 
   const acao = async (i, qual, texto) => {
-    if (!confirm(texto)) return;
+    if (!await ask(texto)) return;
     try { const r = await api(`/api/atualizacoes/implantacoes/${i.id}/${qual}`, { method: 'POST' });
       aviso(qual === 'reverter' ? `Reversão mandada a ${r.servidores} servidor${r.servidores === 1 ? '' : 'es'}` : 'Atualização cancelada'); }
     catch (err) { aviso(err.message, 'danger'); }
@@ -1605,7 +1605,7 @@ async function telaLicenciamento() {
               try { const r = await api(`/api/licenca/cotas/${s.uid}/reenviar`, { method: 'POST' }); aviso(`Cota nº ${r.seq} enviada`); navegar(); } catch (e) { aviso(e.message, 'alta'); }
             } }, 'Reenviar'),
             s.limites && h('button', { class: 'vc-mini', onclick: async () => {
-              if (!confirm(`Tirar a cota de ${s.nome}? Ele volta a usar a licença própria (ou a avaliação).`)) return;
+              if (!await ask(`Tirar a cota de ${s.nome}? Ele volta a usar a licença própria (ou a avaliação).`)) return;
               try { await api(`/api/licenca/cotas/${s.uid}`, { method: 'DELETE' }); aviso('Cota removida'); navegar(); } catch (e) { aviso(e.message, 'alta'); }
             } }, 'Remover'))))))))
         : h('p', { class: 'empty' }, 'Nenhum servidor registrado na Central.')));

@@ -70,7 +70,7 @@ routes["placas"] = async (params) => {
         location.hash = `#/gravacoes?camera=${cam}&date=${r.day}&ts=${Math.floor(r.last_ts) - 10}`;
       });
       $(".add", tr)?.addEventListener("click", async () => {
-        const list = prompt(`Lista para ${r.plate} (permitida, bloqueada ou monitorada):`, "permitida");
+        const list = await askText(`Lista da placa ${r.plate}`, "permitida", [["permitida", "Permitida"], ["bloqueada", "Bloqueada"], ["monitorada", "Monitorada"]]);
         if (!list) return;
         try { await api("/api/plates", { method: "POST", body: { plate: r.plate, list } }); toast("Placa cadastrada"); search(); } catch (e) { showError(e); }
       });

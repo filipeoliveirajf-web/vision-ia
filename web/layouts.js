@@ -114,7 +114,7 @@ function openLayoutDesigner(onSaved) {
       const L = LAYOUTS[k];
       const it = h(`<div class="ld-item"><span class="lay-btn">${layoutIcon(k)}</span><span>${esc(L.name)} <small class="muted">(${L.t.length} câmeras)</small></span><button class="danger">Excluir</button></div>`);
       $("button", it).addEventListener("click", async () => {
-        if (!confirm(`Excluir o mosaico "${L.name}"?`)) return;
+        if (!await ask(`Excluir o mosaico "${L.name}"?`)) return;
         await api(`/api/layouts/${L.id}`, { method: "DELETE" }).catch(showError);
         renderList();
         onSaved?.(null);
