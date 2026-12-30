@@ -348,6 +348,15 @@ jobs:
 
           # Vídeo de teste gerado com o FFmpeg instalado
           $ff = 'C:\Program Files\Vision IA\ffmpeg\ffmpeg.exe'
+          # Nome mostrado no Gerenciador de Tarefas (installer/nome_no_windows.py), lido pelo próprio Windows
+          foreach ($p in @(@('ffmpeg', "Vision IA $([char]0x2013) V$([char]0xED)deo"), @('ffprobe', "Vision IA $([char]0x2013) Verifica$([char]0xE7)$([char]0xE3)o de v$([char]0xED)deo"))) {
+            $exe = "C:\Program Files\Vision IA\ffmpeg\$($p[0]).exe"
+            $d = (Get-Item $exe).VersionInfo.FileDescription
+            if ($d -cne $p[1]) { throw "$($p[0]).exe aparece como '$d'" }
+            & $exe -hide_banner -version | Select-Object -First 1 | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "$($p[0]).exe não abriu" }
+          }
+          Write-Host 'OK: nome do FFmpeg no Gerenciador de Tarefas'
           $video = 'C:\teste.mp4'
           & $ff -hide_banner -loglevel error -f lavfi -i 'testsrc=size=640x360:rate=10' -t 60 -c:v mpeg4 -q:v 5 $video
           $cam = Invoke-RestMethod "$base/api/cameras" -Method Post -WebSession $s -ContentType 'application/json' `

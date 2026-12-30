@@ -17,7 +17,9 @@ Os textos completos estão na pasta "licencas" da instalação.
 - FFmpeg, build LGPL de github.com/BtbN/FFmpeg-Builds (GNU LGPL 2.1 ou posterior).
   O código-fonte do FFmpeg está disponível em https://ffmpeg.org e no repositório do build.
   Alteração feita aqui: nas DLLs, a importação da função SetThreadDescription (nome de thread, só para
-  depuração) foi trocada por GetCurrentThreadId, para abrir no Windows 8.1, Server 2012 R2 e Server 2016
+  depuração) foi trocada por GetCurrentThreadId, para abrir no Windows 8.1, Server 2012 R2 e Server 2016. Em
+  ffmpeg.exe e ffprobe.exe foram acrescentadas a descrição e as informações de versão do Windows (nome exibido no
+  Gerenciador de Tarefas); o código dos programas não mudou
   (script installer/windows_antigo.py do Vision IA).
 - ONNX Runtime e DirectML (Microsoft; licença MIT e licença do DirectML)
 - Runtime do Microsoft Visual C++ (licença de redistribuição da Microsoft)

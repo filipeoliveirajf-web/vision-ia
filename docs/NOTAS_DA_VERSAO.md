@@ -1,5 +1,13 @@
 # Notas da versão
 
+## 2.0.12 — dezembro de 2026
+
+Atualiza por cima da versão instalada, mantendo câmeras, gravações e usuários.
+
+- **Nome no Gerenciador de Tarefas.** Os processos que recebem e gravam o vídeo das câmeras aparecem como **Vision IA –
+  Vídeo**, em vez de *ffmpeg.exe*. São vários de propósito: cada câmera tem o seu, e o problema de uma não para as outras.
+  Não os finalize por ali. Na aba *Detalhes* o arquivo continua se chamando `ffmpeg.exe`.
+
 ## 2.0.11 — dezembro de 2026
 
 Atualiza por cima da versão instalada, mantendo câmeras, gravações e usuários.

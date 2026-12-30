@@ -70,7 +70,9 @@ de preferência do tipo EV), a montagem assina:
 - os programas do Vision IA: Cliente, Serviço do Windows e Gerador de Licenças;
 - os instaladores e o desinstalador de cada um.
 
-Os programas de terceiros (Python, FFmpeg) vão como vieram.
+Os programas de terceiros (Python, FFmpeg) não são assinados por nós. No FFmpeg, a montagem só troca uma importação das
+DLLs (`installer/windows_antigo.py`) e acrescenta o nome mostrado no Gerenciador de Tarefas
+(`installer/nome_no_windows.py`).
 
 ```bash
 export VMS_ASSINATURA_PFX=/caminho/certificado.pfx VMS_ASSINATURA_SENHA='...'

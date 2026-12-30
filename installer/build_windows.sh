@@ -58,6 +58,9 @@ mkdir -p "$STAGE/ffmpeg"
 cp "$CACHE"/ffmpeg/*/bin/ffmpeg.exe "$CACHE"/ffmpeg/*/bin/ffprobe.exe "$CACHE"/ffmpeg/*/bin/*.dll "$STAGE/ffmpeg/"
 # Este FFmpeg pede uma função que falta no Windows 8.1, no Server 2012 R2 e no Server 2016 (ver o script)
 "$ROOT/.venv/bin/python" installer/windows_antigo.py corrigir "$STAGE/ffmpeg"
+# Nome no Gerenciador de Tarefas: sem isto a lista mostra só "ffmpeg.exe", um por câmera
+"$ROOT/.venv/bin/python" installer/nome_no_windows.py "$STAGE/ffmpeg/ffmpeg.exe" "Vision IA – Vídeo" "$FFMPEG_VERSION"
+"$ROOT/.venv/bin/python" installer/nome_no_windows.py "$STAGE/ffmpeg/ffprobe.exe" "Vision IA – Verificação de vídeo" "$FFMPEG_VERSION"
 cp "$CACHE"/ffmpeg/*/LICENSE.txt "$STAGE/ffmpeg/LICENSE.txt" 2>/dev/null || true
 
 # 4) Programa, interface e modelos de IA
