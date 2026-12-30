@@ -16,11 +16,13 @@
 from __future__ import annotations
 
 import base64
+import ipaddress
 import json
 import logging
 import os
 import queue
 import random
+import socket
 import ssl
 import threading
 import time
@@ -112,6 +114,39 @@ def _gravar(path, data: bytes, secreto: bool = False) -> None:
     tmp.replace(path)
 
 
+class CentralInacessivel(ErroAgente):
+    """Não deu para chegar à Central por este endereço (outro endereço pode servir)."""
+
+
+def _ips(valor) -> list[str]:
+    ips = []
+    for x in valor if isinstance(valor, list) else []:
+        try:
+            ips.append(str(ipaddress.ip_address(str(x))))
+        except ValueError:
+            pass
+    return ips[:4]
+
+
+def _escutando(host: str, porta: int, espera: float = 3) -> bool:
+    try:
+        with socket.create_connection((host.strip("[]"), porta), timeout=espera):
+            return True
+    except OSError:
+        return False
+
+
+def host_central(e: dict, porta: int) -> str:
+    """Endereço da Central que responde agora: o do registro ou, sem resposta, um dos IPs que vieram no código.
+    A identidade é conferida pelo certificado, então um endereço errado nunca passa por Central."""
+    reserva = [h for h in e.get("reserva") or [] if h != e["host"]]
+    if reserva and not _escutando(e["host"], porta):
+        for h in reserva:
+            if _escutando(h, porta):
+                return h
+    return e["host"]
+
+
 # ------------------------------------------------------------------ código de registro
 def decodificar(codigo: str) -> dict:
     codigo = (codigo or "").strip().replace("\n", "").replace("\r", "").replace(" ", "")
@@ -121,7 +156,7 @@ def decodificar(codigo: str) -> dict:
     try:
         dados = json.loads(base64.urlsafe_b64decode(corpo + "=" * (-len(corpo) % 4)))
         dados = {"h": str(dados["h"]), "w": int(dados["w"]), "g": int(dados["g"]), "t": str(dados["t"]),
-                 "f": str(dados["f"]).lower()}
+                 "f": str(dados["f"]).lower(), "i": _ips(dados.get("i"))}
     except (ValueError, KeyError, TypeError):
         raise ErroAgente("Código de registro incompleto ou corrompido") from None
     if len(dados["f"]) != 64:
@@ -132,6 +167,21 @@ def decodificar(codigo: str) -> dict:
 def _url(host: str, porta: int, caminho: str) -> str:
     h = f"[{host}]" if ":" in host and not host.startswith("[") else host
     return f"https://{h}:{porta}{caminho}"
+
+
+def _motivo(e: BaseException, host: str, porta: int) -> str:
+    """O que fazer, em vez da mensagem técnica do sistema."""
+    causa = getattr(e, "reason", e)
+    if isinstance(causa, socket.gaierror):
+        return (f"Este servidor não encontrou o computador \"{host}\" na rede. Digite o IP da Central no campo "
+                "Endereço da Central e registre de novo com o mesmo código.")
+    if isinstance(causa, ConnectionRefusedError):
+        return (f"O computador {host} respondeu, mas a Central não está atendendo na porta {porta}. Confira se o IP é o "
+                "da Central e se o serviço Vision IA Central está em execução.")
+    if isinstance(causa, OSError):
+        return (f"A Central não respondeu em {host}:{porta}. Confira se o IP é o da Central, se ela está ligada, se os "
+                f"dois computadores estão na mesma rede e se o firewall dela libera a porta {porta}.")
+    return f"A resposta de {host}:{porta} não é de uma Central Vision IA. Confira o endereço."
 
 
 def _baixar_ac(host: str, porta: int, impressao: str) -> bytes:
@@ -148,7 +198,8 @@ def _baixar_ac(host: str, porta: int, impressao: str) -> bytes:
             pem = r.read(20000)
         cert = x509.load_pem_x509_certificate(pem)
     except (OSError, ValueError) as e:
-        raise ErroAgente(f"Não foi possível falar com a Central em {host}:{porta} ({e})") from None
+        log.warning("Central em %s:%d inacessível: %s", host, porta, e)
+        raise CentralInacessivel(_motivo(e, host, porta)) from None
     fp = hashlib.sha256(cert.public_bytes(serialization.Encoding.DER)).hexdigest()
     if fp != impressao:
         raise ErroAgente("A Central que respondeu não é a do código de registro (impressão digital diferente). "
@@ -176,7 +227,23 @@ def registrar(codigo: str, endereco: str | None = None) -> dict:
     host = (endereco or "").strip() or d["h"]
     if any(c in host for c in " /\\?#@"):
         raise ErroAgente("Endereço da Central inválido: use só o nome ou o IP")
-    ac_pem = _baixar_ac(host, d["w"], d["f"])
+    try:
+        ac_pem = _baixar_ac(host, d["w"], d["f"])
+    except CentralInacessivel:
+        if (endereco or "").strip():
+            raise          # o administrador escolheu o endereço: não troca por outro
+        for ip in d["i"]:
+            if ip == host or not _escutando(ip, d["w"]):
+                continue
+            try:
+                ac_pem = _baixar_ac(ip, d["w"], d["f"])
+            except ErroAgente:   # outro computador com o mesmo IP nesta rede: a impressão digital não bate
+                continue
+            log.info("Central não encontrada em %s; usando o IP %s do código", host, ip)
+            host = ip
+            break
+        else:
+            raise
     uid = _uid()
     chave = ec.generate_private_key(ec.SECP256R1())
     csr = (x509.CertificateSigningRequestBuilder()
@@ -205,7 +272,7 @@ def registrar(codigo: str, endereco: str | None = None) -> dict:
                                        serialization.NoEncryption()), secreto=True)
     _gravar(CERT, resp["certificado_pem"].encode())
     _gravar(AC, resp["ac_pem"].encode())
-    _gravar(ESTADO, json.dumps({"host": host, "porta_web": d["w"], "porta_grpc": int(resp.get("porta_grpc") or d["g"]),
+    _gravar(ESTADO, json.dumps({"host": host, "reserva": [h for h in [d["h"], *d["i"]] if h != host], "porta_web": d["w"], "porta_grpc": int(resp.get("porta_grpc") or d["g"]),
                                 "instalacao_uid": resp["instalacao_uid"], "instalacao_nome": resp["instalacao_nome"],
                                 "central_nome": resp.get("central_nome", ""), "registrado_em": time.time()},
                                ensure_ascii=False).encode())
@@ -422,7 +489,7 @@ def _canal_uma_vez(stop: threading.Event) -> None:
     e = estado() or {}
     creds = grpc.ssl_channel_credentials(root_certificates=AC.read_bytes(), private_key=CHAVE.read_bytes(),
                                          certificate_chain=CERT.read_bytes())
-    host = e["host"]
+    host = host_central(e, int(e["porta_grpc"]))
     alvo = f"[{host}]:{e['porta_grpc']}" if ":" in host and not host.startswith("[") else f"{host}:{e['porta_grpc']}"
     canal = grpc.secure_channel(alvo, creds, options=[
         ("grpc.ssl_target_name_override", NOME_CENTRAL), ("grpc.keepalive_time_ms", 30000),

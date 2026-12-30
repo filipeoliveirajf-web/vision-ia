@@ -124,6 +124,9 @@ class Central:
                             "VALUES (%s, %s, %s, %s)", (_hash(token), instalacao_uid, expira, usuario))
         dados = {"h": self.endereco_publico(), "w": config.PORTA_WEB, "g": config.PORTA_GRPC,
                  "t": token, "f": self.ac.ac_impressao}
+        ips = [ip for ip in config.enderecos_locais() if ip != dados["h"]]
+        if ips:
+            dados["i"] = ips   # reserva para quando o nome não é encontrado (servidores até a 2.0.7 ignoram)
         codigo = PREFIXO_CODIGO + base64.urlsafe_b64encode(json.dumps(dados, separators=(",", ":")).encode()).decode().rstrip("=")
         self.operacao(usuario, "código de registro criado", str(inst["nome"]), {"expira": expira.isoformat()})
         return {"codigo": codigo, "expira": expira.timestamp(), "instalacao": inst["nome"]}

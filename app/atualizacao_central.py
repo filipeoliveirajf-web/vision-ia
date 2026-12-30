@@ -47,7 +47,7 @@ def _baixar(dados: dict) -> bytes:
     tamanho = int(dados.get("tamanho") or 0)
     if not 0 < tamanho <= atualizacao.MAX_PACKAGE:
         raise ErroAtualizacao("tamanho do pacote inválido")
-    req = urllib.request.Request(agente._url(e["host"], int(e["porta_web"]), caminho),
+    req = urllib.request.Request(agente._url(agente.host_central(e, int(e["porta_web"])), int(e["porta_web"]), caminho),
                                  headers={"X-Pacote-Token": str(dados.get("token") or "")})
     h = hashlib.sha256()
     partes = []

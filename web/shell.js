@@ -841,8 +841,9 @@ routes["visualizacao"] = async (params) => {
   }
   $("#tree-q", el).addEventListener("input", renderTree);
 
-  function placeCam(id) {
+  function placeCam(id, at = v.sel) {
     const L = LAYOUTS[v.layout];
+    v.sel = at;
     v.cells[v.sel] = id;
     // próximo quadro vazio vira o selecionado
     for (let i = 1; i <= L.t.length; i++) {
@@ -964,7 +965,7 @@ routes["visualizacao"] = async (params) => {
         tile.classList.remove("drop");
         const camId = e.dataTransfer.getData("text/vision-cam");
         const from = e.dataTransfer.getData("text/vision-tile");
-        if (camId) { v.cells[idx] = +camId; v.sel = idx; }
+        if (camId) { placeCam(+camId, idx); return; }   // o próximo clique duplo não troca a câmera recém-colocada
         else if (from !== "" && +from !== idx) {
           [v.cells[idx], v.cells[+from]] = [v.cells[+from] ?? null, v.cells[idx] ?? null];
           [tls[idx], tls[+from]] = [tls[+from], tls[idx]];
@@ -1026,13 +1027,15 @@ routes["visualizacao"] = async (params) => {
       b.addEventListener("click", () => { v.layout = k; v.max = null; if (v.sel >= LAYOUTS[k].t.length) v.sel = 0; save(); renderGrid(); });
       bar.append(b);
     }
-    const design = h(`<button class="lay-btn" title="Desenhar meu mosaico" aria-label="Desenhar meu mosaico">+</button>`);
+    // Para o operador o botão leva o nome escrito: um "+" sozinho entre os formatos passa despercebido
+    const design = simple ? h(`<button title="Desenhar meu mosaico">Criar mosaico</button>`)
+      : h(`<button class="lay-btn" title="Desenhar meu mosaico" aria-label="Desenhar meu mosaico">+</button>`);
     design.addEventListener("click", () => openLayoutDesigner((key) => {
       if (key) { v.layout = key; v.max = null; v.sel = 0; save(); }
       else if (!LAYOUTS[v.layout]) { v.layout = "4"; save(); }
       renderGrid();
     }));
-    if (!simple) bar.append(design);
+    bar.append(design);
     bar.append(h(`<span class="sep"></span>`));
     const ov = h(`<label class="inline"><input type="checkbox" ${v.overlay ? "checked" : ""}> Mostrar analíticos</label>`);
     $("input", ov).addEventListener("change", (e) => { v.overlay = e.target.checked; save(); renderGrid(); });

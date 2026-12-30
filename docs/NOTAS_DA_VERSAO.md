@@ -1,5 +1,17 @@
 # Notas da versão
 
+## 2.0.8 — dezembro de 2026
+
+O operador cria os próprios mosaicos e registrar o servidor na Central ficou mais fácil. Atualiza por cima da versão instalada; o banco de dados não muda.
+
+- **Criar mosaico na interface simples.** O botão que desenha um formato próprio de mosaico só aparecia na interface
+  completa. Agora o operador também o tem, na barra embaixo das câmeras; cada um vê só os mosaicos que criou.
+- **Montar o mosaico sem trocar câmera.** Depois de arrastar uma câmera, o duplo clique na próxima vai para o quadro vazio
+  seguinte, em vez de substituir a que acabou de ser colocada.
+- **Registro na Central pelo IP.** O código de registro leva também o IP da Central. Se o servidor não encontra o nome do
+  computador dela na rede, usa o IP, no registro e depois. Vale para códigos gerados por uma Central 2.0.8.
+- **Erros do registro em português claro.** Em vez de *getaddrinfo failed*, a tela diz o que conferir e o que digitar.
+
 ## 2.0.7 — dezembro de 2026
 
 Desinstalar ficou mais fácil. Atualiza por cima da versão instalada; o banco de dados não muda.

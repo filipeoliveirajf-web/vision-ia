@@ -9,7 +9,7 @@ import os
 import socket
 from pathlib import Path
 
-VERSAO = "2.0.7"
+VERSAO = "2.0.8"
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -75,6 +75,23 @@ PORTA_GRPC = _int("VISIONIA_CENTRAL_PORTA_GRPC", 37501)  # canal dos servidores 
 MAX_SERVIDORES = max(8, _int("VISIONIA_CENTRAL_MAX_SERVIDORES", 256))
 OUVIR = valor("VISIONIA_CENTRAL_OUVIR", "0.0.0.0")
 # Endereço pelo qual os servidores chegam à Central (vai no código de registro); pode ser trocado na interface
+def enderecos_locais() -> list[str]:
+    """IPs (v4) deste computador, o da rede principal primeiro. Vão no código de registro: o servidor os usa quando
+    o nome da Central não é encontrado na rede dele. Sem os de uso interno (127.x, 169.254.x)."""
+    ips: list[str] = []
+    try:   # não envia nada: só pergunta ao sistema por qual placa sairia
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 9))
+            ips.append(s.getsockname()[0])
+    except OSError:
+        pass
+    try:
+        ips += [a[4][0] for a in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)]
+    except OSError:
+        pass
+    return [ip for ip in dict.fromkeys(ips) if not ip.startswith(("127.", "169.254.", "0."))][:4]
+
+
 ENDERECO_PADRAO = valor("VISIONIA_CENTRAL_ENDERECO") or socket.gethostname()
 SENHA_ADMIN = valor("VISIONIA_CENTRAL_SENHA_ADMIN")
 RETENCAO_METRICAS_DIAS = _int("VISIONIA_CENTRAL_RETENCAO_METRICAS", 90)

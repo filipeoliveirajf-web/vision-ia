@@ -78,6 +78,56 @@ def test_codigo_de_uso_unico_vencido_e_falso(central, instalacao):
         agente.decodificar("qualquer coisa")
 
 
+def _com(cod: str, **troca) -> str:
+    import base64
+    import json
+
+    d = json.loads(base64.urlsafe_b64decode(cod[6:] + "=" * (-len(cod[6:]) % 4)))
+    d.update(troca)
+    return "VIAC1-" + base64.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip("=")
+
+
+def test_nome_da_central_nao_encontrado_usa_o_ip_do_codigo(central, instalacao, app_client, monkeypatch):
+    from app import agente
+    from central import config
+
+    c = central["central"]
+    monkeypatch.setattr(config, "enderecos_locais", lambda: ["192.168.0.50", "127.0.0.1"])
+    monkeypatch.setenv("NO_PROXY", "*")      # um proxy no ambiente responderia no lugar da rede
+    monkeypatch.setenv("no_proxy", "*")
+    cod = c.criar_codigo(instalacao, "teste")["codigo"]
+    assert agente.decodificar(cod)["i"] == ["192.168.0.50"]          # sem repetir o endereço principal (127.0.0.1)
+    assert agente.decodificar(_com(cod, i=["x y", "10.0.0.1"]))["i"] == ["10.0.0.1"]
+    nome = "central-que-nao-existe.invalid"
+    # código sem IP (Central até a 2.0.7): a mensagem diz o que fazer, sem texto técnico, e o código continua valendo
+    with pytest.raises(agente.ErroAgente, match="Digite o IP da Central") as erro:
+        agente.registrar(_com(cod, h=nome, i=[]))
+    assert nome in str(erro.value) and "getaddrinfo" not in str(erro.value) and "Errno" not in str(erro.value)
+    # endereço digitado errado: não troca por outro sem avisar
+    with pytest.raises(agente.ErroAgente, match="não encontrou"):
+        agente.registrar(_com(cod, h=nome, i=["127.0.0.1"]), nome)
+    try:
+        r = agente.registrar(_com(cod, h=nome, i=["127.0.0.1"]))
+        assert r["registrado"] and r["endereco"] == "127.0.0.1"
+        e = agente.estado()
+        assert e["reserva"] == [nome]
+        # depois de registrado: se o endereço em uso para de responder, o canal vai pela reserva
+        assert agente.host_central({**e, "host": nome, "reserva": ["127.0.0.1"]}, e["porta_grpc"]) == "127.0.0.1"
+        assert agente.host_central(e, e["porta_grpc"]) == "127.0.0.1"
+        assert agente.host_central({"host": nome}, e["porta_grpc"]) == nome    # registro antigo, sem reserva
+    finally:
+        agente.desligar()
+
+
+def test_enderecos_locais_da_central(monkeypatch):
+    from central import config
+
+    monkeypatch.setattr(config.socket, "getaddrinfo", lambda *a: [(0, 0, 0, "", (ip, 0)) for ip in
+                        ("127.0.1.1", "169.254.3.4", "10.1.1.1", "10.1.1.1")])
+    ips = config.enderecos_locais()
+    assert "10.1.1.1" in ips and len(ips) == len(set(ips)) and not any(i.startswith(("127.", "169.254.")) for i in ips)
+
+
 # ====================================================================== servidor Vision IA de verdade
 def test_servidor_registra_conecta_e_envia_inventario_e_metricas(central, instalacao, app_client, full_license,
                                                                   monkeypatch):

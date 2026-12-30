@@ -120,7 +120,9 @@ ligado e que os servidores dos outros locais alcancem pela rede (VPN, rede da em
    da senha é pedida no primeiro acesso. Depois, apague o arquivo.
 4. Em *Instalações*, crie a instalação (o local) e gere o **código de registro**. No servidor do local, em
    *Administração › Servidor › Manutenção › Central de Infraestrutura*, cole o código. A conexão sai do servidor até a Central: nada precisa
-   ser aberto no firewall do servidor.
+   ser aberto no firewall do servidor. O código leva o endereço da Central e os IPs dela: se o servidor não encontrar
+   o nome na rede, usa o IP. Se nenhum servir (VPN, roteador), digite o endereço em *Endereço da Central*. Deixe o IP
+   da Central fixo.
 
 | O quê | Onde |
 |---|---|
