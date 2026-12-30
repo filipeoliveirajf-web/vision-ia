@@ -353,8 +353,9 @@ jobs:
             $exe = "C:\Program Files\Vision IA\ffmpeg\$($p[0]).exe"
             $d = (Get-Item $exe).VersionInfo.FileDescription
             if ($d -cne $p[1]) { throw "$($p[0]).exe aparece como '$d'" }
-            & $exe -hide_banner -version | Select-Object -First 1 | Out-Host
-            if ($LASTEXITCODE -ne 0) { throw "$($p[0]).exe não abriu" }
+            $v = & $exe -hide_banner -version      # inteiro: "Select-Object -First 1" direto encerraria o programa no meio
+            if ($LASTEXITCODE -ne 0) { throw "$($p[0]).exe não abriu (código $LASTEXITCODE)" }
+            Write-Host $v[0]
           }
           Write-Host 'OK: nome do FFmpeg no Gerenciador de Tarefas'
           $video = 'C:\teste.mp4'
