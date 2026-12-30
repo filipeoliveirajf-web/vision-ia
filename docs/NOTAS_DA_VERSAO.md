@@ -4,6 +4,10 @@
 
 Atualiza por cima da versão instalada, mantendo câmeras, gravações e usuários.
 
+- **Analíticos na tela: quantos estão no local agora.** O número ao lado de cada pessoa (*#84*) era um código interno e
+  parecia uma contagem; saiu. Cada quadro mostra embaixo **No local agora: 4 pessoas**, que sobe e desce conforme as
+  pessoas entram e saem da imagem, e cada área mostra quantas estão dentro dela. Quem passou só é somado se houver uma
+  **linha de contagem**: ela mostra quantos entraram e saíram hoje. Quem passa rápido é marcado já na primeira análise.
 - **Categorias do cadastro de rosto: Liberado, Suspeito e Bloqueado.** No lugar de Conhecido, VIP e Atenção. *Suspeito* e
   *Bloqueado* geram alerta de prioridade alta. Quem era Conhecido aparece como Liberado e quem estava em Atenção, como
   Bloqueado; confira esses cadastros. Quem era VIP continua assim até alguém trocar.

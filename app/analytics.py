@@ -10,7 +10,7 @@ from datetime import datetime
 import cv2
 import numpy as np
 
-from . import atividade, config, desempenho, events, placas_iguais, stats
+from . import atividade, config, desempenho, events, placas_iguais, presenca, stats
 from .ai.detector import VEHICLES, Detector
 from .ai.tracker import Track, Tracker
 
@@ -171,6 +171,10 @@ def _cut(box, area, margin: int = 3) -> bool:
             or box[2] >= area[2] - margin or box[3] >= area[3] - margin)
 
 
+NAMES = {"pessoa": "Pessoa", "carro": "Carro", "moto": "Moto", "onibus": "Ônibus", "caminhao": "Caminhão",
+         "bicicleta": "Bicicleta"}
+
+
 def _similar(a: str, b: str) -> bool:
     """Leituras da mesma placa que diferem em no máximo um caractere."""
     return len(a) == len(b) and sum(x != y for x, y in zip(a, b)) <= 1
@@ -228,6 +232,8 @@ class CameraAnalytics:
         self.plate_log_t: dict[str, float] = {}
         self.plate_votes: dict[int, dict[str, float]] = defaultdict(dict)
         self.zone_counts: dict[str, int] = {}
+        self.present: dict[str, int] = {}          # quantos há na imagem agora: pessoa, veiculo
+        self._presence = presenca.Presence()
         self.stats = {"last_ms": 0.0, "frames": 0, "detections": 0, "ultima": 0.0}
         self.recent: deque[tuple[float, bool]] = deque(maxlen=400)  # (momento, rodou o detector)
         self.motion_ref: np.ndarray | None = None
@@ -279,7 +285,10 @@ class CameraAnalytics:
         else:
             dets = self.last_dets
         self.recent.append((time.time(), detected, wanted))
-        tracks = [t for t in self.tracker.update(dets, w, h) if t.confirmed]
+        # shown: o que aparece na tela e entra na quantidade. tracks: visto duas vezes, o que gera alertas e registros
+        shown = presenca.visible(self.tracker.update(dets, w, h))
+        tracks = [t for t in shown if t.confirmed]
+        self._count_present(shown)
         overlay: list[dict] = []
 
         try:
@@ -293,7 +302,7 @@ class CameraAnalytics:
         except Exception:  # noqa: BLE001
             log.exception("estatísticas")
         mods = self._licensed()
-        self._zones(frame, tracks, w, h, overlay)
+        self._zones(frame, tracks, w, h, overlay, shown)
         if mods["FLOW"]:
             self._lines(frame, tracks)
         # Imagem parada: placas e rostos dariam o mesmo resultado da última vez
@@ -323,8 +332,8 @@ class CameraAnalytics:
             from .face.pipeline import pipeline as face_pipeline
         self.plate_overlay = [(ts, o) for ts, o in self.plate_overlay if now - ts < 2]
         overlay.extend(o for _, o in self.plate_overlay)
-        for t in tracks:
-            text = t.label
+        for t in shown:
+            text = NAMES.get(t.label, t.label)
             color = (0, 200, 255) if t.label in VEHICLES else (0, 255, 0)
             if t.plate:
                 text += f" {t.plate}"
@@ -333,7 +342,7 @@ class CameraAnalytics:
                 color = fl[1]
             if t.zones_inside:
                 color = (0, 0, 255)
-            overlay.append({"box": t.box.tolist(), "text": f"#{t.id} {text}", "color": color})
+            overlay.append({"box": t.box.tolist(), "text": text, "color": color})
         if face_on:
             overlay.extend(face_pipeline.overlay(self.camera_id))
         self.overlay = overlay
@@ -362,7 +371,22 @@ class CameraAnalytics:
         return sum(items) / len(items) if items else 1.0
 
     # ------------------------------------------------------------------ áreas
-    def _zones(self, frame, tracks: list[Track], w, h, overlay):
+    def _count_present(self, shown: list[Track]):
+        classes = set(self.cfg["classes"]) or {"pessoa", *VEHICLES}
+        out = {}
+        for key, labels in (("pessoa", {"pessoa"}), ("veiculo", VEHICLES)):
+            if classes & set(labels):
+                out[key] = self._presence.add(key, sum(t.label in labels for t in shown))
+            else:
+                self._presence.drop(key)
+        self.present = out
+
+    def clear_live(self):
+        """Sem análise (desligada, câmera fora do ar): nada na tela."""
+        self.overlay, self.present, self.zone_counts = [], {}, {}
+        self._presence.clear()
+
+    def _zones(self, frame, tracks: list[Track], w, h, overlay, shown: list[Track] | None = None):
         for z in self.cfg["zones"]:
             pts = np.array(z["points"], np.float32)
             if len(pts) < 3 or not _rule_on(z):
@@ -399,7 +423,10 @@ class CameraAnalytics:
                                   _alert_data(z, {"zone": z["id"], "zone_name": z["name"], "label": t.label,
                                                   "seconds": secs}),
                                   frame, t.box, priority=prio)
-            self.zone_counts[z["id"]] = len(inside)
+            now_in = sum(1 for t in (tracks if shown is None else shown)
+                         if t.label in classes and _passes(z, t) and t.history
+                         and cv2.pointPolygonTest(pts, t.history[-1], False) >= 0)
+            self.zone_counts[z["id"]] = self._presence.add(f"area:{z['id']}", now_in)
             limit = int(z.get("max_objects") or 0)
             if active and limit and len(inside) > limit:
                 if time.time() - self.last_occupancy_alert.get(z["id"], 0) > 60:

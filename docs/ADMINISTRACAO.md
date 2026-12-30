@@ -28,6 +28,10 @@ O menu esconde o que o perfil não pode usar, mas a proteção de verdade são a
 
 Menu **Cercas e analíticos**. Em cima, as categorias: *Cercas virtuais*, *Linhas e contagem* (Vision Flow), *Placas* (Vision LPR), *Rostos* (Vision Face) e *Detecção geral*. À esquerda, as câmeras (busca, filtro ligadas/desligadas e interruptor). No centro, a imagem da câmera (atualiza sozinha enquanto *Ao vivo* está marcado) onde se desenha. À direita, os parâmetros. Embaixo, **Regras ativas** (todas as câmeras) e **Histórico de disparos**.
 
+Na imagem ao vivo, *Mostrar analíticos* traz **No local agora** (quantas pessoas e veículos a câmera vê neste momento), a
+quantidade dentro de cada área e, nas linhas de contagem, quantos entraram e saíram hoje. Sem linha, ninguém é somado na
+tela. Pessoa escondida atrás de outra não é vista pela câmera e não entra no número.
+
 - **Desenhar:** *+ Área* e clique nos cantos (Enter, duplo clique ou clique no primeiro ponto fecha; Backspace ou botão direito desfaz o último ponto; Esc cancela). *+ Linha*: dois cliques. Depois é só **arrastar** os pontos, **arrastar o corpo** para mover, **duplo clique na borda** para criar um ponto e **Alt+clique** num ponto para apagá-lo. Uma câmera pode ter várias áreas e linhas (até 60 regras).
 - **Parâmetros de cada regra:** nome, ativa/desativada, tipo (intrusão, permanência com segundos, lotação com limite; linha com sentido, contar e/ou alertar), tipos de objeto, sensibilidade (confiança mínima própria da regra), horário (inclusive passando da meia-noite) e dias da semana, prioridade do alerta e se aparece pop-up nas estações. Todo disparo é gravado em Eventos com foto.
 - **Duplicar** (na mesma câmera) e **Copiar para outras câmeras** (as coordenadas são relativas à imagem, valem em qualquer resolução; confira o enquadramento). **Exportar/Importar** regras da câmera em arquivo JSON (acrescentar ou substituir); o servidor revalida tudo ao importar.

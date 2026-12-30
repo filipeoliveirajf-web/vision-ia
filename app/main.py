@@ -676,7 +676,11 @@ def _overlay_meta(w) -> dict:
               for o in list(w.analytics.overlay)],
         "z": [{"n": z.get("name", ""), "p": z["points"], "c": counts.get(z["id"], 0)}
               for z in cfg.get("zones", []) if len(z.get("points", [])) >= 3],
-        "l": [{"n": ln.get("name", ""), "a": ln["a"], "b": ln["b"]} for ln in cfg.get("lines", [])],
+        # linha que conta: [entraram, saíram] hoje
+        "l": [{"n": ln.get("name", ""), "a": ln["a"], "b": ln["b"],
+               "c": list(events.line_today(w.id, ln["id"])) if ln.get("count", True) and ln.get("id") else None}
+              for ln in cfg.get("lines", [])],
+        "p": w.analytics.present,   # quantos há na imagem agora
     }
 
 

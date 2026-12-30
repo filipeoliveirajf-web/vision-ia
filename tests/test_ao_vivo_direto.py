@@ -159,7 +159,7 @@ def test_overlay_meta_over_live_ws(admin, file_camera):
                   json={"enabled": True, "fps": 2, "classes": ["pessoa"], "zones": [zone], "lines": [line]})
     assert r.status_code == 200, r.text
     w = manager.get(file_camera)
-    w.analytics.overlay = [{"box": [10, 20, 110, 220], "color": (0, 255, 0), "text": "#1 pessoa"}]
+    w.analytics.overlay = [{"box": [10, 20, 110, 220], "color": (0, 255, 0), "text": "Pessoa"}]
     with admin.websocket_connect("/api/live/ws") as ws:
         ws.send_json({"subs": [{"cam": file_camera, "meta": True}]})
         msg = None
@@ -170,8 +170,9 @@ def test_overlay_meta_over_live_ws(admin, file_camera):
                 break
         assert msg and msg["t"] == "ov" and msg["cam"] == file_camera and msg["on"] is True
         assert msg["z"][0]["n"] == "Portão" and msg["z"][0]["p"] == zone["points"]
-        assert msg["l"][0]["n"] == "Entrada"
-        assert any(b[4] == "#00ff00" and b[5] == "#1 pessoa" for b in msg["b"])
+        assert msg["l"][0]["n"] == "Entrada" and msg["l"][0]["c"] == [0, 0]
+        assert "p" in msg
+        assert any(b[4] == "#00ff00" and b[5] == "Pessoa" for b in msg["b"])
 
 
 def test_miniatura_do_quadro_chave_sem_decodificar(admin, file_camera):

@@ -176,12 +176,38 @@ def record(camera_id: int | None, type_: str, title: str, data: dict | None = No
     return evt
 
 
+_line_lock = threading.Lock()
+_line_totals: dict[tuple[int, str], list] = {}     # (câmera, linha) -> [dia, entradas, saídas]
+
+
+def line_today(camera_id: int, rule_id: str) -> tuple[int, int]:
+    """Entradas e saídas de hoje numa linha de contagem."""
+    with _line_lock:
+        t = _line_row(camera_id, rule_id)
+        return t[1], t[2]
+
+
+def _line_row(camera_id: int, rule_id: str) -> list:
+    today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    t = _line_totals.get((camera_id, rule_id))
+    if t is None or t[0] != today:
+        rows = db.query("SELECT direction, SUM(value) AS n FROM counts WHERE camera_id = ? AND rule_id = ? "
+                        "AND bucket >= ? GROUP BY direction", (camera_id, rule_id, int(today.timestamp())))
+        n = {r["direction"]: r["n"] for r in rows}
+        t = _line_totals[(camera_id, rule_id)] = [today, n.get("entrada", 0), n.get("saida", 0)]
+    return t
+
+
 def add_count(camera_id: int, rule_id: str, label: str, direction: str, n: int = 1):
     bucket = int(time.time() // 60 * 60)
-    db.execute(
-        """INSERT INTO counts (camera_id, rule_id, bucket, label, direction, value) VALUES (?,?,?,?,?,?)
-           ON CONFLICT(camera_id, rule_id, bucket, label, direction) DO UPDATE SET value = value + excluded.value""",
-        (camera_id, rule_id, bucket, label, direction, n),
-    )
+    with _line_lock:
+        t = _line_row(camera_id, rule_id)
+        db.execute(
+            """INSERT INTO counts (camera_id, rule_id, bucket, label, direction, value) VALUES (?,?,?,?,?,?)
+               ON CONFLICT(camera_id, rule_id, bucket, label, direction)
+               DO UPDATE SET value = value + excluded.value""",
+            (camera_id, rule_id, bucket, label, direction, n),
+        )
+        t[1 if direction == "entrada" else 2] += n
     bus.publish({"kind": "count", "camera_id": camera_id, "rule_id": rule_id, "label": label,
                  "direction": direction})

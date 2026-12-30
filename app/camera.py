@@ -6,6 +6,7 @@ import math
 import logging
 import threading
 import time
+import unicodedata
 
 import cv2
 import numpy as np
@@ -23,6 +24,22 @@ OFFLINE_AFTER = 15  # segundos sem imagem para considerar a câmera offline
 LIVE_FPS = 15       # quadros por segundo do vídeo ao vivo (quadros pequenos e mosaicos)
 SUB_RETRY = 300     # depois de cair para o fluxo principal, tenta o extra de novo após esse tempo
 HD_KEEP_AI = 30   # segundos com o fluxo principal aberto depois da última pessoa ou veículo
+
+
+def _ascii(text: str) -> str:
+    """O desenho do OpenCV não tem letras acentuadas."""
+    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+
+
+def presence_text(present: dict[str, int]) -> str:
+    """"No local agora: 4 pessoas, 1 veículo" (veículos só quando há)."""
+    parts = []
+    if "pessoa" in present:
+        parts.append(f"{present['pessoa']} pessoa" + ("" if present["pessoa"] == 1 else "s"))
+    if present.get("veiculo"):
+        parts.append(f"{present['veiculo']} veículo" + ("" if present["veiculo"] == 1 else "s"))
+    return "No local agora: " + ", ".join(parts) if parts else ""
+
 
 
 class CameraWorker:
@@ -357,7 +374,7 @@ class CameraWorker:
         while not self.stop_event.is_set():
             cfg = self.analytics.cfg
             if not cfg.get("enabled"):
-                self.analytics.overlay = []
+                self.analytics.clear_live()
                 distribuidor.remover(self.id)
                 with self._threads_lock:      # analíticos desligados: a thread sai (volta ao ligar)
                     if not self.analytics.cfg.get("enabled"):
@@ -374,6 +391,7 @@ class CameraWorker:
             if frame is None or time.time() - self.frame_ts > 3:
                 # Sem imagem (câmera fora do ar ou conectando): não ocupa parte da capacidade da IA
                 distribuidor.remover(self.id)
+                self.analytics.clear_live()
                 continue
             # Ritmo efetivo: o pedido, ou a parte da capacidade da IA que cabe a esta câmera (app/ai/agenda.py)
             efetivo = distribuidor.informar(self.id, float(cfg.get("fps", 5)), cfg.get("prioridade", "normal"),
@@ -385,7 +403,7 @@ class CameraWorker:
                 self.ai_erro = ""
             except IAIndisponivel as e:
                 # Processo de IA reiniciando: pula as análises por um instante; o vídeo e a gravação seguem
-                self.analytics.overlay = []
+                self.analytics.clear_live()
                 self.ai_erro, self.ai_erro_ts = f"IA indisponível: {e}"[:300], time.time()
                 self.stop_event.wait(1)
             except Exception as e:
@@ -536,13 +554,15 @@ class CameraWorker:
                 img = cv2.addWeighted(layer, 0.15, img, 0.85, 0)
                 cv2.polylines(img, [pts], True, (0, 0, 255), 2)
                 n = self.analytics.zone_counts.get(z["id"], 0)
-                cv2.putText(img, f"{z['name']} ({n})", tuple(pts[0]), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
+                cv2.putText(img, _ascii(f"{z['name']}: {n} agora"), tuple(pts[0]), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
                             (255, 255, 255), 2)
         for ln in cfg.get("lines", []):
             a = (int(ln["a"][0] * w), int(ln["a"][1] * h))
             b = (int(ln["b"][0] * w), int(ln["b"][1] * h))
             cv2.line(img, a, b, (255, 0, 255), 2)
-            cv2.putText(img, ln["name"], a, cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 255), 2)
+            tot = events.line_today(self.id, ln["id"])
+            text = ln["name"] + (f": {tot[0]} entraram, {tot[1]} sairam hoje" if ln.get("count", True) else "")
+            cv2.putText(img, _ascii(text), a, cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 255), 2)
         # As caixas dos analíticos vêm na resolução do fluxo analisado: ajusta à imagem desenhada
         aw, ah = self.resolution if self.resolution[0] else (w, h)
         sx, sy = w / aw, h / ah
@@ -550,7 +570,12 @@ class CameraWorker:
             b = o["box"]
             x1, y1, x2, y2 = int(b[0] * sx), int(b[1] * sy), int(b[2] * sx), int(b[3] * sy)
             cv2.rectangle(img, (x1, y1), (x2, y2), o["color"], 2)
-            cv2.putText(img, o["text"], (x1, max(12, y1 - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, o["color"], 1)
+            cv2.putText(img, _ascii(o["text"]), (x1, max(12, y1 - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, o["color"], 1)
+        present = _ascii(presence_text(self.analytics.present))
+        if present:
+            (tw, th), _ = cv2.getTextSize(present, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 1)
+            cv2.rectangle(img, (6, h - th - 18), (tw + 18, h - 6), (24, 16, 10), -1)
+            cv2.putText(img, present, (12, h - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1, cv2.LINE_AA)
         return img
 
     def status(self) -> dict:
@@ -578,6 +603,7 @@ class CameraWorker:
             # Imagens/s de detector que cabem a esta câmera com a IA no limite (None = sem limite)
             "analytics_quota": distribuidor.cota(self.id) if self.analytics.cfg.get("enabled") else None,
             "zone_counts": self.analytics.zone_counts,
+            "present": self.analytics.present,
             "lpr": self.analytics.lpr_info if self.analytics.cfg["lpr"].get("enabled") else None,
         }
 

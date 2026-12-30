@@ -253,6 +253,7 @@ function fitTile(m) {
   m.classList.toggle("keep", r > 1.7 || r < 1 / 1.7);
 }
 
+const PLAIN_LABELS = new Set(["Pessoa", "Carro", "Moto", "Ônibus", "Caminhão", "Bicicleta"]);
 function drawOverlay(canvas, video, m) {
   const dpr = window.devicePixelRatio || 1;
   const cw = canvas.clientWidth, ch = canvas.clientHeight;
@@ -271,25 +272,45 @@ function drawOverlay(canvas, video, m) {
   g.font = "12px system-ui, sans-serif";
   g.lineWidth = 2;
   const X = (fx) => ox + fx * W, Y = (fy) => oy + fy * H;
-  const label = (text, x, y, color) => { g.fillStyle = color; g.fillText(text, x, Math.max(12, y)); };
+  // texto sobre uma faixa escura, sempre dentro do quadro
+  const label = (text, x, y, color) => {
+    const w = g.measureText(text).width + 8;
+    x = Math.max(ox, Math.min(x, ox + W - w)); y = Math.max(oy + 16, Math.min(y, oy + H - 3));
+    g.fillStyle = "rgba(6,12,24,.72)"; g.fillRect(x, y - 13, w, 17);
+    g.fillStyle = color; g.fillText(text, x + 4, y);
+  };
   for (const z of m.z || []) {
     g.beginPath();
     z.p.forEach(([px, py], i) => (i ? g.lineTo(X(px), Y(py)) : g.moveTo(X(px), Y(py))));
     g.closePath();
     g.fillStyle = "rgba(255,0,0,0.15)"; g.fill();
     g.strokeStyle = "#ff0000"; g.stroke();
-    label(`${z.n} (${z.c})`, X(z.p[0][0]), Y(z.p[0][1]), "#ffffff");
+    label(`${z.n}: ${t(`${z.c} agora`)}`, X(z.p[0][0]), Y(z.p[0][1]), "#ffffff");
   }
   for (const l of m.l || []) {
     g.beginPath(); g.moveTo(X(l.a[0]), Y(l.a[1])); g.lineTo(X(l.b[0]), Y(l.b[1]));
     g.strokeStyle = "#ff00ff"; g.stroke();
-    label(l.n, X(l.a[0]), Y(l.a[1]), "#ff00ff");
+    label(l.c ? `${l.n}: ${t(`${l.c[0]} entraram · ${l.c[1]} saíram hoje`)}` : l.n, X(l.a[0]), Y(l.a[1]), "#ff9dff");
+  }
+  // quantidade no local agora (quem passou só é somado pela linha de contagem)
+  const n = m.p || {}, now = [];
+  if (n.pessoa != null) now.push(t(n.pessoa === 1 ? "1 pessoa" : `${n.pessoa} pessoas`));
+  if (n.veiculo) now.push(t(n.veiculo === 1 ? "1 veículo" : `${n.veiculo} veículos`));
+  if (now.length) {
+    const small = cw < 300;
+    const text = `${small ? "" : `${t("No local agora")}: `}${now.join(" · ")}`;
+    g.font = `600 ${small ? 11 : 14}px system-ui, sans-serif`;
+    const w = g.measureText(text).width + 16, hh = small ? 19 : 25;
+    g.fillStyle = "rgba(6,12,24,.8)"; g.fillRect(6, ch - hh - 6, w, hh);
+    g.fillStyle = "#fff"; g.fillText(text, 14, ch - 6 - hh / 2 + (small ? 4 : 5));
+    g.font = "12px system-ui, sans-serif";
   }
   if (!m.w || !m.h) return;
   for (const [x1, y1, x2, y2, color, text] of m.b || []) {
     const a = X(x1 / m.w), b = Y(y1 / m.h);
     g.strokeStyle = color; g.strokeRect(a, b, X(x2 / m.w) - a, Y(y2 / m.h) - b);
-    if (text) label(text, a, b - 5, color);
+    // quadro pequeno: só o que identifica (placa, nome), sem repetir "Pessoa" em cada um
+    if (text && (cw >= 300 || !PLAIN_LABELS.has(text))) label(t(text), a, b - 6, color === "#ff0000" ? "#ff9d9d" : color);
   }
 }
 
