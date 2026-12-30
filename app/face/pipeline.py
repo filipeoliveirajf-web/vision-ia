@@ -673,7 +673,7 @@ class FacePipeline:
                     rows = [r for r in rows if r["id"] in colls] or rows
                 coll = max(rows, key=lambda r: eventos.PRIORITY_RANK.get(r["priority"], 1), default=None)
             info.resolved = True
-            watch = person.get("list") == "bloqueado" or (coll and eventos.PRIORITY_RANK.get(coll["priority"], 1) >= 2)
+            watch = person.get("list") in eventos.WATCH_LISTS or (coll and eventos.PRIORITY_RANK.get(coll["priority"], 1) >= 2)
             info.color = RED if watch else GREEN
             info.label = f"{eventos.display_name(person)} ({best.similarity:.0%}?) — candidata"
             others = [{"person_id": c.person_id, "similarity": round(c.similarity, 3)} for c in cands]

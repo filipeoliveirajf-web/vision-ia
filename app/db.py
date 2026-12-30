@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS counts (
 CREATE TABLE IF NOT EXISTS persons (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
-    list TEXT NOT NULL DEFAULT 'conhecido',   -- conhecido / bloqueado / vip
+    list TEXT NOT NULL DEFAULT 'conhecido',   -- conhecido (liberado) / suspeito / bloqueado / vip
     notes TEXT,
     created_at REAL NOT NULL
 );

@@ -27,6 +27,11 @@ _EVENT_VALIDATION = {"confirmado": "confirmado", "nao_correspondente": "falso_po
 PRIORITY_RANK = {"baixa": 0, "media": 1, "alta": 2, "critica": 3}
 
 
+# categoria da pessoa no cadastro (vip: só cadastros antigos) e as que geram alerta forte
+LISTS = ("conhecido", "suspeito", "bloqueado", "vip")
+WATCH_LISTS = ("suspeito", "bloqueado")
+
+
 def display_name(person: dict | None) -> str:
     if not person:
         return "Rosto não cadastrado"
@@ -46,7 +51,7 @@ def create(camera_id: int, company_id: int | None, kind: str, person: dict | Non
     alerts = face_lic.feature_ok("ALERTS", company_id)
     if kind == "correspondencia":
         prio = (collection or {}).get("priority") or "media"
-        if person and person.get("list") == "bloqueado":
+        if person and person.get("list") in WATCH_LISTS:
             prio = max(prio, s["alerts"].get("priority_watchlist") or "alta", key=lambda p: PRIORITY_RANK.get(p, 1))
         watch = PRIORITY_RANK.get(prio, 1) >= 2
         etype = "rosto_bloqueado" if watch else "rosto_conhecido"

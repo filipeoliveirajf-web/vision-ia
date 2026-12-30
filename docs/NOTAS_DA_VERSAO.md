@@ -4,6 +4,9 @@
 
 Atualiza por cima da versão instalada, mantendo câmeras, gravações e usuários.
 
+- **Categorias do cadastro de rosto: Liberado, Suspeito e Bloqueado.** No lugar de Conhecido, VIP e Atenção. *Suspeito* e
+  *Bloqueado* geram alerta de prioridade alta. Quem era Conhecido aparece como Liberado e quem estava em Atenção, como
+  Bloqueado; confira esses cadastros. Quem era VIP continua assim até alguém trocar.
 - **Um registro por carro na lista de placas.** O farol fazia a mesma placa ser lida de dois jeitos em segundos (como
   GUM2720 e GLW2720), e cada um virava uma linha. Agora leituras com até 2 caracteres diferentes, na mesma câmera e em até
   10 segundos, ficam numa linha só, com a mais forte; a outra aparece embaixo (*Também lida como*) e a busca a encontra.

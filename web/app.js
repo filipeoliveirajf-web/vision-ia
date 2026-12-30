@@ -232,7 +232,7 @@ function showEvent(ev) {
   $("#ev-enroll", body)?.addEventListener("click", async () => {
     const name = await askText("Nome da pessoa:");
     if (!name) return;
-    const list = await askText("Lista desta pessoa", "conhecido", [["conhecido", "Conhecida"], ["bloqueado", "Bloqueada"]]);
+    const list = await askText("Lista desta pessoa", "conhecido", [["conhecido", "Liberado"], ["suspeito", "Suspeito"], ["bloqueado", "Bloqueado"]]);
     if (!list) return;
     const fd = new FormData(); fd.append("name", name); fd.append("list", list);
     try { await api(`/api/persons/from-event/${ev.id}`, { method: "POST", body: fd }); toast("Pessoa cadastrada"); closeModal(); }

@@ -15,7 +15,7 @@ Aba **Pessoas** (permissão `face.manage` para cadastrar; `face.database` só co
 | Campo | Observação |
 |---|---|
 | Nome **ou** código | Pode usar só um código interno (pseudonimização) |
-| Lista | conhecido, VIP, atenção/bloqueado |
+| Categoria | **Liberado**, **Suspeito** ou **Bloqueado**. Suspeito e Bloqueado geram alerta de prioridade alta; o sistema avisa, não impede a passagem |
 | Finalidade, base legal | Obrigatórios (herdam da política) |
 | Consentimento e referência | Quando a base for consentimento: onde está o termo |
 | Responsável | Quem responde pelo cadastro |

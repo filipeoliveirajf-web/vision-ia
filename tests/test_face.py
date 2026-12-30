@@ -788,6 +788,26 @@ def test_25c_quem_vem_de_longe_nao_gasta_as_tentativas(face, cams, monkeypatch):
 
 @needs_models
 @needs_video
+def test_25d_liberado_suspeito_e_bloqueado(face, cams):
+    """As três categorias do cadastro: suspeito e bloqueado geram alerta forte, liberado não."""
+    from app import db
+    from app.face.pipeline import FacePipeline
+
+    r = face.post("/api/persons", data={"name": "X", "list": "outra"}, files=[("photos", ("a.jpg", jpg(frame(SAME_A)), "image/jpeg"))])
+    assert r.status_code == 400 and "Categoria" in r.json()["detail"]
+    pid = enroll(face, "Pessoa da lista").json()["id"]
+    for lst, etype, prio in (("suspeito", "rosto_bloqueado", "alta"), ("bloqueado", "rosto_bloqueado", "alta"),
+                             ("conhecido", "rosto_conhecido", "media")):
+        assert face.put(f"/api/persons/{pid}", json={"name": "Pessoa da lista", "list": lst}).status_code == 200
+        _run(FacePipeline(), cams[0], [frame(SAME_A)])
+        e = db.one("SELECT type, priority, data FROM events WHERE camera_id = ? ORDER BY id DESC LIMIT 1", (cams[0],))
+        assert (e["type"], e["priority"]) == (etype, prio) and f'"{lst}"' in e["data"]
+    assert face.put(f"/api/persons/{pid}", json={"list": "outra"}).status_code == 400
+    assert face.delete(f"/api/persons/{pid}").status_code == 200
+
+
+@needs_models
+@needs_video
 def test_26_comparar_cadastrar_e_achar_outras_passagens(face, cams):
     from app import db
     from app.face.pipeline import FacePipeline

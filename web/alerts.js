@@ -147,7 +147,7 @@ function renderPopup() {
   const sev = SEVERITY[ev.type] || "baixa";
   const d = ev.data || {};
   const details = [
-    d.name && `Pessoa: <strong>${esc(d.name)}</strong>${d.list ? ` (${esc(d.list)})` : ""}`,
+    d.name && `Pessoa: <strong>${esc(d.name)}</strong>${d.list ? ` (${esc(FC_LISTS[d.list] || d.list)})` : ""}`,
     d.similarity !== undefined && d.name && `Semelhança: ${Math.round(d.similarity * 100)}%`,
     d.zone_name && `Área: <strong>${esc(d.zone_name)}</strong>`,
     d.line_name && `Linha: <strong>${esc(d.line_name)}</strong>${d.direction ? ` (${esc(d.direction)})` : ""}`,

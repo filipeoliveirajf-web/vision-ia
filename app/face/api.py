@@ -357,6 +357,12 @@ def person_get(pid: int, ctx=need("face.database")):
     return out
 
 
+def _check_list(value: str) -> str:
+    if value not in eventos.LISTS:
+        raise HTTPException(400, "Categoria inválida: use liberado, suspeito ou bloqueado")
+    return value
+
+
 def _enroll(person_id: int, image: np.ndarray, username: str | None) -> dict:
     svc = _svc()
     res = svc.analyze(image, min_face_px=48, only_best=True, embed=False)
@@ -426,6 +432,7 @@ async def person_create(name: str = Form(""), code: str = Form(""), list: str = 
         _lic_error(e)
     if not (name.strip() or code.strip()):
         raise HTTPException(400, "Informe o nome ou um código autorizado")
+    _check_list(list)
     company = ctx.new_company_id()
     pol = empresas.face_policy(company)
     if not (pol.get("finalidade") and pol.get("base_legal")):
@@ -484,6 +491,7 @@ class PersonUpdate(BaseModel):
 def person_update(pid: int, body: PersonUpdate, ctx=need("face.manage")):
     p = _person(ctx, pid)
     changes = {}
+    _check_list(body.list)
     fields = {"name": body.name, "code": body.code, "list": body.list, "notes": body.notes, "purpose": body.purpose,
               "legal_basis": body.legal_basis, "responsible": body.responsible, "consent_ref": body.consent_ref}
     for k, v in fields.items():
@@ -582,6 +590,7 @@ async def person_from_event(eid: int, name: str = Form(...), list: str = Form("c
 async def _person_from_image(ctx, img: np.ndarray, company: int, pol: dict, name: str, list_: str, purpose: str,
                              origin: str) -> dict:
     """Cadastra uma pessoa com uma foto escolhida pelo operador (evento ou captura)."""
+    _check_list(list_)
     now = time.time()
     days = int(pol.get("retencao_cadastro_dias") or 0)
     pid = db.execute("INSERT INTO persons (name, list, notes, created_at, company_id, legal_basis, purpose, status, "

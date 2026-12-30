@@ -6,13 +6,16 @@
 
 const FC_STATUS = { pendente: "Pendente", em_analise: "Em análise", confirmado: "Confirmado pelo operador", nao_correspondente: "Não correspondente", inconclusivo: "Inconclusivo", encerrado: "Encerrado" };
 const FC_STATUS_CLS = { pendente: "warn", em_analise: "warn", confirmado: "ok", nao_correspondente: "", inconclusivo: "", encerrado: "" };
-const FC_LISTS = { conhecido: "Conhecido", vip: "VIP", bloqueado: "Atenção (lista de observação)" };
+const FC_LISTS = { conhecido: "Liberado", suspeito: "Suspeito", bloqueado: "Bloqueado", vip: "VIP" };
+// VIP saiu da escolha; quem já estava nela continua até alguém trocar
+const fcListOpts = (cur) => Object.entries(FC_LISTS).filter(([k]) => k !== "vip" || cur === "vip")
+  .map(([k, v]) => `<option value="${k}" ${k === cur ? "selected" : ""}>${esc(v)}</option>`).join("");
 const FC_PRIO = { baixa: "Baixa", media: "Média", alta: "Alta", critica: "Crítica" };
 const FC_CAM_ST = { ativo: ["ok", "Analisando"], sem_imagem: ["warn", "Sem imagem"], erro: ["danger", "Erro"], bloqueado_licenca: ["danger", "Sem licença"], desligado: ["", "Desligado"] };
 const FC_REASONS = { tamanho: "rosto pequeno", nitidez: "desfocado", iluminacao: "iluminação", exposicao: "exposição", pose: "pose", oclusao: "oclusão", deteccao: "detecção fraca", alinhamento: "alinhamento" };
 const fcPct = (v) => (v == null ? "—" : `${Math.round(v * 100)}%`);
 const fcSt = (s) => `<span class="badge ${FC_STATUS_CLS[s] ?? ""}">${esc(FC_STATUS[s] || s)}</span>`;
-const fcList = (l) => (l ? `<span class="badge ${l === "bloqueado" ? "danger" : l === "vip" ? "warn" : "ok"}">${esc(FC_LISTS[l] || l)}</span>` : "");
+const fcList = (l) => (l ? `<span class="badge ${l === "bloqueado" ? "danger" : l === "suspeito" ? "warn" : "ok"}">${esc(FC_LISTS[l] || l)}</span>` : "");
 let fcLic = null;
 const lic_has = (f) => !fcLic || (fcLic.ativo && (fcLic.recursos || []).includes(f));
 const fcMs = (v) => (v ? `${Math.round(v)} ms` : "—");
@@ -235,7 +238,7 @@ async function fcCapModal(cid, onChange) {
   });
   $("#fc-cn", body)?.addEventListener("click", () => {
     out.innerHTML = `<form class="fc-filters"><label>Nome ou código<input name="name" maxlength="120" required></label>
-      <label>Categoria<select name="list">${Object.entries(FC_LISTS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("")}</select></label><button class="primary">Cadastrar</button></form>`;
+      <label>Categoria<select name="list">${fcListOpts("conhecido")}</select></label><button class="primary">Cadastrar</button></form>`;
     const f = $("form", out);
     f.name.focus();
     f.addEventListener("submit", async (e) => {
@@ -480,7 +483,7 @@ function fcPersonFields(p, colls, pol) {
   const pc = new Set(p?.collections || []);
   return `<div class="row"><label>Nome<input name="name" value="${v("name")}" maxlength="120"></label>
       <label>Código autorizado (no lugar do nome)<input name="code" value="${v("code")}" maxlength="60"></label></div>
-    <div class="row"><label>Categoria<select name="list">${Object.entries(FC_LISTS).map(([k, l]) => `<option value="${k}" ${p?.list === k ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
+    <div class="row"><label>Categoria<select name="list">${fcListOpts(p?.list || "conhecido")}</select></label>
       <label>Responsável pelo cadastro<input name="responsible" value="${v("responsible")}" placeholder="${esc(state.user.username)}"></label></div>
     <label>Finalidade do tratamento<input name="purpose" value="${v("purpose") || esc(pol.policy.finalidade || "")}" required maxlength="300"></label>
     <div class="row"><label>Base legal<select name="legal_basis">${pol.legal_bases.map((b) => `<option ${b === (p?.legal_basis || pol.policy.base_legal) ? "selected" : ""}>${esc(b)}</option>`).join("")}</select></label>
