@@ -575,7 +575,8 @@ class CameraAnalytics:
                 x1 = int(min(max(0, cx - cw / 2), fw - cw))
                 y1 = int(min(max(0, cy - ch * 0.6), fh - ch))
                 crop = frame[y1:y1 + int(ch), x1:x1 + int(cw)]
-                snap = events.save_snapshot(crop, self.camera_id, b - np.array([x1, y1, x1, y1]), "placa")
+                snap = events.save_snapshot(crop, self.camera_id, b - np.array([x1, y1, x1, y1]), "placa",
+                                            first=not plates_log.has_snapshot(text))
             plates_log.record(text, self.camera_id, conf, snap)
         except Exception:
             log.exception("falha ao registrar a placa %s", text)

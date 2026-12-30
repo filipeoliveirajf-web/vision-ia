@@ -28,6 +28,7 @@ ORIGINS = {
     "heatmap_fundo": "Fundo do mapa de calor", "manual": "Capturas manuais",
 }
 PRIORITY_FACTOR = 3
+FIRST_PER_MIN = 60       # primeira foto de cada placa no dia: limite só contra leitura descontrolada
 
 _lock = threading.Lock()
 _windows: dict[tuple[int, str], deque] = {}
@@ -43,13 +44,16 @@ def policy() -> dict:
             "central": "capturas_por_min" in config_central.gerenciadas()}
 
 
-def allow(camera_id: int, origin: str, priority: bool = False) -> bool:
-    """Pode gravar mais uma foto desta câmera/origem agora? (janela deslizante de 1 minuto)"""
+def allow(camera_id: int, origin: str, priority: bool = False, first: bool = False) -> bool:
+    """Pode gravar mais uma foto desta câmera/origem agora? (janela deslizante de 1 minuto)
+    first: a única foto deste registro. Tem conta própria, para não ficar sem foto num minuto movimentado."""
     limit = policy()["per_minute"]
     if limit <= 0:          # 0 = sem limite
         return True
     if priority:
         limit *= PRIORITY_FACTOR
+    if first:
+        limit, origin = max(limit, FIRST_PER_MIN), f"{origin}:primeira"
     now = time.time()
     with _lock:
         w = _windows.setdefault((camera_id, origin), deque())
@@ -71,9 +75,9 @@ def _count(camera_id: int, origin: str, saved: int, dropped: int, size: int):
 
 
 def write_jpeg(path: Path, img: np.ndarray, camera_id: int, origin: str, quality: int = 85,
-               priority: bool = False, force: bool = False) -> bool:
+               priority: bool = False, force: bool = False, first: bool = False) -> bool:
     """Grava um JPG se a política deixar. Devolve se gravou. force=True: ação manual (não passa pelo limite)."""
-    if not force and not allow(camera_id, origin, priority):
+    if not force and not allow(camera_id, origin, priority, first):
         _count(camera_id, origin, 0, 1, 0)
         return False
     ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, quality])

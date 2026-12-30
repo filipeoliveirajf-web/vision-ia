@@ -133,7 +133,7 @@ temporário (128 MB) no disco das gravações e o apaga em seguida.
 **Fotos (JPG).** O mosaico ao vivo nunca grava arquivo. Só quatro origens gravam fotos: eventos, placas, rostos
 cadastrados e o fundo do mapa de calor (reescrito no máximo a cada 10 minutos). Todas passam pela política de
 capturas: **limite de fotos por minuto, por câmera e por origem** (padrão 6; 0 = sem limite; eventos de prioridade
-alta têm 3x o limite; cadastro de rosto e capturas manuais não são limitados). O painel mostra gravadas, descartadas
+alta têm 3x o limite; a primeira foto de cada placa no dia não conta no limite; cadastro de rosto e capturas manuais não são limitados). O painel mostra gravadas, descartadas
 pela política e o volume por hora e por origem. Alterações do limite e testes de hardware ficam na auditoria.
 
 ## Saúde do servidor

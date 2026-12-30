@@ -50,6 +50,12 @@ def init():
         c.executescript(SCHEMA)
 
 
+def has_snapshot(plate: str) -> bool:
+    """A placa já tem foto hoje?"""
+    return bool(db.one("SELECT 1 FROM plate_reads WHERE day = ? AND plate = ? AND snapshot IS NOT NULL",
+                       (datetime.now().strftime("%Y-%m-%d"), clean(plate))))
+
+
 def needs_snapshot(plate: str, conf: float, day: str | None = None) -> bool:
     day = day or datetime.now().strftime("%Y-%m-%d")
     row = db.one("SELECT best_conf, snapshot FROM plate_reads WHERE day = ? AND plate = ?", (day, plate))

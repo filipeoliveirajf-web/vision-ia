@@ -136,7 +136,7 @@ bus = EventBus()
 
 
 def save_snapshot(frame: np.ndarray, camera_id: int, box: np.ndarray | None = None, tag: str = "evt",
-                  priority: bool = False) -> str | None:
+                  priority: bool = False, first: bool = False) -> str | None:
     """Foto do evento (evidência), sob a política de captura. Devolve o caminho, ou None se o limite barrou."""
     from . import capturas
 
@@ -147,7 +147,7 @@ def save_snapshot(frame: np.ndarray, camera_id: int, box: np.ndarray | None = No
     day = datetime.now().strftime("%Y%m%d")
     name = f"{camera_id}_{tag}_{int(time.time() * 1000)}.jpg"
     origin = "placa" if tag == "placa" else "evento"
-    if not capturas.write_jpeg(config.SNAPSHOTS_DIR / day / name, img, camera_id, origin, 85, priority=priority):
+    if not capturas.write_jpeg(config.SNAPSHOTS_DIR / day / name, img, camera_id, origin, 85, priority=priority, first=first):
         return None
     return f"{day}/{name}"
 

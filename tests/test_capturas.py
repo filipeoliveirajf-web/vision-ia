@@ -129,3 +129,23 @@ def test_hardware_api(app_client, full_license):
     assert r.status_code == 200
     j = r.json()
     assert "hwaccel_em_uso" in j and j["cpu"]["threads"] >= 1
+
+
+def test_every_plate_gets_its_first_photo(app_client, pol, monkeypatch):
+    """Muitos carros no mesmo minuto: nenhuma placa fica sem foto (o limite vale só para trocar por uma melhor)."""
+    from app import db, plates_log
+    from app.analytics import CameraAnalytics
+
+    a = CameraAnalytics(987, "Portaria", {})
+    img = np.full((360, 640, 3), 90, np.uint8)
+    plates = [f"TST{i:04d}" for i in range(25)]
+    for p in plates:
+        a._log_plate(img, p, 0.7, [100, 100, 180, 130])
+    rows = {r["plate"]: r["snapshot"] for r in plates_log.search("TST", camera_id=987)}
+    assert len(rows) == 25 and all(rows.values())
+    a.plate_log_t.clear()
+    for p in plates:                                   # fotos melhores: aí sim o limite por minuto
+        a._log_plate(img, p, 0.95, [100, 100, 180, 130])
+    new = {r["plate"]: r["snapshot"] for r in plates_log.search("TST", camera_id=987)}
+    assert all(new.values()) and 0 < sum(new[p] != rows[p] for p in plates) <= 6
+    db.execute("DELETE FROM plate_reads WHERE plate LIKE 'TST%'")
